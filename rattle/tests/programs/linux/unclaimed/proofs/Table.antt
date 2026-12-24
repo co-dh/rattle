@@ -62,5 +62,5 @@ is_current : map (λ (it : String × _). it.0) shapes ≡
     "epoll_pwait2", "prlimit64", "prctl_get_dumpable", "prctl_set_dumpable", "prctl_get_name",
     "prctl_set_name", "prctl_set_no_new_privs", "prctl_get_no_new_privs", "readv", "writev",
     "preadv", "pwritev", "preadv2", "pwritev2", "recvmsg", "sendmsg", "getxattrat", "setxattrat",
-    "exit_group" ]
+    "exit_group", "mmap" ]
 is_current = refl
