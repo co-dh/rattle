@@ -30,8 +30,10 @@ abbrev pub AnswersMapping : Exchange → (result : ℤ) → Type 0
 AnswersMapping call (pos start) = IsMapping call start
 AnswersMapping call (negsuc _) = call.received ≡ []
 
--- `maps` is what makes the machine add a block for the file.
+-- `maps` is what makes the machine add a block for the file. A crate that unmaps it in runs has to
+-- end each run where a page ends.
 pub record HasFileMap (name : String) (host : Host) : Type 0 where
+  pub page : host.target.page_size ≡ 4096
   pub row : SystemCall
   pub listed : host.system_calls name ≡ some row
   pub maps : row.maps ≡ true
