@@ -34,6 +34,7 @@ We assume an x86-64-v3 processor that our model covers and a kernel that behaves
 
 - No debugger is attached, and no other process modifies the program's memory, registers or executable.
 - The program never opens a special file, such as its own memory in `/proc`, even through a symlink.
+- While the program has a file mapped, nobody writes to it or shortens it, the program included. Saving with `cp` onto the mapped file breaks this, but renaming a new file over it doesn't.
 - File descriptors 0, 1 and 2 are open at startup.
 - Resource limits leave enough room to start, and no seccomp filter blocks a call that the runtime needs.
 - The process only receives certain signals, such as `SIGKILL` and the ones that it subscribes to.

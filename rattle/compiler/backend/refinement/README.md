@@ -24,6 +24,7 @@ We trust the model of x86-64 and Linux, whose Lean version is tested and assumed
 - No thread is starved. Real-time and deadline scheduling policies are allowed, but they can starve a thread.
 - The executable doesn't change while it runs, and no uprobe is attached to it.
 - The program doesn't open its own memory through `/proc/self/mem`, open special files such as most devices, or change anything in `/proc` or `/sys`. No proof checks this, and any path could be a symlink to such a file.
+- While the program has a file mapped, nobody writes to the file or shortens it, and no disk error loses its pages.
 - File descriptors 0, 1 and 2 are open at startup.
 - No seccomp filter blocks a system call that the program can reach, including the runtime's own for startup, memory, threads, and panics. A filter may block all others, and [DETAILS.md](DETAILS.md#what-is-assumed) has the exact rule.
 - The only signals that arrive are `SIGPIPE`, ones that the program has subscribed to, and ordinary fatal ones such as `SIGTERM` and `SIGKILL`.

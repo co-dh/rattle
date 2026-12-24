@@ -11,6 +11,7 @@ from RattleSpecs.SystemCalls use
     sends_items, sends_queued, sends_string, stops_program, takes_attribute, takes_buffers,
     takes_header, takes_u32, takes_usize, updates_entries, updates_room, updates_size,
     updates_struct, with_flags
+from native.Bool use ltb
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.Option use none, some
@@ -696,4 +697,5 @@ shapes = [
   ("setxattrat", λ test. takes_attribute false),
   ("exit_group", λ test. stops_program),
   -- End of the generated lines.
+  ("mmap", λ _. returns_word [ takes_u32, takes_usize ] λ argument. ltb 0 (argument 1)),
 ]

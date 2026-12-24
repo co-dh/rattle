@@ -43,6 +43,7 @@ silent_report = record {
   footprint = λ _ _. its_text;
   accepts = λ _. true;
   exits = false;
+  maps = false;
   allows = λ _ call. is_zero call.result;
   can_answer = λ _ _. (pos 0, refl, refl);
 }

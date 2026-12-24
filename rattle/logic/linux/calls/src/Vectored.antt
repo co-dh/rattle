@@ -99,6 +99,7 @@ vectored fills position = record {
   footprint = λ _. vectored_footprint fills position;
   accepts = λ _. true;
   exits = false;
+  maps = false;
   allows = λ _ call. elim call.result [
     | pos count ↦
         has_used count (sizes_in call.request.arguments)

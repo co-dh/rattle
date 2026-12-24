@@ -11,12 +11,12 @@ from RattleDenotation.Operations use
     wake
 from RattleDenotation.Platform use
     Buffer, Event, Exchange, OpenCall, SystemCall, SystemRequest, map_refused, replied, requested
-from RattleIntegers.Integer use ℤ
+from RattleIntegers.Integer use pos, ℤ
 from RattleLanguage.Bytes use Bytes, from_list, overwrite, range, read_number
 from RattleLanguage.Layout.Scalars use is_byte
 from RattleLanguage.MemoryOp use
-    MemoryAnswer, MemoryOp, allocate_stack, free_stack, free_thread_local, load, map_pages, store,
-    unmap_pages
+    MemoryAnswer, MemoryOp, allocate_stack, expose, free_stack, free_thread_local, load, map_pages,
+    store, unmap_pages
 from RattleLanguage.Options use all, bind, is_some, only_if, without
 from RattleLanguage.Syntax use acquire_release, seq_cst
 from RattleLanguage.Target use Endianness, Target, signed_word
@@ -25,8 +25,10 @@ from RattleMachine.History use
     Access, History, Message, after_fence, after_wake, insert_message, join, learn, message_at_age,
     messages_at, publish, record_access, set_messages, view_if
 from RattleMemory.Memory use
-    Memory, MemoryChoice, ThreadId, block_id, load_bytes, perform_memory, store_bytes
-from RattleMemory.Result use Result, assume, assumed, done, require, required, ◌>>=◌, ◌>>◌
+    Memory, MemoryChoice, ThreadId, block_id, load_bytes, maps_file, mark_file, perform_memory,
+    store_bytes
+from RattleMemory.Result use
+    Result, assume, assumed, done, impossible, require, required, ◌>>=◌, ◌>>◌
 from RattleMemory.ThreadLocals use own_copy
 from native.Bool use eqb, leb
 from native.List use drop, get_or, length, take
@@ -208,6 +210,21 @@ mod _ (target : Target) (me : ThreadId) where
     stored ← perform_plain (store buffer.start buffer.size 1 bytes) tt world
     fill_buffers rest (drop 1 received) stored.1
 
+  -- A call that maps a file gives its address, and shows the bytes. With no bytes it has failed.
+  -- The new block is exposed, so that the program can make a pointer from the address.
+  abbrev pub map_file : (received : List (List ℕ)) (result : ℤ) → World → Result World
+  map_file [] _ world = done world
+  map_file [ numbers ] (pos address) world = do
+    let bytes = map (λ n. byte n no_provenance) numbers
+    let size = length bytes
+    assume (all is_byte bytes)
+    mapped ← perform_plain (map_pages size) (some address) world
+    start ← assumed mapped.0
+    stored ← perform_plain (store start size 1 (from_list bytes)) tt mapped.1
+    exposed ← perform_plain (expose start) tt stored.1
+    done (record exposed.1 { memory = mark_file (block_id start) exposed.1.memory })
+  map_file _ _ _ = impossible
+
   -- A system call makes plain accesses as the calling thread, and synchronizes with nothing. So a
   -- conflicting access during it races with the request or with the reply.
   abbrev pub start_call :
@@ -232,6 +249,7 @@ mod _ (target : Target) (me : ThreadId) where
   -- The bytes move to a new block, even at the same address. Any that it gains are uninitialized.
   perform (remap_pages _ _ _) none world = done (none, world)
   perform (remap_pages pointer size new_size) (some address) world = do
+    require (not (maps_file world.memory pointer))
     loaded ← perform_plain (load pointer size 1) tt world
     freed ← perform_plain (unmap_pages pointer size) tt loaded.1
     mapped ← perform_plain (map_pages new_size) (some address) freed.1
@@ -276,7 +294,9 @@ mod _ (target : Target) (me : ThreadId) where
     ]
     done (tt, record world { history = after_wake me address world.history; sleepers = sleepers })
   perform (await_reply call) (received, result) world = do
-    filled ← fill_buffers call.filled received world
+    filled ←
+        cond (call.row.maps && eqb (length call.filled) 0) (map_file received result world)
+          (fill_buffers call.filled received world)
     let it : Exchange = record { request = call.request; received = received; result = result }
     assume (fits (signed_word target) result && call.row.allows world.trace it)
     done (result, record filled { trace = world.trace ++ [ replied me it ] })

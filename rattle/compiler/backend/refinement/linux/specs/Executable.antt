@@ -3,7 +3,7 @@
 
 -- The theorem about an executable: on x86-64 Linux, it does only what its MIR allows.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌, ◌^◌
 from Prim.Native.String use String
 from Rattle.linux.specs.NewMemory use WaitsForReturn
 from Rattle.linux.specs.Observe use
@@ -42,7 +42,7 @@ from X86.Std.List use all, ◌∈◌
 from X86User.Abi.Commands use RLIMIT_STACK
 use X86User.Abi.Elf
 from X86User.Abi.Elf use File
-from X86User.Abi.Flags use MADV_DONTNEED
+from X86User.Abi.Flags use MADV_DONTNEED, MAP_PRIVATE
 from X86User.Abi.Signal use SIGABRT, SIGKILL, SIGPIPE, SIGQUIT, SIGRTMIN, SIGXCPU, SIGXFSZ
 use X86User.Abi.Sysno
 from X86User.Abi.Sysno use
@@ -55,8 +55,8 @@ from X86User.Linux.External.Marshal use argNat
 use X86User.Linux.Host
 from X86User.Linux.Host use Host
 from X86User.Linux.Interface use
-    ExitStatus, Request, Request-Reply, WorldAction, interface, killed, sigprocmask, started,
-    syscall, threadId
+    ExitStatus, Request, Request-Reply, WorldAction, interface, killed, readMapping, sigprocmask,
+    started, syscall, threadId
 from X86User.Linux.Kernel use kernel
 from X86User.Linux.Mm.Allocator use Allocator
 from X86User.Linux.Signal.Pending use sigismember
@@ -96,10 +96,12 @@ name_or_report number args =
       (eqb number (Sysno.number pwritev2) && has_report_form (map (argNat args) [ 0, 2, 3, 4, 5 ]))
       (some "report") (name_in number args)
 
--- The calls that carry out an operation of MIR.
+-- The calls that carry out an operation of MIR. A file is mapped only by `system_call "mmap"`, so a
+-- filter may refuse that to a program that has just a heap or threads.
 abbrev pub IsCallFor : Builtin → Sysno → (args : List U64) → Type 0
 IsCallFor (on_world (plain (map_pages _))) it args =
-    (it ≡ mmap) ⊎ (it ≡ madvise) × (is_page_advice (argNat args 2) ≡ true)
+    (it ≡ mmap) × (are_map_flags (argNat args 3) ≡ true)
+    ⊎ (it ≡ madvise) × (is_page_advice (argNat args 2) ≡ true)
 IsCallFor (on_world (plain (unmap_pages _ _))) it args =
     (it ≡ munmap) ⊎ (it ≡ madvise) × (argNat args 2 ≡ MADV_DONTNEED)
 IsCallFor (on_world (remap_pages _ _ _)) it _ = it ≡ mremap
@@ -107,7 +109,8 @@ IsCallFor (on_world (wait _ _ false)) it _ = it ≡ futex
 IsCallFor (on_world (wait _ _ true)) it _ = it ∈ [ futex, sched_yield ]
 IsCallFor (on_world (wake _ _)) it _ = it ≡ futex
 -- A thread gets a stack, and frees it when it ends.
-IsCallFor (spawn _ _) it _ = it ∈ [ mmap, clone, munmap, exit ]
+IsCallFor (spawn _ _) it args =
+    (it ≡ mmap) × (are_map_flags (argNat args 3) ≡ true) ⊎ (it ∈ [ clone, munmap, exit ])
 IsCallFor (system_call name _) it args =
     (name_or_report (Sysno.number it) args ≡ some name)
     × (are_clear (kinds_named name) (map toNat args) ≡ true)
@@ -126,11 +129,13 @@ NeedsCall source it args =
     IsAlwaysNeeded it args
     ⊎ ((operation : Builtin) × MayReach source operation × IsCallFor operation it args)
 
--- Only private memory, advice to use huge pages, not to or to discard pages, plain threads, private
--- waits and wakes, SIGPIPE's action, the stack's limit and plain sockets. No wait takes a signal
--- mask and no call gives one, since the trace wouldn't show it.
+-- Only private memory, private copies of files, advice to use huge pages, not to or to discard
+-- pages, plain threads, private waits and wakes, SIGPIPE's action, the stack's limit and plain
+-- sockets. No wait takes a signal mask and no call gives one, since the trace wouldn't show it.
 abbrev pub is_usual_use : Sysno → (args : List U64) → Bool
-is_usual_use mmap args = eqb (argNat args 2) 3 && are_map_flags (argNat args 3)
+is_usual_use mmap args =
+    eqb (argNat args 2) 3
+    && (are_map_flags (argNat args 3) || eqb (argNat args 3) (toNat MAP_PRIVATE))
 is_usual_use mremap args = eqb (argNat args 3) 1
 is_usual_use madvise args = is_page_advice (argNat args 2) || eqb (argNat args 2) MADV_DONTNEED
 is_usual_use clone args = eqb (argNat args 0) 0x50f00
@@ -174,7 +179,10 @@ abbrev pub is_at_most_sigpipe : (signal : Option ℕ) → Bool
 is_at_most_sigpipe (some signal) = eqb signal SIGPIPE
 is_at_most_sigpipe none = true
 
+-- While a file is mapped, nobody writes or shortens it and no disk error loses its pages, and it is
+-- as long as the call asks. So a read ends early only in the last page.
 abbrev pub MayReply : (request : Request) → Request-Reply request → Type 0
+MayReply (readMapping _ _ size) bytes = bytes ≡ [] → size < 4096
 MayReply (syscall _ _ _) answer = is_at_most_sigpipe answer.signal ≡ true
 MayReply _ _ = Unit
 

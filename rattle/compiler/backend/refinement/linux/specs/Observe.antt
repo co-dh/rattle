@@ -3,13 +3,13 @@
 
 -- What can be seen of a Linux process, in MIR's terms.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌/◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌^◌
 from Prim.Native.String use String
 from RattleBehavior.Behavior use
     Ledger, Snapshot, Status, crashed, deadlocked, exited, overflowed, panicked, running
 from RattleBehavior.Budget use mapped_bytes, new_threads, unmappings
 from RattleDenotation.Platform use Event, Exchange, SystemRequest, replied, requested
-from RattleIntegers.Integer use pos
+from RattleIntegers.Integer use negsuc, pos
 from RattleLanguage.Options use any, is_some
 from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use from_bits
@@ -20,23 +20,24 @@ from X86.Base.Bits use Byte, toBytes, toNat
 from X86.Init use eqBits, ◌==◌
 from X86.Std.List use all, countP, sum
 from X86User.Abi.Commands use RLIMIT_STACK
-from X86User.Abi.Flags use MADV_HUGEPAGE, MADV_NOHUGEPAGE
+from X86User.Abi.Flags use MADV_HUGEPAGE, MADV_NOHUGEPAGE, MAP_PRIVATE
 from X86User.Abi.Signal use SIGILL, SIGPIPE, SIGTRAP, SIG_BLOCK, SIG_IGN
 from X86User.Abi.Sysno use Sysno, getrlimit, madvise, mmap, mremap, number, sched_yield, sysinfo
 from X86User.Linux.External.Marshal use argNat
 from X86User.Linux.Interface use
-    Arg, ExitStatus, Request, allocRefused, answered, ending, exited, finished, input, interface,
-    killed, output, refused, sigaction, sigprocmask, started, syscall, threadExited, threadId,
-    timeout, value, vdsoInterrupted
+    Arg, ExitStatus, Request, allocRefused, answered, ending, exited, finished, growing, input,
+    interface, killed, mapped, openMapping, output, readMapping, refused, releaseMappings,
+    sigaction, sigprocmask, started, syscall, threadExited, threadId, timeout, value,
+    vdsoInterrupted
 from X86User.Linux.Monad use u64At
-from X86User.Linux.State use AllocRequest, PageRange, State
+from X86User.Linux.State use AllocRequest, PageRange, State, SyscallArgs
 use X86User.Machine.Interface
-from X86User.Machine.Interface use notice, reply, request
+from X86User.Machine.Interface use OrError, notice, reply, request
 from X86User.Machine.KernelProg use ask, block
 from X86User.Machine.UserMachine use Thread, UserMachine, absent, inKernel
 from native.Bool use eqb, ltb
 use native.List as Lists
-from native.List use drop, length, take
+from native.List use drop, length, replicate, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], foldl, map, ◌++◌, ◌∷◌
 from std.Option use Option, get_or, none, some
@@ -157,13 +158,71 @@ waits_after thread was_waiting (requested own _) = was_waiting || eqb own thread
 waits_after thread was_waiting (replied own _) = was_waiting && not (eqb own thread)
 waits_after _ was_waiting _ = was_waiting
 
+-- ## Mapping a file
+
+-- What a thread has asked for, and what Linux has read so far, if it has begun.
+pub record Opening : Type 0 where
+  pub request : SystemRequest
+  pub size : ℕ
+  pub read : Option (List ℕ)
+
+abbrev pub opening_of : (size file : Interface.U64) → Opening
+opening_of size file = record {
+  request = record { name = "mmap"; arguments = [ toNat file % 2 ^ 32, toNat size ]; sent = [] };
+  size = toNat size;
+  read = none;
+}
+
+-- Each thread has at most one mapping under way.
+abbrev pub Openings : Type 0
+Openings = (thread : ℕ) → Option Opening
+
+abbrev pub with_opening : Openings → (thread : ℕ) → Option Opening → Openings
+with_opening opened thread it other = cond (eqb other thread) it (opened other)
+
+abbrev pub reads : Option Opening → (bytes : List Byte) → Option Opening
+reads none _ = none
+reads (some it) bytes = some (record it { read = some (get_or it.read [] ++ numbers bytes) })
+
+abbrev pub open_files : Openings → LinuxEvent → Openings
+open_files opened (request id (openMapping size _ _ file _)) =
+    with_opening opened id (some (opening_of size file))
+open_files opened (request id (readMapping _ _ _)) = with_opening opened id (reads (opened id) [])
+open_files opened (reply id (readMapping _ _ _) bytes) =
+    with_opening opened id (reads (opened id) bytes)
+open_files opened _ = opened
+
+-- Linux shows zeros after the end of the file.
+abbrev pub with_zeros : (size : ℕ) → List ℕ → List ℕ
+with_zeros size bytes = take size (bytes ++ replicate size 0)
+
+-- A program sees any failure as -1, since the model doesn't show the error of each.
+abbrev pub not_mapped : SystemRequest → Exchange
+not_mapped asked = record { request = asked; received = []; result = negsuc 0 }
+
+abbrev pub is_mapped_at : Opening → (address : ℕ) → Exchange
+is_mapped_at it address = record {
+  request = it.request;
+  received = [ with_zeros it.size (get_or it.read []) ];
+  result = from_bits i64 address;
+}
+
+-- A thread that Linux stops while it reads the file gets no reply, since its process is ending.
+abbrev pub add_mapped : List Event → (thread : ℕ) → Option Opening → Option ℕ → List Event
+add_mapped trace _ none _ = trace
+add_mapped trace id (some it) (some address) = trace ++ [ replied id (is_mapped_at it address) ]
+add_mapped trace id (some it) none =
+    cond (is_some it.read) trace (trace ++ [ replied id (not_mapped it.request) ])
+
+-- ## The trace
+
 -- Linux can fail a call with no request, and it repeats a request to cut the call short. Either way
 -- the call shows one request. A thread that gets no reply never makes another call.
-abbrev pub add_event : List Event → LinuxEvent → List Event
-add_event trace (request id (syscall call args is_cut)) =
+abbrev pub add_event : Openings → List Event → LinuxEvent → List Event
+add_event _ trace (request id (syscall call args is_cut)) =
     cond (sizes_stack call args || is_cut && foldl (waits_after id) false trace) trace
       (trace ++ [ requested id (request_of call args) ])
-add_event trace (reply id (syscall call args _) answer) =
+add_event _ trace (reply id (syscall call args _) answer) =
     let asked = request_of call args in
     let it : Exchange = record {
       request = asked;
@@ -175,7 +234,7 @@ add_event trace (reply id (syscall call args _) answer) =
       ++ [ replied id it ])
 -- The model answers a few calls itself, and shows each as one event. `sched_yield` has no name, so
 -- it isn't in the trace.
-add_event trace (notice id (answered call result)) =
+add_event _ trace (notice id (answered call result)) =
     let asked = request_of call [] in
     let it : Exchange = record {
       request = asked;
@@ -183,9 +242,29 @@ add_event trace (notice id (answered call result)) =
       result = from_bits i64 (toNat result);
     } in
     cond (is_some (name_of call [])) (trace ++ [ requested id asked, replied id it ]) trace
-add_event trace (notice id (sigprocmask _ set)) =
+add_event _ trace (notice id (sigprocmask _ set)) =
     trace ++ [ requested id (block_call set).request, replied id (block_call set) ]
-add_event trace _ = trace
+add_event _ trace (request id (openMapping size _ _ file _)) =
+    trace ++ [ requested id (opening_of size file).request ]
+add_event _ trace (reply id (openMapping size _ _ file _) (OrError.error _, _)) =
+    trace ++ [ replied id (not_mapped (opening_of size file).request) ]
+add_event opened trace (notice id (mapped (some (_, address)))) =
+    add_mapped trace id (opened id) (some (toNat address))
+add_event opened trace (notice id (mapped none)) = add_mapped trace id (opened id) none
+add_event _ trace _ = trace
+
+pub record Shown : Type 0 where
+  pub trace : List Event
+  pub opened : Openings
+
+abbrev pub show_event : Shown → LinuxEvent → Shown
+show_event shown event = record {
+  trace = add_event shown.opened shown.trace event;
+  opened = open_files shown.opened event;
+}
+
+abbrev pub shown_in : List LinuxEvent → Shown
+shown_in events = foldl show_event (record { trace = []; opened = λ _. none }) events
 
 -- ## Other events
 
@@ -200,6 +279,11 @@ is_ordinary_request (syscall call args _) =
     (is_some (name_of call args) || sizes_stack call args) && all args is_ordinary_arg
 is_ordinary_request (timeout _ _ _) = true
 is_ordinary_request threadId = true
+-- A private copy of a file from its start, to read and write.
+is_ordinary_request (openMapping _ rights flags _ offset) =
+    eqb (toNat rights) 3 && flags == MAP_PRIVATE && eqb (toNat offset) 0
+is_ordinary_request (readMapping _ _ _) = true
+is_ordinary_request (releaseMappings _) = true
 is_ordinary_request _ = false
 
 -- Anything else, such as a fork, a signal handler or a bad pointer, counts as a crash.
@@ -216,6 +300,9 @@ is_ordinary (notice _ (finished _)) = true
 is_ordinary (notice _ (refused _)) = true
 is_ordinary (notice _ (allocRefused _ _ _ _)) = true
 is_ordinary (notice _ (vdsoInterrupted _)) = true
+is_ordinary (notice _ (mapped _)) = true
+-- To discard a file's pages maps it anew, but a mapping that grows counts as a crash.
+is_ordinary (notice _ (growing _ _ size _)) = eqb (toNat size) 0
 is_ordinary (notice _ (sigaction signal action)) = eqb signal SIGPIPE && u64At action 0 == SIG_IGN
 is_ordinary (notice _ (sigprocmask how _)) = eqb how SIG_BLOCK
 is_ordinary _ = false
@@ -234,15 +321,22 @@ thread_flags = 0x50f00
 abbrev pub are_map_flags : ℕ → Bool
 are_map_flags flags = eqb flags 0x22 || eqb flags 0x20022
 
+-- A private copy of a file. Its call is in the trace, which shows whether it failed.
+abbrev pub maps_file : SyscallArgs → Bool
+maps_file record { call = mmap; args = args } = eqb (argNat args 3) (toNat MAP_PRIVATE)
+maps_file _ = false
+
 -- To use huge pages, or not to.
 abbrev pub is_page_advice : ℕ → Bool
 is_page_advice advice = eqb advice MADV_HUGEPAGE || eqb advice MADV_NOHUGEPAGE
 
 -- Any other way of asking counts as a crash, since it could be meant to fail. A map is of private
--- zeros, anywhere, to read and write. A remap may move its pages anywhere.
+-- zeros or a private copy of a file, anywhere, to read and write. A remap may move its pages anywhere.
 abbrev pub is_plain_allocation : Allocation → Bool
 is_plain_allocation (AllocRequest.map record { call = mmap; args = args } _ _ _ _, _) =
-    eqb (argNat args 0) 0 && eqb (argNat args 2) 3 && are_map_flags (argNat args 3)
+    eqb (argNat args 0) 0
+    && eqb (argNat args 2) 3
+    && (are_map_flags (argNat args 3) || eqb (argNat args 3) (toNat MAP_PRIVATE))
 is_plain_allocation (AllocRequest.map record { call = mremap; args = args } _ _ _ _, _) =
     eqb (argNat args 3) 1
 is_plain_allocation (AllocRequest.modify record { call = madvise; args = args } _, _) =
@@ -253,7 +347,7 @@ is_plain_allocation (AllocRequest.growStack _, _) = true
 is_plain_allocation _ = false
 
 abbrev pub bytes_asked : Allocation → ℕ
-bytes_asked (AllocRequest.map _ _ _ pages _, _) = pages.count * 4096
+bytes_asked (AllocRequest.map cause _ _ pages _, _) = cond (maps_file cause) 0 (pages.count * 4096)
 bytes_asked _ = 0
 
 -- A remap can split a mapping too, and so can advice. The model first asks, of no pages, whether
@@ -266,7 +360,8 @@ asks_to_unmap _ = false
 
 -- Linux said no, or found no free addresses. A refused remap or advice excuses nothing.
 abbrev pub refuses_memory : Allocation → Bool
-refuses_memory (AllocRequest.map record { call = mmap; args = _ } _ _ _ _, none) = true
+refuses_memory (AllocRequest.map record { call = mmap; args = args } _ _ _ _, none) =
+    not (maps_file (record { call = mmap; args = args }))
 refuses_memory _ = false
 
 abbrev pub asks_for_thread : LinuxEvent → Bool
@@ -314,6 +409,6 @@ observe was_killed process events = record {
         (cond was_killed running
           (status_of process.status (all process.threads (is_stuck process.kernel))))
         crashed;
-  trace = foldl add_event [] events;
+  trace = (shown_in events).trace;
   ledger = ledger_of events process.kernel.allocHistory;
 }
