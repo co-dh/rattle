@@ -347,6 +347,7 @@ mod _ (object : Object) where
     wake = still_provides _ _ was.wake;
     action = still_provides _ _ was.action;
     report = λ is_wanted. still_provides _ _ (was.report is_wanted);
+    map_file = λ is_wanted. still_provides _ _ (was.map_file is_wanted);
     calls = λ k default inside is_wanted. still_provides _ _ (was.calls k default inside is_wanted);
     settings =
         still_has (IsSettings was.tables) (λ _ is. (is.0, ap stubbed_contents is.1)) was.settings;
