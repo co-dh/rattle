@@ -19,8 +19,8 @@ from RattleLinux.Messages use message
 pub from RattleLinux.Row use Row, row
 pub from RattleLinux.Rows use rows
 from RattleLinux.SystemCalls use
-    Entry, allowed, by_row, exit_group, linux_calls, may_receive, may_send, meaning, report,
-    room_of, same_name
+    Entry, allowed, by_row, exit_group, linux_calls, map_file, may_receive, may_send, meaning,
+    report, room_of, same_name
 from RattleLinux.Translation use Kind, kind_of
 from RattleLinux.Vectored use Position, at_cursor, at_offset, vectored, with_flags
 from std.Bool use Bool, cond, false, true
@@ -138,7 +138,7 @@ abbrev pub own_calls : List (String × SystemCall)
 own_calls = map (λ (it : Row). (it.name, call_of it)) rows ++ last_calls indirect_calls
 
 abbrev pub computed : List (String × SystemCall)
-computed = ("report", report) ∷ own_calls
+computed = ("report", report) ∷ ("mmap", map_file) ∷ own_calls
 
 pub as_numbered :
     map (λ (it : Entry). number it.1) allowed ≡ map (λ (it : Row). it.number) all_rows ++ [ 231 ]
@@ -177,6 +177,9 @@ pub as_computed : (name : String)
     → bind (find (λ (it : String × SystemCall). same_name it.0 name) computed) (λ it. some it.1)
       ≡ linux_calls name
 as_computed name =
+    let found = find λ (it : String × SystemCall). same_name it.0 name in
     first_or_later (same_name "report" name) ("report", report)
-      (find (λ (it : String × SystemCall). same_name it.0 name) own_calls)
-    ∙ ap (cond (same_name "report" name) (some report)) (as_allowed name)
+      (found (("mmap", map_file) ∷ own_calls))
+    ∙ ap (cond (same_name "report" name) (some report)) (
+        first_or_later (same_name "mmap" name) ("mmap", map_file) (found own_calls)
+        ∙ ap (cond (same_name "mmap" name) (some map_file)) (as_allowed name))
