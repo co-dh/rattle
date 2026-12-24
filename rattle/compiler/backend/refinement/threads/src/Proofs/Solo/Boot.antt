@@ -29,6 +29,7 @@ from RattleThreads.Machine use
     Host, MayBeAlone, Process, Task, absent, answered, copying, entered, executing, in_kernel,
     is_new, working
 from RattleThreads.Needs use IsNeeded, to_claim_stack, to_end, to_read_size, to_set_up
+from RattleThreads.Proofs.Foresight use gives_by_change
 from RattleThreads.Proofs.Forward use Stretch, no_stretch, starts_with
 from RattleThreads.Proofs.Solo.Booting use
     IsBooting, MainIs, MayBoot, Outcome, are_within, given_is_mapped, in_given, is_alone, rights_in
@@ -267,7 +268,8 @@ mod _ {processor : Processor} {host : Host processor} (boot : MayBoot host) wher
         → ¬ (is_new task address ≡ true)
     gets_no_pages (in_kernel _ (maps _) _) _ keeps _ = keeps refl
     gets_no_pages (in_kernel _ (remaps _ _) _) _ keeps _ = keeps refl
-    gets_no_pages (in_kernel _ _ (answered _)) _ _ never = false≢true never
+    gets_no_pages (in_kernel _ service (answered result)) address keeps new =
+        keeps (gives_by_change service result address new)
     gets_no_pages _ _ _ never = false≢true never
 
     all_delivered : (id : ThreadId) (address : ℕ) → IsDelivered host now id address
@@ -331,6 +333,8 @@ mod _ {processor : Processor} {host : Host processor} (boot : MayBoot host) wher
           absurd ((is_quiet id).transfers_nothing (ap (λ it. is_transfer (service_of it)) never));
       futex = λ address never. absurd ((is_quiet id).waits_on_nothing address never);
       unmapping = λ address never. absurd ((is_quiet id).unmaps_no_byte address never);
+      keeps_new = λ address new.
+          absurd (gets_no_pages (now.tasks id) address (is_quiet id).keeps_pages new);
       uses_delivered = λ address _. all_delivered id address;
       claims_alone = claims_alone id;
     }

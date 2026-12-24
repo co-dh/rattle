@@ -12,8 +12,8 @@ from RattleThreads.Buffers use assigned
 from RattleThreads.Kernel use Service, waits
 from RattleThreads.Machine use
     Host, KernelStep, Label, Phase, Process, ProcessStep, Task, UserStep, abandoned, absent, asking,
-    asleep, begins, by_kernel, by_user, grants_thread, in_kernel, ready, replies, sends, sleeps_at,
-    wakes_some, with_task, woken_up
+    asleep, begins, by_kernel, by_user, grants_thread, in_kernel, maps_file, ready, refuses_file,
+    replies, sends, sleeps_at, wakes_some, with_task, woken_up
 from RattleThreads.Runs use ProcessSteps, stays, then_steps
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, false≢true, true
@@ -126,7 +126,13 @@ mod _ {processor : Processor} {host : Host processor} where
     after_kernel_step sends is_task =
         after_event it id _ _ (ap (is_present {processor = processor}) is_task)
           λ other was_waiting. grind_qf only tt
-    after_kernel_step (replies _ _ _ _ _ _ _ _ _) is_task =
+    after_kernel_step (replies _ _ _ _ _ _ _ _ _ _) is_task =
+        after_event it id _ _ (ap (is_present {processor = processor}) is_task)
+          λ other was_waiting. grind_qf only tt
+    after_kernel_step (refuses_file _ _ _ _ _ _) is_task =
+        after_event it id _ _ (ap (is_present {processor = processor}) is_task)
+          λ other was_waiting. grind_qf only tt
+    after_kernel_step (maps_file _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) is_task =
         after_event it id _ _ (ap (is_present {processor = processor}) is_task)
           λ other was_waiting. grind_qf only tt
     after_kernel_step (grants_thread child _ _ _) is_task =

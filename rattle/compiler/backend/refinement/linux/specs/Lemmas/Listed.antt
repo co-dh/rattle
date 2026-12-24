@@ -58,6 +58,7 @@ transfer_over fills extras word buffers = record {
   unshown = length (loaded_by extras word);
   filled = cond fills (buffers ++ extras.filled) [];
   lent = none;
+  maps = none;
 }
 
 abbrev pub is_valid_list : (fills : Bool) (word bytes : ℕ → ℕ) → Bool

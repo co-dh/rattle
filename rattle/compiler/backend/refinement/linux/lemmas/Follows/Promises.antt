@@ -3,18 +3,28 @@
 
 -- The world has a reply that it may give, since it may always refuse a thread.
 
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.linux.specs.Executable use MayGrant, MayReply, Subscription, is_at_most_sigpipe
 from Rattle.linux.specs.Lemmas.Follows.Follows use IsPending
 from RattleFunction.Processor use Processor
 from RattleThreads.Machine use Task
 from RattleX86Process.Replies use IsQuiet
+from X86.Base.Bits use Byte
+from X86.Init use ◌#◌
 from X86User.Abi.Errno use EAGAIN
 from X86User.Linux.Interface use Request, Request-Reply
 from X86User.Linux.State use State
 from X86User.Machine.Interface use OrError
+from native.List use replicate
 from std.Bool use Bool
+from std.List use [], cons≢nil
 from std.Option use Option, some
 from std.Path use ap, ◌≡◌
+
+is_whole : (size : ℕ) → replicate {A = Byte} size (0 # 8) ≡ [] → size < 4096
+unfolding replicate
+is_whole zero _ = omega
+is_whole (suc _) never = absurd (cons≢nil never)
 
 pub may_come :
     {processor : Processor} (world : Subscription) (task : Task processor) (is_over : State → Bool)
@@ -29,4 +39,6 @@ may_come _ _ _ (Request.syscall _ _ _) _ _ _ found after admitted quiet =
     (found, after, admitted, ap is_at_most_sigpipe quiet.0, tt)
 may_come _ _ _ Request.threadId _ kernel refuses _ _ _ _ =
     (OrError.error EAGAIN, kernel, refuses kernel, tt, tt)
+may_come _ _ _ (Request.readMapping _ _ size) _ kernel fits _ _ _ _ =
+    (replicate size (0 # 8), kernel, fits kernel, is_whole size, tt)
 may_come _ _ _ _ _ _ _ found after admitted _ = (found, after, admitted, tt, tt)

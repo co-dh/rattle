@@ -11,7 +11,7 @@ from Rattle.linux.specs.Lemmas.Follows.Rules use
     accounts_log, all_snoc, assigned_own, own_moves, own_task, trace_snoc, wp_bind, wp_get, wp_pure,
     wp_request
 from Rattle.linux.specs.Lemmas.Follows.Scene use
-    IsScene, Scene, Sees, Setup, ends_with, host_of, is_leaving, processor_of, sleeps_on
+    IsScene, Scene, Sees, Setup, ends_with, host_of, is_leaving, processor_of, shown_by, sleeps_on
 from Rattle.linux.specs.Lemmas.Follows.Table use
     Balances, Duties, IsBalanced, assign_duty, clear, doing
 from Rattle.linux.specs.Lemmas.Follows.Transfers.Descriptors.Events use
@@ -22,7 +22,8 @@ from Rattle.linux.specs.Lemmas.Follows.Transfers.Phases use
     Caller, during, is_copied, knows_nothing, task_in
 from Rattle.linux.specs.Lemmas.Follows.Transfers.Rows use Serves
 from Rattle.linux.specs.Lemmas.Follows.Waiters use awaits_reply, is_waiting
-from Rattle.linux.specs.Observe use LinuxEvent, add_event, name_of, request_of, waits_after
+from Rattle.linux.specs.Observe use
+    LinuxEvent, Openings, add_event, name_of, request_of, waits_after
 from Rattle.x86_processor.specs.Instruction use Registers
 from RattleDenotation.Platform use Event, Exchange, SystemCall, SystemRequest, replied, requested
 from RattleIntegers.Integer use pos, ℤ
@@ -74,6 +75,7 @@ mod _ (name : String) where
     unshown = 0;
     filled = [];
     lent = none;
+    maps = none;
   }
 
   abbrev the_request : SystemRequest
@@ -233,16 +235,16 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) where
               (then_steps id goes_on
                 (by_kernel (assigned_own gathered id (task (asking []))) (
                   replies (the_row name) [] the_result (the_exchange name the_result) refl
-                    it.is_listed is_fine (fits-from_bits i64 (toNat result) (toNat_lt result))
+                    it.is_listed is_fine (fits-from_bits i64 (toNat result) (toNat_lt result)) refl
                     refl))
                 stays)))
 
     abbrev the_event : LinuxEvent
     the_event = Interface.notice slot (Notice.answered call result)
 
-    is_shown :
-        (trace : List Event) → add_event trace the_event ≡ with_call name trace slot the_result
-    is_shown trace =
+    is_traced : (opened : Openings) (trace : List Event)
+        → add_event opened trace the_event ≡ with_call name trace slot the_result
+    is_traced _ trace =
         (λ i.
           cond (it.has_name i)
             (trace ++ [ requested slot (it.is_named i),
@@ -282,8 +284,9 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) where
                 (ap (ends_with {processor = processor_of setup}) is_own)
                 (ap (is_leaving {processor = processor_of setup}) is_own)
                 (all_snoc _ now.events the_event sees.scene.ordinary (rw it.has_name))
-                (ap (λ who. with_call name now.process.trace who the_result) (sym own_seat)
-                  ∙ sym (is_shown now.process.trace)
+                (ap (λ (trace : List Event). record (shown_by now) { trace = trace })
+                    (ap (λ who. with_call name now.process.trace who the_result) (sym own_seat)
+                      ∙ sym (is_traced now.reserved.opened now.process.trace))
                   ∙ trace_snoc now.events the_event sees.scene.trace)
                 (accounts_log sees.scene.ledger the_event refl);
           knows = record {
@@ -309,6 +312,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) where
           };
           opens = λ _ _ _ found. inl found;
           keeps_window = λ _ _ never. absurd (false≢true never);
+          keeps_opened = λ _ _. inl;
           guards = λ _ member. elim member [ ];
         }
 
@@ -328,7 +332,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) where
         (KernelProg.bind get λ (kernel : State). answer Sysno.getpid kernel.pid)
   gives_process_id = wp_bind _ _ (
       wp_get λ now sees.
-        answers both_give_ids.0 now.kernel.pid (id_is_small now.kernel.pid sees.scene.plain.9.4))
+        answers both_give_ids.0 now.kernel.pid (id_is_small now.kernel.pid sees.scene.plain.8.4))
 
   pub gives_thread_id :
       Serves setup slot id registers

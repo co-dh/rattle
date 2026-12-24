@@ -440,7 +440,7 @@ mod _ (word : ℕ → U64) where
                       ∙ no_bad_pointer setup caller sees operands
                           ((both_true have_bytes paths_end is_valid).0) (λ _ it. it) λ _ it. it),
               (_,
-              enters_phase setup caller entered calm false no_patch sees
+              enters_phase setup caller entered calm false no_patch sees (λ _. refl)
                 (holding (sent_from old wants)) calm (part_of wants.filled old) pins
                 now.process.trace now.events
                 (λ is_own. then_steps id sees.scene.is_running (by_kernel is_own gathers) stays)

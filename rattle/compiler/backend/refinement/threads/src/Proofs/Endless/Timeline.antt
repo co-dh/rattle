@@ -17,7 +17,7 @@ from RattleThreads.Machine use
     Host, KernelStep, Label, Phase, Process, ProcessStep, Task, UserStep, absent, acts, advancing,
     asleep, begins, by_kernel, by_user, clobbers, clobbers_early, copies, ends, entered, enters,
     executing, flushes, flushes_early, grants_thread, in_kernel, landing, leaves, moves_pages,
-    ready, resumes, retires, retries, sleeps, uses_stack, wakes_some, woken_up
+    ready, resumes, retires, retries, sleeps, stores_aside, uses_stack, wakes_some, woken_up
 from RattleThreads.Proofs.Endless.Flatten use Eventually, Flat, Route, flatten, forwards
 from RattleThreads.Proofs.Foresight use phase_of
 from RattleThreads.Runs use
@@ -203,6 +203,7 @@ mod _ {processor : Processor} (host : Host processor) (now : Process processor)
     kernel_adds : {service : Service} {phase next : Phase} {after : Process processor}
         → KernelStep host now id registers service phase next after
         → AddsAtMostOne now.memory id after.memory
+    kernel_adds (stores_aside piece _ _) = action_adds now.memory id (stores piece)
     kernel_adds (copies piece _ _) = action_adds now.memory id (stores piece)
     kernel_adds (clobbers piece _ _) = action_adds now.memory id (stores piece)
     kernel_adds (uses_stack piece _ _) = action_adds now.memory id (stores piece)

@@ -40,7 +40,7 @@ from RattleThreads.Proofs.Solo.Routines use
     wake_plan
 from RattleThreads.Proofs.Solo.Stretches use free_is_private
 from RattleThreads.Stubs use
-    AllShared, DoesNamed, DoesRow, IsStored, Loads, encoding_in, loads_of, transfer_of
+    AllShared, DoesNamed, DoesRow, IsStored, Loads, encoding_in, heard, loads_of, transfer_for
 from std.Bool use Bool, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -141,7 +141,7 @@ mod _ {processor : Processor} {build : Build processor} (given : Given build) (i
               does)) =
           let service : Service = finds_transfer find in
           let loads = loads_of row operands has_footprint.0 in
-          let transfer = transfer_of name footprint in
+          let transfer = transfer_for row name footprint in
           until_request given id region routine arguments start is_call service _ start.cpu m n
             (at_the_call given id region routine arguments start is_call) does
             λ cpu k _ inside well_formed requests results. at_last (some service) requests λ _.
@@ -150,7 +150,7 @@ mod _ {processor : Processor} {build : Build processor} (given : Given build) (i
                   free_is_private (setting_of build region)
                     (top given id region routine arguments start is_call) start.memory cpu.bytes
                     well_formed is_call.stack_is_free address (is_scratch address is_lent) in
-              (transfer_with built loads lent name footprint,
+              (transfer_with built loads lent row name footprint,
                 for_transfer
                   (may_transfer name operands next callers row footprint lent built it.0
                     inside.agree has_row has_footprint
@@ -167,12 +167,12 @@ mod _ {processor : Processor} {build : Build processor} (given : Given build) (i
                         (record cpu { bytes = bytes }) m k
                         (after_lending given id region routine arguments start is_call lent
                           cpu.bytes bytes is_scratch may_lend same inside)
-                        well_formed result (int i64 result) _ (λ _. tt)
+                        well_formed result (int i64 (heard transfer.maps result)) _ (λ _. tt)
                         (λ after is_resumed kept.
                           results.2 result is_small after is_resumed λ address is_left.
                             kept address (grind_qf only is_left)
                             ∙ same address (grind_qf only is_left))
-                        (it.2 result))
+                        (it.2 (heard transfer.maps result)))
                     find requests
                     λ accepted bytes same.
                       let either = built_or_loaded loads transfer built in

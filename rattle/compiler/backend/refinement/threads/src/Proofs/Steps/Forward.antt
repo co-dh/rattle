@@ -253,14 +253,16 @@ mod _ {processor : Processor} (given : Premises processor) where
     abbrev pub first_state : State
     first_state =
         running [ new_thread given.build.source.main ]
-          (first_whole given.build main_region statics tables first.memory first.mapped).world
+          (first_whole given.build main_region statics tables first.memory first.mapped
+            first.filed).world
 
     -- Only `main` exists, and its side of the simulation is in this state.
     pub record IsFirst (main : ThreadState processor) : Type 0 where
       pub starts : StartsIn (source_in given.build) first_state
       pub shared :
           given.Shared
-            (first_whole given.build main_region statics tables first.memory first.mapped)
+            (first_whole given.build main_region statics tables first.memory first.mapped
+              first.filed)
       pub were_built : WereBuilt given tables
       pub has_thread : main.thread ≡ new_thread given.build.source.main
       pub has_frames : main.frames ≡ []
@@ -288,7 +290,9 @@ mod _ {processor : Processor} (given : Premises processor) where
             first_state
             λ _. 0
     related_at_start safe main it will_retry =
-        let whole = first_whole given.build main_region statics tables first.memory first.mapped in
+        let whole =
+          first_whole given.build main_region statics tables first.memory first.mapped
+            first.filed in
         let own = first_local given.build main_region statics tables first.memory in
         let ghost : Ghost processor = record {
           threads = [ new_thread given.build.source.main ];

@@ -317,6 +317,7 @@ mod _ {processor : Processor} (build : Build processor) (whole : Whole processor
       buffered = away.core.buffered;
       real_bytes = away.core.real_bytes;
       held_writable = away.core.held_writable;
+      files = away.core.files;
       unborn = away.core.unborn;
     }
 
@@ -392,6 +393,7 @@ mod _ {processor : Processor} (build : Build processor) (whole : Whole processor
                   ∙ had);
             spare_is_drained =
                 λ other _ _ same. subst (λ it. g.real.buffers it ≡ []) (grind_qf only same) drained;
+            is_unfiled = λ _ _ _ never. absurd (grind_qf only never);
             keeps_kept = λ _ other _ ended started.
                 let not_child : ¬ (other ≡ g.count) = λ same. omega (same, started) in
                 (assigned_elsewhere g.chart.regions g.count (some (region_in build part)) other

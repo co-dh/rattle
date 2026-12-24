@@ -9,6 +9,7 @@ from Rattle.linux.specs.Lemmas.Follows.Follows use
     Becomes, Ends, IsFinal, Stay, Then, Wp, is_farewell, with_notice
 from Rattle.linux.specs.Lemmas.Follows.Group use
     Feels, IsPlainTask, Mood, dying, is_from_outside, listing, struck, unaware
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Files use writes_no_file
 from Rattle.linux.specs.Lemmas.Follows.Rules use
     logs, own_task, unchanged, wp_bind, wp_chance, wp_get, wp_get_modify, wp_if, wp_modify, wp_pure,
     wp_request, wp_same, wp_when
@@ -267,10 +268,10 @@ mod _ {setup : Setup} {slot : ℕ} {Fails : ℕ → Stay setup → Type 0} where
   unfolding releasePiLocks inAnyOrder
   wp_release_locks {stay} _ h = wp_bind _ _ (
       wp_get λ _ first. wp_bind _ _ (
-        wp_same (pure tt) (rw first.scene.plain.5) (
+        wp_same (pure tt) (rw first.scene.plain.4) (
           wp_pure (
             wp_modify _ λ now sees. (stay.local,
-              ignores {old = now.kernel} (alike (rw sees.scene.plain.5) refl) (unchanged sees),
+              ignores {old = now.kernel} (alike (rw sees.scene.plain.4) refl) (unchanged sees),
               h)))))
 
   wp_release :
@@ -311,7 +312,8 @@ mod _ {setup : Setup} {slot : ℕ} {Fails : ℕ → Stay setup → Type 0} where
           wp_get λ _ sees.
             wp_when _ _
               (λ on. absurd (false≢true (
-                  ap (λ files. List.any files λ it. writesThrough it) (sym sees.scene.plain.2)
+                  sym (
+                    writes_no_file _ λ it listed. (sees.scene.movable.files it listed).is_private.0)
                   ∙ on)))
               λ _. record {
                 holds = λ later still. ending_process_ends stay still status (

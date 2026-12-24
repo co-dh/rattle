@@ -35,14 +35,14 @@ from RattleMachine.Thread use Caller, Computation, Thread
 from RattleMachine.World use
     RequestChoice, Sleeper, World, after_seq_cst, atomic_answer, before_seq_cst, perform,
     perform_atomic, perform_plain, refusals, skips_nothing_fenced, start_call, written
-from RattleMemory.Memory use ThreadId
+from RattleMemory.Memory use ThreadId, maps_file
 from RattleMemory.Proofs.Memory use IfDone, if_done-bind
-from RattleMemory.Result use Result, assume, assumed, done, undefined, ◌>>=◌
+from RattleMemory.Result use Result, assume, assumed, done, require, undefined, ◌>>=◌
 from RattleThreads.Proofs.Forward use Stretch, no_stretch, starts_with
 from RattleTrees.Tree use step
 from native.Bool use eqb
 from native.List use get_elem?, set
-from std.Bool use Bool, cond, false, true, ◌||◌
+from std.Bool use Bool, cond, false, not, true, ◌||◌
 from std.HLevel use ⊥_prop
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ∥∥₁_elim, ◌⊎◌
@@ -104,6 +104,7 @@ mod _ (id : ThreadId) where
             (atomic_keeps o pointer size age (before_seq_cst x86_64 id o world)) λ _ kept. kept
   perform_keeps (remap_pages _ _ _) _ none _ = (refl, refl)
   perform_keeps (remap_pages pointer size new_size) _ (some address) world =
+      if_done-bind (KeepsRest world) (require (not (maps_file world.memory pointer))) _ λ _ _.
       keeps_then world (perform_plain x86_64 id (load pointer size 1) tt world) _ grind_qf
         λ loaded once.
           keeps_then world (perform_plain x86_64 id (unmap_pages pointer size) tt loaded.1) _

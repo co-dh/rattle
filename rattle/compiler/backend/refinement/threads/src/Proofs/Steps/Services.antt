@@ -26,10 +26,11 @@ from RattleThreads.Kernel use Service, ends_process, whole_pages
 from RattleThreads.Machine use
     Host, KernelStep, Phase, Process, abandons, answered, clobbers, clobbers_early, copies, ends,
     entered, gathers, grants_pages, grants_stack, grants_thread, has_advised, has_copied,
-    has_discarded, has_set_up, has_told, has_yielded, in_kernel, keeps_pages, moves_pages,
-    refuses_move, refuses_pages, refuses_stack, refuses_thread, removes_pages, replies,
-    reserves_pages, retries, sends, set_up, settles, skips_sleep, sleeps, starts_discard,
-    stops_sleeping, takes_advice, tells_size, uses_stack, wakes_some, with_task, withdraws
+    has_discarded, has_refused, has_set_up, has_told, has_yielded, in_kernel, keeps_pages,
+    maps_file, moves_pages, refuses_file, refuses_move, refuses_pages, refuses_stack,
+    refuses_thread, removes_pages, replies, reserves_pages, retries, sends, set_up, settles,
+    skips_sleep, sleeps, starts_discard, stops_sleeping, stores_aside, takes_advice, tells_size,
+    uses_stack, wakes_some, with_task, withdraws
 from RattleThreads.Proofs.Foresight use Retags, Tags
 from RattleThreads.Proofs.Forward use IsRecent, no_stretch, starts_with
 from RattleThreads.Proofs.Protocol use for_abort, for_exit, for_panic, for_return
@@ -39,6 +40,7 @@ from RattleThreads.Proofs.Steps.Futexes use
     follows_no_sleep, follows_sleep, follows_wake, follows_waking, follows_yield
 from RattleThreads.Proofs.Steps.Invariant use
     Core, Delay, Ghost, IsPoised, Premises, is_plain_answer, slice_of, spares_of
+from RattleThreads.Proofs.Steps.MapsFile use follows_file
 from RattleThreads.Proofs.Steps.Mir use Leads, requests
 from RattleThreads.Proofs.Steps.Moves use Followed, IsAwake
 from RattleThreads.Proofs.Steps.Pages use
@@ -50,7 +52,8 @@ from RattleThreads.Proofs.Steps.Serving use
 from RattleThreads.Proofs.Steps.Sleepers use is_awake
 from RattleThreads.Proofs.Steps.Spawning use follows_no_spawn, follows_spawn
 from RattleThreads.Proofs.Steps.Transfers use
-    follows_copy, follows_gather, follows_last_copy, follows_reply, follows_send, follows_stack_use
+    follows_aside, follows_copy, follows_gather, follows_last_copy, follows_no_file,
+    follows_refused, follows_reply, follows_send, follows_stack_use
 from RattleTrees.Node use ret
 from native.List use get_elem?, length, length-map
 from std.Bool use false, not, true, ◌&&◌
@@ -110,7 +113,8 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
               follows_grant given id core it (rw spares.0 at offer) (has_asked ∙ spares.1) start
                 (aligned, low, high, λ address inside. grind_qf only (unused address inside))
                 λ address inside. grind_qf only (unused address inside))
-        | inr (_, never, _, _, _) ↦ absurd (cc only never)
+        | inr (inl (_, never, _, _, _)) ↦ absurd (cc only never)
+        | inr (inr it) ↦ absurd (cc only it.is_transfer.1)
       ]
   by_service takes_advice is_task _ =
       let it = has_entered given id core is_task tt in
@@ -121,7 +125,8 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
             let spares = spares_of way in
             with_same_tags
               (follows_advised given id core it (rw spares.0 at offer) (has_none ∙ spares.1) result)
-        | inr (_, never, _, _, _) ↦ absurd (cc only never)
+        | inr (inl (_, never, _, _, _)) ↦ absurd (cc only never)
+        | inr (inr it) ↦ absurd (cc only it.is_transfer.1)
       ]
   by_service (refuses_pages error) is_task _ =
       let it = has_entered given id core is_task tt in
@@ -129,7 +134,8 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
   by_service set_up is_task _ = elim ((has_entered given id core is_task tt).serves) [ ]
   by_service (has_set_up _) is_task _ = elim (is_living given id core is_task λ never. never) [
     | inl it ↦ elim it.4 [ ]
-    | inr (_, never, _, _, _) ↦ absurd (cc only never)
+    | inr (inl (_, never, _, _, _)) ↦ absurd (cc only never)
+    | inr (inr it) ↦ absurd (cc only it.is_transfer.1)
   ]
   by_service (tells_size _ _) is_task _ = elim ((has_entered given id core is_task tt).serves) [ ]
   by_service (has_told _) is_task _ =
@@ -192,7 +198,8 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
   by_service {registers} {service} (has_discarded result) is_task _ =
       elim (is_living given id core is_task λ never. never) [
         | inl (_, _, _, (way, _), _) ↦ elim way [ ]
-        | inr (_, is_discard, it, _, _) ↦ with_same_tags (
+        | inr (inr it) ↦ absurd (cc only it.is_transfer.1)
+        | inr (inl (_, is_discard, it, _, _)) ↦ with_same_tags (
             changes_task given id core (in_kernel registers service (answered result)) (
               plainly_answered given id service result
                 (ap (λ it. is_plain_answer it result) is_discard)
@@ -236,10 +243,31 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
   by_service (uses_stack piece can_act within) is_task _ =
       λ new_tags. follows_stack_use given id core is_task piece new_tags can_act within
   by_service sends is_task _ = with_same_tags (follows_send given id core is_task)
-  by_service (replies row received result event is_event is_row allowed result_fit fit) is_task _ =
+  by_service (replies row received result event is_event is_row allowed result_fit fit no_maps)
+        is_task _ =
       with_same_tags (
         follows_reply given id core is_task row received result event is_event is_row allowed
-          result_fit fit)
+          result_fit fit no_maps)
+  by_service (refuses_file row event is_event is_maps is_row allowed) is_task _ =
+      with_same_tags
+        (follows_no_file given id core is_task row event is_event is_maps is_row allowed)
+  by_service (has_refused error is_maps) is_task _ =
+      elim (is_living given id core is_task λ never. never) [
+        | inl (_, _, _, (way, _), _) ↦ elim way [ ]
+        | inr (inl (_, never, _, _, _)) ↦ absurd (cc only never)
+        | inr (inr it) ↦ with_same_tags (follows_refused given id core it error)
+      ]
+  by_service
+        (maps_file row bytes start contents event is_event is_maps positive is_row allowed is_small
+          small same _ aligned low high unused)
+        is_task _ =
+      with_same_tags (
+        follows_file given id core is_task row bytes start contents event is_event is_maps positive
+          is_row allowed is_small small same
+          (aligned, low, high, λ address inside. grind_qf only (unused address inside))
+          λ address inside. grind_qf only (unused address inside))
+  by_service (stores_aside piece can_act within) is_task _ =
+      λ new_tags. follows_aside given id core is_task piece new_tags can_act within
   by_service (copies piece can_act within) is_task _ =
       λ new_tags. follows_copy given id core is_task piece new_tags can_act within
   by_service (has_copied has_all) is_task _ =

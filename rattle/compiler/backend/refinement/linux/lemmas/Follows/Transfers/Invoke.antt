@@ -530,6 +530,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) {row 
         is_traced = rw (it.is_traced.0, it.is_traced.1);
         row = loading_as it.is_listed.0 row;
         has_row = it.is_listed.1;
+        gives_no_pages = refl;
         allows = λ _ reply holds.
             let event = reply_shown shown reply (request_for wanted (sent_from old wanted)) in
             let count = toNat reply.result in
@@ -606,7 +607,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) {row 
                         (λ address inside. grind_qf only (inside, is_low address)) were_read in
                     wp_weaken
                       (wp_on_table (caller_with last) found now.kernel given (fits refusals args)
-                        args sees.scene.plain.9.0 marshaled.is_traced
+                        args sees.scene.plain.8.0 marshaled.is_traced
                         (subst (λ asked. Suits asked given (fits refusals args) args found.fds)
                           (sym marshaled.is_named)
                           (does_suit (request_for wanted (sent_from old wanted)) given found.result

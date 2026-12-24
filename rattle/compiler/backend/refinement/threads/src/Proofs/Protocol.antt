@@ -47,11 +47,12 @@ from RattleThreads.Kernel use
 from RattleThreads.Machine use HasReturn
 from RattleThreads.Proofs.Forward use IsAccessible
 from RattleThreads.Proofs.Lending use MayLend, MayShow, SameBeside
-from RattleThreads.Stubs use Loads, loads_of, transfer_of, with_built, with_found
+from RattleThreads.Stubs use
+    Loads, heard, loads_of, transfer_for, transfer_of, with_built, with_found
 from RattleTrees.Node use ret
 from native.Bool use eqb
 from native.List use get_elem?
-from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
@@ -116,9 +117,10 @@ abbrev pub ranges_of : List Buffer → List Range
 ranges_of = map λ (it : Buffer). range it.start.address it.size
 
 abbrev pub transfer_with :
-    (built : List Range) → Loads → Option LentStack → (name : String) → Footprint → Transfer
-transfer_with built loads lent name footprint =
-    record (with_built built loads (transfer_of name footprint)) { lent = lent }
+    (built : List Range) → Loads → Option LentStack → SystemCall → (name : String) → Footprint
+    → Transfer
+transfer_with built loads lent row name footprint =
+    record (with_built built loads (transfer_for row name footprint)) { lent = lent }
 
 abbrev pub AreShared : Memory → List Buffer → Type 0
 AreShared _ [] = Unit
@@ -226,17 +228,19 @@ mod _ {processor : Processor} (build : Build processor) (id : ThreadId) (region 
         → MayShow (setting_of build region) now.memory lent built
         → ((bytes : ℕ → ℕ) (result : ℤ)
             → SameBeside lent now.cpu.bytes bytes
-            → fits i64 result ≡ true
+            → (is_some (transfer_for row name footprint).maps || fits i64 result) ≡ true
             → Continues build id region sequel spare
                 (record now { cpu.bytes = bytes })
                 result spare
-                λ _ thread. thread ≡ resumed (next result) callers)
+                λ _ thread.
+                  thread
+                  ≡ resumed (next (heard (transfer_for row name footprint).maps result)) callers)
         → (find : (ℕ → ℕ) → Option Transfer)
         → build.host.kernel.service_at now.cpu.registers ≡ some (finds_transfer find)
         → (row.accepts (sent_from now.cpu.bytes (transfer_of name footprint)) ≡ true
             → IsFound find now.cpu.bytes
-                (transfer_with built (loads_of row operands found.0) lent name footprint))
-        → MayTransfer (transfer_with built (loads_of row operands found.0) lent name footprint)
+                (transfer_with built (loads_of row operands found.0) lent row name footprint))
+        → MayTransfer (transfer_with built (loads_of row operands found.0) lent row name footprint)
 
   abbrev pub GetsPages :
       (new_spare : Spare) (next : Option Pointer → Computation) → List Caller → Type 0
@@ -302,6 +306,7 @@ mod _ {processor : Processor} (build : Build processor) (id : ThreadId) (region 
         → now.thread ≡ at_builtin (on_memory (unmap_pages pointer size)) next callers
         → InSync processor (setting_of build region) now
         → spare ≡ no_spare
+        → 0x4_0000 ≤ size
         → (MayReach (source_in build) (on_memory (unmap_pages pointer size))
             → (result : ℤ)
             → GoesOnAs result (discarded (range pointer.address size)) (next tt) callers)

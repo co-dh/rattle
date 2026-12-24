@@ -457,7 +457,7 @@ mod _ {setup : Setup} (Returns : U64 → Stay setup → Type 0) (Fails : ℕ →
             (eqb (whole 4) 0
               || (leb (whole 5 + 4) (whole 1) || leb (whole 1 + whole 2) (whole 5))
                 && not (MmState-sharedAt now.kernel.mm (whole 5) 4))
-            (grind_qf only (holds, none_is_shared now.kernel.mm (whole 5) 4 sees.scene.plain.8))
+            (grind_qf only (holds, none_is_shared now.kernel.mm (whole 5) 4 sees.scene.plain.7))
             goes))
   passes_guard Sysno.ppoll _ never holds goes =
       let word = word_in context in

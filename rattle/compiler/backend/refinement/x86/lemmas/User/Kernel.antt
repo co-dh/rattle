@@ -5,20 +5,22 @@
 --
 -- `piece_is_ordered` restates part of the model's `isCopy`.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.x86_processor.specs.Lemmas.ModelFacts use
     NoneShorter, enqueue_lengthens, serving_lengthens
 from Rattle.x86_processor.specs.Lemmas.User.Matches use
     AreValid, HasPages, IsCurrent, IsStoreFor, MemoryMatches, Pages, has_right, place_of
 from Rattle.x86_processor.specs.Lemmas.User.Memory use
     buffered_address, copies_match, enqueue_matches, patch_for, patch_for_is_right, patch_has_bytes,
-    same_slot, store_matches, view_matches
+    also_written, fills_match, none_is_filled_at, same_slot, store_matches, view_matches,
+    with_written
 from RattleLanguage.Bytes use in_range, range
 from RattleLanguage.Options use is_some
 from RattleLemmas.Proofs.Tests use by_equality, cond_of_false, cond_of_true
 from RattleLists.Cases use both_true, by_test, unless_true
 from RattleMemory.Memory use ThreadId
-from RattleThreads.Buffers use Buffered, CanAct, IsWithin, Store, after_action, seen_by, stores
+from RattleThreads.Buffers use
+    Buffered, CanAct, IsWithin, Store, after_action, no_patch, seen_by, stores
 from RattleThreads.Kernel use bytes_in, filled_with
 from RattleThreads.Machine use word_at
 from RattleThreads.Proofs.Solo.Systems use by_option
@@ -65,6 +67,7 @@ from X86User.Proofs.Lent use fills_at
 from native.List use get_or, length
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌||◌
 from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
 from std.Option use Option, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -94,24 +97,42 @@ pub data Buffers (id : ThreadId) (area : ℕ → Bool) : (before after : Buffere
       → Buffers id area (after_action before id (stores piece)) after
       → Buffers id area before after
 
-mod _ {space : AddressSpace} {pages : Pages} (has_pages : HasPages space pages) where
+mod _ (space : AddressSpace) (pages : Pages) where
   looked_up : (kind : AccessKind) (size start : ℕ)
-      → Throughout start size (has_right pages kind)
+      → ((address : ℕ)
+          → start ≤ address
+          → address < start + size
+          → lookup space kind address ≡ some (place_of pages address))
       → let found = L.map (lookup space kind) (L.range' start size) in
         (L.filterMap (λ it. it) found ≡ places pages start size)
         × (L.all found Option.isSome ≡ true)
   looked_up _ zero _ _ = (refl, refl)
-  looked_up kind (suc size) start may =
-      let rest = looked_up kind size (suc start) λ address low high. may address omega omega in
-      rw (has_pages.looks_up kind start (may start omega omega))
-        (ap (place_of pages start ∷◌) rest.0, rest.1)
+  looked_up kind (suc size) start leads =
+      let rest = looked_up kind size (suc start) λ address low high. leads address omega omega in
+      rw (leads start omega omega) (ap (place_of pages start ∷◌) rest.0, rest.1)
 
-  pub buffer_is_placed : (buffer : Buffer)
-      → Throughout (toNat buffer.start) buffer.size (has_right pages buffer.kind)
-      → (Buffer-loc buffer space ≡ places pages (toNat buffer.start) buffer.size)
-        × (Buffer-accessible buffer space ≡ true)
+  abbrev pub IsAt : Buffer → Type 0
+  IsAt buffer =
+      (Buffer-loc buffer space ≡ places pages (toNat buffer.start) buffer.size)
+      × (Buffer-accessible buffer space ≡ true)
+
+  pub leads_to : (buffer : Buffer)
+      → ((address : ℕ)
+          → toNat buffer.start ≤ address
+          → address < toNat buffer.start + buffer.size
+          → lookup space buffer.kind address ≡ some (place_of pages address))
+      → IsAt buffer
   unfolding Buffer-loc Buffer-accessible Buffer-addresses
-  buffer_is_placed buffer = looked_up buffer.kind buffer.size (toNat buffer.start)
+  leads_to buffer = looked_up buffer.kind buffer.size (toNat buffer.start)
+
+pub buffer_is_placed : {space : AddressSpace} {pages : Pages}
+    → HasPages space pages
+    → (buffer : Buffer)
+    → Throughout (toNat buffer.start) buffer.size (has_right pages buffer.kind)
+    → IsAt space pages buffer
+buffer_is_placed {space} {pages} has_pages buffer may =
+    leads_to space pages buffer λ address low high.
+      has_pages.looks_up buffer.kind address (may address low high)
 
 copy_is_ordered : (entry : BufferEntry)
     → BufferEntry-isWrite StoreKind.plain entry
@@ -195,9 +216,14 @@ view_after_pieces (entry ∷ rest) real agent =
     ∙ write_twice _ _ _
 
 mod _ {pages : Pages} (valid : AreValid pages) where
-  written_in_order : (bytes : List Byte) (start : ℕ)
-      → Throughout start (L.length bytes) pages.is_present
-      → (address : ℕ) → pages.is_present address ≡ true
+  pub written_in_order : (own : ℕ → Bool)
+      → ((a b : ℕ)
+          → own a ≡ true
+          → own b ≡ true
+          → place_of pages a ≡ place_of pages b
+          → a ≡ b)
+      → (bytes : List Byte) (start : ℕ) → Throughout start (L.length bytes) own
+      → (address : ℕ) → own address ≡ true
       → (old : Byte)
       → toNat (
           byteAfter
@@ -209,13 +235,13 @@ mod _ {pages : Pages} (valid : AreValid pages) where
             (get_or (numbers bytes) (address - start) 0)
             (toNat old)
   unfolding byteAfter
-  written_in_order [] start _ address _ old =
+  written_in_order _ _ [] start _ address _ old =
       let outside : in_range (range start 0) address ≡ false = grind_qf in
       sym (cond_of_false _ _ _ outside)
-  written_in_order (first ∷ rest) start all_present address present old =
+  written_in_order own apart (first ∷ rest) start all_own address is_own old =
       let later =
-        written_in_order rest (suc start) (λ it low high. all_present it omega omega) address
-          present in
+        written_in_order own apart rest (suc start) (λ it low high. all_own it omega omega) address
+          is_own in
       by_equality address start
         (λ is_first.
           let offset : address - start ≡ 0 = omega in
@@ -235,7 +261,7 @@ mod _ {pages : Pages} (valid : AreValid pages) where
           rw
             (beq_false_of_ne ⦃eq = eqNat⦄ (place_of pages address) (place_of pages start) λ here.
               differs
-                (valid.has_no_aliases address start present (all_present start omega omega) here))
+                (apart address start is_own (all_own start omega omega) here))
             (later old
               ∙ by_test (in_range (range (suc start) (length (numbers rest))) address)
                   (λ inside.
@@ -398,7 +424,7 @@ mod _ {pages : Pages} (valid : AreValid pages) where
             sym (view_matches valid still slot id seated address present)
             ∙ ap (λ contents. toNat (Table.get contents (place_of pages address))) is_written
             ∙ ap toNat (Contents-get_write _ whole _)
-            ∙ written_in_order bytes start
+            ∙ written_in_order pages.is_present valid.has_no_aliases bytes start
                 (λ it low high. valid.writable_is_present it (writable it low high)) address present
                 _
             ∙ ap
@@ -424,6 +450,33 @@ mod _ {pages : Pages} (valid : AreValid pages) where
           has_stored _ after (view_after_store served) (_,
             first_piece piece.0 (piece.3 middle) piece.2 no_more,
             store_matches valid matches slot id seated served piece.0 piece.1)
+
+  -- The kernel fills pages that the process doesn't have yet.
+  pub fills_whole : {seat : ℕ → Option ThreadId} {real : Memory ℕ} {middle : Buffered}
+      → MemoryMatches pages seat real middle
+      → (slot : ℕ) (id : ThreadId) → seat slot ≡ some id
+      → (start : ℕ) (bytes : List Byte)
+      → ((address : ℕ)
+          → start ≤ address
+          → address < start + L.length bytes
+          → pages.aside.filler (pages.frame_of (address / 4096)) ≡ some slot)
+      → {profile : Profile} {after : Memory ℕ}
+      → let whole = L.zip (places pages start (L.length bytes)) bytes in
+        Serve profile real (Agent.processor slot) (MemEvent.store StoreKind.plain whole) after
+        → MemoryMatches
+            (with_written valid (also_written valid pages.aside.written whole))
+            seat after
+            (after_action middle id (stores (record { patch = no_patch; is_unordered = false })))
+  unfolding Bytes-loc
+  fills_whole matches slot id seated start bytes filled served =
+      let whole = L.zip (places pages start (L.length bytes)) bytes in
+      fills_match valid matches slot id seated served λ place listed.
+        let found = map_source (λ (pair : PAddr × Byte). pair.0) whole listed in
+        let inside =
+          place_is_listed pages start _ place (
+            subst (◌∈ places pages start (L.length bytes)) found.2 (mem-zip _ bytes found.1).0) in
+        let frame : pages.frame_of (inside.0 / 4096) ≡ place / 4096 = omega inside.1 in
+        sym (ap pages.aside.filler frame) ∙ filled inside.0 inside.2 inside.3
 
   -- The kernel may also write pinned bytes again, with the values that they have.
   pub copies_out :
@@ -473,14 +526,19 @@ mod _ {pages : Pages} (valid : AreValid pages) where
       not-any _ _ (
         forall_mem_map _ BufferEntry-bytes (Table.get real.buffer (Agent.processor slot))
           λ entry listed. not-any _ _ λ it inside. unless_true _ λ contained.
-            let (address, here, writable, own_slot, id, own, seated, buffered) =
+            let (own_slot, id, own, seated, how) =
               buffered_address valid matches _ entry listed it (mem_of_contains _ it contained) in
             let found = place_is_listed pages start size it inside in
-            let same =
-              valid.has_no_aliases found.0 address (present found.0 found.2 found.3)
-                (valid.writable_is_present address writable) (found.1 ∙ sym here) in
-            unbuffered id found.0 (ap seat (same_slot slot own_slot own) ∙ seated) found.2 found.3
-              (ap (is_buffered middle id) same ∙ buffered)))
+            let there = present found.0 found.2 found.3 in
+            elim how [
+              | inl (address, here, writable, buffered) ↦
+                  let same =
+                    valid.has_no_aliases found.0 address there
+                      (valid.writable_is_present address writable) (found.1 ∙ sym here) in
+                  unbuffered id found.0 (ap seat (same_slot slot own_slot own) ∙ seated) found.2
+                    found.3 (ap (is_buffered middle id) same ∙ buffered)
+              | inr filled ↦ none_is_filled_at valid found.0 it there found.1 filled
+            ]))
 
 -- ## Only a landing shortens a buffer
 

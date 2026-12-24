@@ -14,7 +14,7 @@ from Rattle.linux.specs.Lemmas.Follows.Futex.Yield use provides_yield
 from Rattle.linux.specs.Lemmas.Follows.Group use Feels, cornered
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Claim use provides_probe
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Discard use provides_madvise
-from Rattle.linux.specs.Lemmas.Follows.Mapping.Map use provides_mmap
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Named use provides_mmap
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Paging use wp_paged
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Remap use provides_mremap
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Unmap use provides_munmap
@@ -48,7 +48,8 @@ from Rattle.linux.specs.Lemmas.Operands use
     is_apart, is_clear, is_transfer_of, itself, may_ask, service_for, was_addressed, was_asked
 from Rattle.linux.specs.Lemmas.Services use
     IsCallOf, advice_is_its_call, argument_register, has_settings, is_probe, list_services,
-    own_services, probe_service, register, row_service, service_at, service_of_call, services
+    map_service, own_services, probe_service, register, row_service, service_at, service_of_call,
+    services, which_mapping
 from Rattle.x86_processor.specs.Instruction use Registers
 from Rattle.x86_processor.specs.Lemmas.User.Thread use IsContext
 from RattleLanguage.Options use bind, find, only_if
@@ -65,9 +66,11 @@ from RattleThreads.Kernel use Service, Transfer, finds_transfer, found_in, trans
 from RattleThreads.Machine use entered, in_kernel
 from RattleThreads.Runs use AsksOnly
 from X86.Base.Bits use toNat
+use X86.Base.Table
 from X86.Init use eqBits, eqNat, ◌==◌, ◌∈◌
 from X86.State.Interrupt use Exception
-from X86.State.Regs use Gpr, UserRegs, r10, r11, rax, rcx, rdi, rdx, rsi
+from X86.State.Regs use Gpr, UserRegs, r10, r11, r8, rax, rcx, rdi, rdx, rsi
+use X86.Std.BitVec
 use X86.Std.List
 use X86User.Abi.Sysno
 from X86User.Abi.Sysno use Sysno
@@ -91,11 +94,10 @@ use std.Option
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, fun_ext, refl, subst, sym, transport, ◌∙◌, ◌≡◌
 
--- Those that the runtime makes for itself.
+-- Those that the runtime makes for itself, but for `mmap`, which a program makes too.
 abbrev used_calls : List Sysno
-used_calls = [ Sysno.mremap, Sysno.mmap, Sysno.munmap, Sysno.clone, Sysno.futex, Sysno.exit,
-    Sysno.exit_group, Sysno.rt_sigaction, Sysno.getrlimit, Sysno.sysinfo, Sysno.sched_yield,
-    Sysno.madvise ]
+used_calls = [ Sysno.mremap, Sysno.munmap, Sysno.clone, Sysno.futex, Sysno.exit, Sysno.exit_group,
+    Sysno.rt_sigaction, Sysno.getrlimit, Sysno.sysinfo, Sysno.sched_yield, Sysno.madvise ]
 
 -- Linux passes the call to `doSyscall`.
 abbrev IsRouted : Sysno → Type 0
@@ -127,17 +129,15 @@ all_routed : Each IsRouted used_calls
 unfolding x86_user-specs-Proofs-Unfold-all
 all_routed = ((refl, refl, refl), ((refl, refl, refl), ((refl, refl, refl), ((refl, refl, refl),
     ((refl, refl, refl), ((refl, refl, refl), ((refl, refl, refl), ((refl, refl, refl),
-    ((refl, refl, refl), ((refl, refl, refl), ((refl, refl, refl), ((refl, refl, refl),
-    tt))))))))))))
+    ((refl, refl, refl), ((refl, refl, refl), ((refl, refl, refl), tt)))))))))))
 
 all_dispatched : Each IsDispatched used_calls
 unfolding dispatch
 all_dispatched = (λ _ _ _ it. rw it, (λ _ _ _ it. rw it, (λ _ _ _ it. rw it, (λ _ _ _ it. rw it,
     (λ _ _ _ it. rw it, (λ _ _ _ it. rw it, (λ _ _ _ it. rw it, (λ _ _ _ it. rw it,
-    (λ _ _ _ it. rw it, (λ _ _ _ it. rw it, (λ _ _ _ it. rw it, (λ _ _ _ it. rw it, tt))))))))))))
+    (λ _ _ _ it. rw it, (λ _ _ _ it. rw it, (λ _ _ _ it. rw it, tt)))))))))))
 
-used_numbers :
-    List.map Sysno.number used_calls ≡ [ 25, 9, 11, 56, 202, 60, 231, 13, 97, 99, 24, 28 ]
+used_numbers : List.map Sysno.number used_calls ≡ [ 25, 11, 56, 202, 60, 231, 13, 97, 99, 24, 28 ]
 unfolding x86_user-specs-Proofs-Unfold-all
 used_numbers = refl
 
@@ -157,15 +157,17 @@ in_either test f [] (first ∷ rest) = ap (test first.number ||◌) (in_either t
 in_either test f (_ ∷ own) among = grind_qf only (in_either test f own among)
 
 own_numbers : (test : ℕ → Bool) (value : _ → ℕ)
-    → (List.any [ 25, 9, 11, 56, 202, 60, 231, 13, 97, 99, 24, 28 ] test
-        || List.any indirect_calls λ it. test (indirect_row it).number)
+    → ((List.any [ 25, 11, 56, 202, 60, 231, 13, 97, 99, 24, 28 ] test
+          || List.any indirect_calls λ it. test (indirect_row it).number)
+        || test 9)
       ≡ List.any (own_services value ++ list_services value) λ it. test it.0
 own_numbers _ _ = grind_qf
 
 names_a_call : (registers : Registers) (number : ℕ) (service : Service)
     → service_numbered registers number ≡ some service
-    → (List.any used_calls (λ it. eqb (Sysno.number it) number)
-          || (List.any indirect_calls λ it. eqb (indirect_row it).number number)
+    → ((List.any used_calls (λ it. eqb (Sysno.number it) number)
+            || (List.any indirect_calls λ it. eqb (indirect_row it).number number))
+          || eqb 9 number
         ≡ true)
       ⊎ (List.any rows (λ it. eqb it.number number) ≡ true)
 names_a_call registers number service found =
@@ -175,7 +177,8 @@ names_a_call registers number service found =
     either_true _ is_listed (
       ap
         (λ numbers.
-          (List.any numbers test || List.any indirect_calls λ it. test (indirect_row it).number)
+          ((List.any numbers test || List.any indirect_calls λ it. test (indirect_row it).number)
+            || test 9)
           || is_listed)
         used_numbers
       ∙ ap (◌|| is_listed) (own_numbers test value)
@@ -215,11 +218,15 @@ usual_sigaction registers _ _ is_context found =
       ap (toNat {n = 64}) (is_context.same_gpr rdi cc cc))
 
 usual_mmap : IsUsedAsUsual Sysno.mmap
-unfolding syscallArgs argNat
-usual_mmap registers _ _ is_context found =
-    grind_qf only (ap (service_numbered registers) (sym narrowed_numbers.2) ∙ found,
-      ap (toNat {n = 64}) (is_context.same_gpr rdx cc cc),
-      ap (toNat {n = 64}) (is_context.same_gpr r10 cc cc))
+unfolding syscallArgs argNat BitVec.toNat BitVec.ofNat
+usual_mmap registers _ service is_context found =
+    let rights = ap (toNat {n = 64}) (is_context.same_gpr rdx cc cc) in
+    let kind = ap (toNat {n = 64}) (is_context.same_gpr r10 cc cc) in
+    elim (which_mapping (register registers) service
+      (ap (service_numbered registers) (sym narrowed_numbers.2) ∙ found)) [
+        | inl (fit, is_private, _) ↦ rw (rights, kind, is_private) (grind_qf only fit)
+        | inr (fit, _) ↦ grind_qf only (fit, rights, kind)
+      ]
 
 usual_mremap : IsUsedAsUsual Sysno.mremap
 unfolding syscallArgs argNat
@@ -246,15 +253,36 @@ usual_getrlimit registers _ _ is_context found =
       ap (toNat {n = 64}) (is_context.same_gpr rdi cc cc))
 
 all_usual : Each IsUsedAsUsual used_calls
-all_usual = (usual_mremap, (usual_mmap, (λ _ _ _ _ _. refl, (usual_clone, (usual_futex,
-    (λ _ _ _ _ _. refl, (λ _ _ _ _ _. refl, (usual_sigaction, (usual_getrlimit, (λ _ _ _ _ _. refl,
-    (λ _ _ _ _ _. refl, (usual_madvise, tt))))))))))))
+all_usual = (usual_mremap, (λ _ _ _ _ _. refl, (usual_clone, (usual_futex, (λ _ _ _ _ _. refl,
+    (λ _ _ _ _ _. refl, (usual_sigaction, (usual_getrlimit, (λ _ _ _ _ _. refl, (λ _ _ _ _ _. refl,
+    (usual_madvise, tt)))))))))))
 
-mod _ (args : List U64) where
+names_mapping : {registers : Registers} {context : UserRegs} (service : Service)
+    → IsContext registers context
+    → map_service (register registers) ≡ some service
+    → (seen : ℕ → ℕ) → IsCallOf (syscallArgs context) (found_in seen service) Sysno.mmap
+unfolding syscallArgs argNat call_table x86_user-specs-Proofs-Unfold-all
+names_mapping {registers} {context} service is_context found seen =
+    elim (which_mapping (register registers) service found) [
+      | inl (fit, is_private, same) ↦
+          let file : toNat (Table.get context.gpr r8) ≡ register registers r8 =
+            ap (toNat {n = 64}) (is_context.same_gpr r8 cc cc) in
+          let kind : toNat (Table.get context.gpr r10) ≡ 2 =
+            ap (toNat {n = 64}) (is_context.same_gpr r10 cc cc) ∙ is_private in
+          subst (λ it. IsCallOf (syscallArgs context) (found_in seen it) Sysno.mmap) same
+            (rw kind refl, grind_qf only (file, fit))
+      | inr it ↦
+          subst (λ it. IsCallOf (syscallArgs context) (found_in seen it) Sysno.mmap) it.1 refl
+    ]
+
+mod _ (context : UserRegs) where
+  abbrev args : List U64
+  args = syscallArgs context
+
   abbrev NamesOwnService : Sysno → Type 0
   NamesOwnService call =
       (registers : Registers)
-      → argNat args 2 ≡ register registers rdx
+      → IsContext registers context
       → (service : Service) → service_numbered registers (Sysno.number call) ≡ some service
       → IsCallOf args service call
 
@@ -277,21 +305,23 @@ mod _ (args : List U64) where
 
   all_own : Each NamesOwnService used_calls
   unfolding x86_user-specs-Proofs-Unfold-all
-  all_own = (λ _ _. own_if Sysno.mremap _ _ refl, (λ _ _. own_if Sysno.mmap _ _ refl,
-      (λ _ _. own_if Sysno.munmap _ _ refl, (λ _ _. own_if Sysno.clone _ _ refl,
+  all_own = (λ _ _. own_if Sysno.mremap _ _ refl, (λ _ _. own_if Sysno.munmap _ _ refl,
+      (λ _ _. own_if Sysno.clone _ _ refl,
       (λ it _.
         own_either Sysno.futex (eqb (register it rsi) 128) _ _ refl
           (own_if Sysno.futex (eqb (register it rsi) 129) _ refl),
       (λ _ _. own_if Sysno.exit true _ refl, (λ _ _. own_if Sysno.exit_group true _ refl,
       (λ _ _. own_if Sysno.rt_sigaction _ _ refl, (λ _ _. own_if Sysno.getrlimit _ _ refl,
       (λ _ _. own_if Sysno.sysinfo _ _ refl, (λ _ _. own_if Sysno.sched_yield true _ refl,
-      (λ it third service. advice_is_its_call args (register it) service third, tt))))))))))))
+      (λ it is_context service.
+        advice_is_its_call args (register it) service (third_word is_context),
+      tt)))))))))))
 
 all_provided : (setup : Setup) → Each (Provides setup) used_calls
-all_provided setup = (provides_mremap setup, (provides_mmap setup, (provides_munmap setup,
-    (provides_clone setup, (provides_futex setup, (provides_exit setup, (provides_exit_group setup,
+all_provided setup = (provides_mremap setup, (provides_munmap setup, (provides_clone setup,
+    (provides_futex setup, (provides_exit setup, (provides_exit_group setup,
     (provides_sigaction setup, (provides_getrlimit setup, (provides_sysinfo setup,
-    (provides_yield setup, (provides_madvise setup, tt))))))))))))
+    (provides_yield setup, (provides_madvise setup, tt)))))))))))
 
 abbrev WasFound : (seen : ℕ → ℕ) → Service → Type 0
 WasFound seen service =
@@ -658,50 +688,70 @@ list_is_served call setup =
                   (asks ∙ ap some (sym is_its))));
     }
 
+mmap_is_served : (setup : Setup) → IsServed setup Sysno.mmap
+unfolding x86_user-specs-Proofs-Unfold-all
+mmap_is_served setup = record {
+  routed = (refl, refl, refl);
+  dispatched = is_dispatched Sysno.mmap refl;
+  usual = usual_mmap;
+  own = λ _ _ service seen is_context found _. names_mapping service is_context found seen;
+  provides = λ slot id registers context service seen is_context is_number found _ _ _.
+      then_returns
+        (provides_mmap setup slot id registers context service seen is_context is_number found);
+}
+
 -- ## Every call
+
+is_mmap_number : {number : ℕ} → number ≡ 9 → number ≡ Sysno.number Sysno.mmap
+unfolding x86_user-specs-Proofs-Unfold-all
+is_mmap_number same = same
 
 is_served : (setup : Setup) (registers : Registers) (number : ℕ) (service : Service)
     → service_numbered registers number ≡ some service
     → (call : Sysno) × IsServed setup call × (number ≡ Sysno.number call)
 is_served setup registers number service found =
     elim (names_a_call registers number service found) [
-      | inl is_fixed ↦
-          elim (either_true _ (List.any indirect_calls λ it. eqb (indirect_row it).number number)
-            is_fixed) [
-              | inr has_list ↦
-                  let (call, _, same) =
-                    mem_of_any (λ it. eqb (indirect_row it).number number) indirect_calls
-                      has_list in
-                  (list_call call, list_is_served call setup,
-                    grind_qf only (same, (is_list_call call).number))
-              | inl is_used ↦
-                  let (call, member, same) =
-                    mem_of_any (λ it. eqb (Sysno.number it) number) used_calls is_used in
-                  let own = λ (it : Registers) (context : UserRegs) (is_context : IsContext it context).
-                    each_member (NamesOwnService (syscallArgs context)) used_calls member
-                      (all_own (syscallArgs context)) it (third_word is_context) in
-                  (call,
-                    record {
-                      routed = each_member IsRouted used_calls member all_routed;
-                      dispatched = each_member IsDispatched used_calls member all_dispatched;
-                      usual = each_member IsUsedAsUsual used_calls member all_usual;
-                      own = λ own_registers context asked seen is_context is_its _.
-                          let is_own = own own_registers context is_context asked is_its in
-                          rw (is_as_asked seen _ call asked is_own) is_own;
-                      provides =
-                          λ slot id own_registers context asked seen is_context is_number is_its
-                              is_set _ _.
-                            rw
-                              (is_as_asked seen _ call asked (
-                                own own_registers context is_context asked
-                                  (ap (service_numbered own_registers) (sym is_number) ∙ is_its)))
-                              (then_returns (
-                                each_member (Provides setup) used_calls member (all_provided setup)
-                                  slot id own_registers context asked is_context is_number is_its
-                                  is_set));
-                    },
-                    grind_qf only same)
-            ]
+      | inl is_fixed ↦ elim (either_true _ (eqb 9 number) is_fixed) [
+        | inr is_mmap ↦ (Sysno.mmap, mmap_is_served setup, is_mmap_number (grind_qf only is_mmap))
+        | inl is_own ↦
+            elim (either_true _ (List.any indirect_calls λ it. eqb (indirect_row it).number number)
+              is_own) [
+                | inr has_list ↦
+                    let (call, _, same) =
+                      mem_of_any (λ it. eqb (indirect_row it).number number) indirect_calls
+                        has_list in
+                    (list_call call, list_is_served call setup,
+                      grind_qf only (same, (is_list_call call).number))
+                | inl is_used ↦
+                    let (call, member, same) =
+                      mem_of_any (λ it. eqb (Sysno.number it) number) used_calls is_used in
+                    let own =
+                      λ (it : Registers) (context : UserRegs) (is_context : IsContext it context).
+                        each_member (NamesOwnService context) used_calls member (all_own context) it
+                          is_context in
+                    (call,
+                      record {
+                        routed = each_member IsRouted used_calls member all_routed;
+                        dispatched = each_member IsDispatched used_calls member all_dispatched;
+                        usual = each_member IsUsedAsUsual used_calls member all_usual;
+                        own = λ own_registers context asked seen is_context is_its _.
+                            let is_own = own own_registers context is_context asked is_its in
+                            rw (is_as_asked seen _ call asked is_own) is_own;
+                        provides =
+                            λ slot id own_registers context asked seen is_context is_number is_its
+                                is_set _ _.
+                              rw
+                                (is_as_asked seen _ call asked (
+                                  own own_registers context is_context asked
+                                    (ap (service_numbered own_registers) (sym is_number) ∙ is_its)))
+                                (then_returns (
+                                  each_member (Provides setup) used_calls member
+                                    (all_provided setup) slot id own_registers context asked
+                                    is_context is_number is_its is_set));
+                      },
+                      grind_qf only same)
+              ]
+      ]
       | inr is_listed ↦
           let (row, member, same) =
             mem_of_any (λ (it : Row). eqb it.number number) rows is_listed in
@@ -764,7 +814,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (context : UserRegs) where
             rw named (
               grind_qf only (
                 own_lets_through now.kernel slot _ _ (
-                  sees.scene.plain.6 _ _ (
+                  sees.scene.plain.5 _ _ (
                     passes call (syscallArgs context)
                       (served.own registers context asked seen is_context is_its was_found)
                       (served.usual registers context asked is_context is_its))))) in

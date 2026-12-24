@@ -9,19 +9,21 @@ from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌
 from Rattle.linux.specs.Lemmas.Follows.Calls use HasResult, Provides, entering
 from Rattle.linux.specs.Lemmas.Follows.Follows use Becomes, Stay, Then, Wp
 from Rattle.linux.specs.Lemmas.Follows.Frame use being_filled
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Files use none_shows
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Layouts use by_cases, has_entry
-from Rattle.linux.specs.Lemmas.Follows.Mapping.Map use
-    IsError, address_is_result, is_word, refused_has_no_place, wp_populating
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Map use is_word, wp_populating
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Movable use FixesFrom, lifting_fixes
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Moved use
     MayGoTo, address_stays, after_moving, bytes_of, frames_stay, has_page, have_moved, in_bytes,
     leaving_is_apart, loaded_is_apart, mapped_after, moved_are_movable, moved_page,
     moving_opens_target, moving_spares_leaving, stays_exact, stays_in_place, with_moved
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Placing use
+    IsError, address_is_result, refused_has_no_place
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Steps use
     after_claim, allocation, changes_nothing, changes_space, gives, handed_over, has_claimed,
-    new_task, no_change, same_pages, still_reserves, wp_allocate, wp_remapping
+    new_task, no_change, same_pages, wp_allocate, wp_remapping
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Updates use all_from, page_updates, rest_of
-from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use opens_nothing
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use opens_more, opens_nothing
 from Rattle.linux.specs.Lemmas.Follows.Rules use
     accounts_allocation, as_last_step, assigned_own, other_id, own_task, wp_bind, wp_demand,
     wp_fail, wp_fail_if, wp_get, wp_if, wp_modify, wp_pure, wp_request, wp_same, wp_weaken, wp_when,
@@ -29,10 +31,10 @@ from Rattle.linux.specs.Lemmas.Follows.Rules use
 from Rattle.linux.specs.Lemmas.Follows.Scene use
     Accounts, IsScene, Knows, Local, Scene, Sees, Setup, allocator_of, host_of, processor_of
 from Rattle.linux.specs.Lemmas.Follows.Space use
-    Layout, frame_for, layout_of, layout_with, right_is_present
+    KeepsPage, Layout, frame_for, layout_of, layout_with, right_is_present, still_reserves
 from Rattle.linux.specs.Lemmas.Follows.Table use same_table
 from Rattle.linux.specs.Lemmas.Services use by_its_number, register
-from Rattle.linux.specs.Observe use is_plain_allocation
+from Rattle.linux.specs.Observe use Allocation, bytes_asked, is_plain_allocation
 from Rattle.x86_processor.specs.Instruction use Registers
 from Rattle.x86_processor.specs.Lemmas.User.Moving use is_still_seen, move_matches, moves_along
 from RattleBehavior.Budget use bytes_for
@@ -65,6 +67,7 @@ from X86User.Linux.Choose use choose
 from X86User.Linux.External.Marshal use argNat
 from X86User.Linux.Interface use AllocVerdict, KernelChoice, KernelChoice-allows
 from X86User.Linux.Mm.Allocator use AllocResult, allocateIn, failRefused
+use X86User.Linux.Mm.FileMap
 from X86User.Linux.Mm.FileMap use MmState-stillMapsIn
 from X86User.Linux.Mm.Mremap use
     demandMovable, movePages, mremap, mremapRange, remapErrors, resize, resizeAnonymous, tryPlace
@@ -77,13 +80,13 @@ from X86User.Linux.Mm.Placement use
     AllocRequest-fits, AllocRequest-inRoom, AllocRequest-outcome, AllocRequest-place, State-fits
 from X86User.Linux.Monad use M, fail, failAmong, getMm, negErrno, syscallArgs, when
 from X86User.Linux.State use
-    AllocRequest, MmState, PageRange, Scope-alone, State, SyscallArgs, UserPage
+    AllocRequest, FileMap, MmState, PageRange, Scope-alone, State, SyscallArgs, UserPage
 from X86User.Linux.Syscalls use doSyscall
 from X86User.Machine.Interface use U64
 from X86User.Machine.KernelProg use KernelReq, pure, ◌>>◌
 from X86User.Proofs.Unfold use all as x86_user-specs-Proofs-Unfold-all
 from native.Bool use eqb, leb, ltb
-from std.Bool use Bool, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, false, false≢true, not, true, true≢false, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option, none, none-ne-some, some
@@ -124,6 +127,12 @@ all_between _ _ zero _ _ = refl
 all_between passes fails (suc count) first each =
     grind_qf only
       (each first omega, all_between passes fails count (first + 1) λ page inside. each page omega)
+
+shown_frame : (it : UserPage) (frame : ℕ)
+    → frame_for AccessKind.read (some it) ≡ some frame
+    → it.frame ≡ frame
+unfolding frame_for
+shown_frame _ _ granted = grind_qf only granted
 
 has_frame : (found : Option UserPage) (frame : ℕ) (test : ℕ → Bool)
     → frame_for AccessKind.read found ≡ some frame
@@ -210,7 +219,8 @@ low_bits _ = omega
 abbrev IsPlainCause : SyscallArgs → Type 0
 IsPlainCause cause =
     (source stay : PageRange) (room found : Option PageRange)
-    → is_plain_allocation (AllocRequest.map cause source nowhere stay room, found) ≡ true
+    → let it : Allocation = (AllocRequest.map cause source nowhere stay room, found) in
+      (is_plain_allocation it ≡ true) × (bytes_asked it ≡ stay.count * 4096)
 
 wp_else :
     {setup : Setup} {slot : ℕ} {Returns : U64 → Stay setup → Type 0}
@@ -279,7 +289,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
           tasks = assigned now.process.tasks id task;
           ledger = charged now.process.ledger service;
         })
-        task none
+        task none (λ _ it. it)
         (then_steps id sees.scene.is_running
           (by_kernel (own_task sees refl) (refuses_move less_one)) stays)
         (new_task (at_phase entered) sees task refl refl refl refl)
@@ -353,7 +363,9 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
 
       is_own : (address : ℕ)
           → has_page source (address / 4096) ≡ true
-          → now.process.mapped address && not (in_range now.process.main_stack address) ≡ true
+          → now.process.mapped address
+              && not (in_range now.process.main_stack address || now.process.filed address)
+            ≡ true
       is_own address inside =
           may_remap.is_mapped address
             (ap (λ it. in_range it address) is_source ∙ in_bytes source address ∙ inside)
@@ -378,11 +390,26 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
             (ap (λ it. frame_for AccessKind.read (Table.get mm.pages it)) (sym same)
               ∙ sees.scene.layout.rights AccessKind.read (page * 4096) (grind_qf only own))
             (ap₂ ◌||◌
-              (ap (λ it. Table.get it frame) sees.scene.plain.8 ∙ Table.get_const false frame)
+              (ap (λ it. Table.get it frame) sees.scene.plain.7 ∙ Table.get_const false frame)
               (sees.scene.movable.each (page * 4096) (grind_qf only (own, claimed))))
 
       is_there : (page : ℕ) → has_page source page ≡ true → is_some (Table.get mm.pages page) ≡ true
       is_there page inside = grind_qf only (page_is_movable page inside)
+
+      shows_no_file : List.any mm.files (MmState-stillMapsIn mm source) ≡ false
+      unfolding PageRange.contains
+      shows_no_file = none_shows mm source λ it listed.
+          let copy = sees.scene.movable.files it listed in
+          (copy.is_private.0,
+            λ page inside entry found.
+              let same : page * 4096 / 4096 ≡ page = omega in
+              let own = is_own (page * 4096) (ap (has_page source) same ∙ inside) in
+              let frame =
+                ap (λ it. frame_for AccessKind.read (Table.get mm.pages it)) (sym same)
+                ∙ sees.scene.layout.rights AccessKind.read (page * 4096) (grind_qf only own) in
+              ap (PageRange.contains (FileMap.frames it))
+                (shown_frame entry _ (ap (frame_for AccessKind.read) (sym found) ∙ frame))
+              ∙ copy.no_other (page * 4096) (grind_qf only own))
 
       in_bounds : 0 < source.first × source.first + source.count < 2 ^ 35
       in_bounds =
@@ -451,8 +478,8 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
         is_counted found =
             let whole : bytes_for (toNat new_size) ≡ stay.count * 4096 =
               grind_qf only (sizes, in_pages.3) in
-            accounts_allocation sees.scene.ledger _ (wanted, found) refl (is_plain _ _ _ found)
-              (omega only whole, grind_qf, omega, omega, omega)
+            accounts_allocation sees.scene.ledger _ (wanted, found) refl (is_plain _ _ _ found).0
+              (omega only (whole, (is_plain _ _ _ found).1), grind_qf, omega, omega, omega)
 
         mod _ (target : PageRange) (same_count : target.count ≡ stay.count)
             (may : MayGoTo mm.pages source target) where
@@ -464,6 +491,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
             tasks = assigned now.process.tasks id done.local.task;
             ledger = charged now.process.ledger service;
             mapped = mapped_after old new now.process.mapped;
+            filed = λ address. not (in_range new address) && now.process.filed address;
             stable = λ other address.
                 not (in_range old address && not (in_range new address))
                 && now.process.stable other address;
@@ -521,7 +549,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
           fixes =
               lifting_fixes now.kernel.vdsoMap wanted (movePages source target mm)
                 (unfold movePages page_updates in (refl, omega, omega))
-                unfold movePages page_updates in refl
+                unfold movePages page_updates in (refl, refl)
 
           is_scene : IsScene later
           is_scene =
@@ -536,7 +564,8 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
                       (stays_exact source target mm) claimed;
                 movable =
                     moved_are_movable sees.scene.layout may is_mapped new fixes sees.scene.movable
-                      claimed λ address inside. grind_qf only (is_own address inside);
+                      (λ address inside. grind_qf only (is_own address inside)) claimed
+                      λ address inside. grind_qf only (is_own address inside);
                 leaving =
                     moving_spares_leaving sees.scene.layout may is_mapped new fixes
                       (unfold movePages page_updates in refl) (moved_page source target mm)
@@ -548,6 +577,24 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
                 ordinary = sees.scene.ordinary;
                 trace = sees.scene.trace;
                 ledger = is_counted (some target);
+              }
+
+          keeps_held : (page : ℕ)
+              → is_some (now.reserved.holder page) ≡ true
+              → KeepsPage now.reserved later.reserved page
+          keeps_held page is_held =
+              let same : page * 4096 / 4096 ≡ page = omega in
+              let entry = (sees.scene.layout.held page is_held).1 in
+              let outside_source : has_page source page ≡ false =
+                grind_qf only (is_held, same, is_mapped (page * 4096),
+                  sees.scene.layout.present (page * 4096)) in
+              let outside : has_page target page ≡ false =
+                grind_qf only (entry, outside_source, may.is_free page) in
+              record {
+                same_holder = refl;
+                same_stage = (refl, refl);
+                same_frame = rw outside;
+                same_bytes = λ _ _. refl;
               }
 
           -- A buffer that the kernel is filling is still mapped afterward, so it hasn't moved.
@@ -568,8 +615,8 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
                 ];
                 mood = knows.mood;
                 reserved =
-                    still_reserves (layout_of now.kernel) (layout_of later.kernel) now.reserved
-                      later.reserved other theirs.reserved (λ _ it. it) knows.reserved;
+                    still_reserves now.reserved later.reserved other theirs.reserved
+                      (λ page is_held. keeps_held page (ap is_some is_held)) refl knows.reserved;
                 drained = λ known.
                     ap (map (moved_store (bytes_of source) (bytes_of target)))
                       (knows.drained known);
@@ -605,12 +652,13 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
               keeps_memory = record {
                 same_frames = λ address present _.
                     frames_stay sees.scene.layout may is_mapped address present;
-                matches = λ _ _ valid _.
+                matches = λ _ valid _.
                     move_matches (have_moved sees.scene.layout may is_mapped) valid.0 valid.1;
                 less_stable = λ _ _ found. grind_qf only found;
               };
               keeps_stable = λ _ _ is_stable found. grind_qf only (is_stable, found);
               keeps_ending = λ ending. ending;
+              keeps_opened = λ _ _ _ it. it;
               keeps_held = λ _ it. it;
               keeps_others = still_knows;
             };
@@ -626,12 +674,15 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
             same_count = refl;
             table = same_table;
             opens =
-                moving_opens_target sees.scene.layout may is_mapped (layout_of later.kernel) fixes
-                  (unfold movePages page_updates in refl) (moved_page source target mm)
-                  (stays_exact source target mm)
-                  λ address inside.
-                    ap (λ it. in_range it address) is_target ∙ in_bytes target address ∙ inside;
+                opens_more setup.loading (layout_of now.kernel) (layout_of later.kernel)
+                  (λ address inside. rw inside refl)
+                  (moving_opens_target sees.scene.layout may is_mapped (layout_of later.kernel)
+                    fixes (unfold movePages page_updates in refl) (moved_page source target mm)
+                    (stays_exact source target mm)
+                    λ address inside.
+                      ap (λ it. in_range it address) is_target ∙ in_bytes target address ∙ inside);
             keeps_window = λ _ _ never. absurd (false≢true never);
+            keeps_opened = λ _ _. inl;
             guards = λ _ _ guarded. guarded;
           }
 
@@ -693,7 +744,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (caus
                                 | AllocResult.refused _ _ ↦ λ _ it. it
                               ])
                               λ _ _ it. it)))))))
-                λ never. absurd (grind_qf only (never, first.scene.plain.2)))))
+                λ never. absurd (true≢false (sym (rw (shows_no_file first) refl) ∙ never)))))
 
     remaps_range : (place : U64)
         → Remaps
@@ -767,7 +818,7 @@ provides_mremap setup slot id registers context service is_context is_number is_
     let is_new_size = ap toNat (is_context.same_gpr rdx cc cc) in
     let flags = is_context.same_gpr r10 cc cc ∙ is_word _ 1 (grind_qf only fit) in
     let is_plain : IsPlainCause cause =
-      unfold argNat BitVec.toNat BitVec.ofNat in λ _ _ _ _ i. eqb (toNat (flags i)) 1 in
+      unfold argNat BitVec.toNat BitVec.ofNat in λ _ _ _ _. (λ i. eqb (toNat (flags i)) 1, refl) in
     let sizes : 0 < toNat size × toNat size ≤ toNat new_size × toNat new_size + 8192 ≤ 2 ^ 47 =
       grind_qf only (fit, is_size, is_new_size) in
     subst

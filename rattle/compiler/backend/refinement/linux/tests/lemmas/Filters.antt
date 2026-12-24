@@ -17,7 +17,7 @@ use RattleCallTable.Abi.Sysno as Listed
 from RattleDenotation.Operations use
     Builtin, await_reply, on_world, plain, remap_pages, reserve, spawn, system_call, wait, wake
 from RattleLanguage.MemoryOp use MemoryOp, map_pages, unmap_pages
-from RattleLanguage.Options use all, any, bind, find, is_some
+from RattleLanguage.Options use all, any, bind, find, is_some, only_if
 from RattleLanguage.Value use Pointer
 from RattleLinux.Proofs use call_table
 from RattleLinux.SystemCalls use
@@ -89,6 +89,25 @@ report_or_listed n args {name} =
     either true true _ same named = inl (grind_qf only same, named)
     either _ _ _ _ named = inr named
 
+abbrev listed_name : (n : ℕ) (args : List U64) → Option String
+listed_name n args =
+    bind (find (λ (it : Entry). eqb (number_of it) n && suits n args it) allowed) λ it. some it.0
+
+mapped_or_listed : (n : ℕ) (args : List U64) {name : String}
+    → name_in n args ≡ some name
+    → ((n ≡ 9) × (some "mmap" ≡ some name)) ⊎ (listed_name n args ≡ some name)
+unfolding number numbers Listed.number Listed.numbers
+mapped_or_listed n args {name} =
+    either (eqb n 9) (eqb (get_or (low_halves args) 3 0) 2) (listed_name n args) refl
+  where
+    either : (is_its is_private : Bool) (listed : Option String)
+        → eqb n 9 ≡ is_its
+        → cond is_its (only_if is_private "mmap") listed ≡ some name
+        → ((n ≡ 9) × (some "mmap" ≡ some name)) ⊎ (listed ≡ some name)
+    either true true _ same named = inl (grind_qf only same, named)
+    either true false _ _ named = absurd (none-ne-some _ named)
+    either false _ _ _ named = inr named
+
 takes_one_of_them : (operation : Builtin) (call : Sysno) (args : List U64)
     → IsCallFor operation call args
     → is_among every_call call ≡ true
@@ -109,10 +128,15 @@ takes_one_of_them (spawn _ _) _ _ member = of_member (is_among every_call) _ mem
 takes_one_of_them (system_call _ _) call args named =
     elim (report_or_listed (number call) args named.0) [
       | inl (is_its, _) ↦ ap (λ it. any (eqb it) every_call) is_its
-      | inr is_listed ↦
-          in_the_rest (eqb (number call)) [ 9, 11, 13, 14, 24, 25, 28, 56, 60, 97, 99, 202 ]
-            (map number_of allowed)
-            (has_a_number (number call) (suits (number call) args) allowed (ap is_some is_listed))
+      | inr by_name ↦
+          elim (mapped_or_listed (number call) args by_name) [
+            | inl (is_its, _) ↦ ap (λ it. any (eqb it) every_call) is_its
+            | inr is_listed ↦
+                in_the_rest (eqb (number call)) [ 9, 11, 13, 14, 24, 25, 28, 56, 60, 97, 99, 202 ]
+                  (map number_of allowed)
+                  (has_a_number (number call) (suits (number call) args) allowed
+                    (ap is_some is_listed))
+          ]
     ]
 takes_one_of_them _ _ _ never = absurd never
 
@@ -147,8 +171,12 @@ if_write :
     (n : ℕ) (args : List U64) → name_in n args ≡ some "write" → any (eqb n) seven_calls ≡ true
 unfolding call_table
 if_write n args named =
-    ap (λ it. any (eqb it) seven_calls)
-      (only_one_writes n (suits n args) allowed refl (ap names_write named))
+    elim (mapped_or_listed n args named) [
+      | inl (_, other) ↦ absurd (false≢true (ap names_write other))
+      | inr is_listed ↦
+          ap (λ it. any (eqb it) seven_calls)
+            (only_one_writes n (suits n args) allowed refl (ap names_write is_listed))
+    ]
 
 hello_needs_no_more :
     (call : Sysno) (args : List U64) → NeedsCall hello call args → is_among seven_calls call ≡ true

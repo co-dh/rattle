@@ -258,7 +258,7 @@ mod _ {setup : Setup} {now : Scene setup} (scene : IsScene now) (address : U64) 
 
   has_no_lock : Option.isSome (State-piLock now.kernel (private_key address)) ≡ false
   unfolding State-piLock
-  has_no_lock = rw scene.plain.5
+  has_no_lock = rw scene.plain.4
 
   -- Above user space there are no waiters.
   nothing_there : 2 ^ 47 ≤ toNat address + 4096 → List.any now.kernel.futexQueue is_waiter ≡ false

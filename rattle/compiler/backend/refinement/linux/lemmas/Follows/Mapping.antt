@@ -8,6 +8,7 @@ pub mod Loaded
 pub mod Unmap
 pub mod Discard
 pub mod Discarded
+pub mod Files
 pub mod Moved
 pub mod Remap
 pub mod Paging
@@ -22,3 +23,9 @@ pub mod Windows
 pub mod Keeping
 pub mod Avoiding
 pub mod Opened
+pub mod Placing
+pub mod Readied
+pub mod File
+pub mod Filing
+pub mod Content
+pub mod Named

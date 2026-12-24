@@ -1,0 +1,294 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The pages that a call holds until a file's bytes are in them.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Layouts use
+    Rewrites, by_cases, contains_is, keeps_vdso, mapping_is_not_lost
+from Rattle.linux.specs.Lemmas.Follows.Space use
+    AreLeaving, AreMovable, Growth, IsCopy, IsLayout, IsPlainPage, Layout, Loading, Reservations,
+    any_weakens, frame_for, fresh_is_not_read_only, is_fixed, is_of_stack, is_read_only, is_unfiled,
+    right_is_present
+from RattleLanguage.Bytes use Range, in_range
+from RattleLanguage.Options use is_some
+from RattleLists.Cases use unless_true
+use X86.Base.Table
+from X86.Init use ◌∈◌
+use X86.Std.List
+use X86User.Linux.Mm.FileMap
+use X86User.Linux.Mm.PageRange
+from X86User.Linux.Mm.Pages use mappingOf, readWrite
+from X86User.Linux.State use FileMap, PageRange, PageState
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, true≢false, ◌&&◌, ◌||◌
+from std.List use List, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Linux has given these pages, and perhaps the call still fills them.
+abbrev pub with_stage : Reservations → PageRange → (is_filling : Bool) → Reservations
+with_stage reserved part is_filling = record reserved {
+  is_ready = λ page. PageRange.contains part page || reserved.is_ready page;
+  is_filling = λ page. cond (PageRange.contains part page) is_filling (reserved.is_filling page);
+}
+
+pub is_first_or_later :
+    {A : Type 0} {one it : A} {rest : List A} → it ∈ one ∷ rest → (it ≡ one) ⊎ (it ∈ rest)
+is_first_or_later ◌∈◌.head = inl refl
+is_first_or_later (◌∈◌.tail later) = inr later
+
+mod _ {loading : Loading} {old new : Layout} {reserved : Reservations} {mapped : ℕ → Bool}
+    {has_stack : Bool} {growth : Growth} {part : PageRange}
+    (it : IsLayout loading old reserved mapped has_stack growth)
+    (is_held : (page : ℕ)
+      → PageRange.contains part page ≡ true
+      → is_some (reserved.holder page) ≡ true) where
+  outside_present : (address : ℕ)
+      → loading.is_loaded address || mapped address ≡ true
+      → PageRange.contains part (address / 4096) ≡ false
+  outside_present address found =
+      grind_qf only ((it.present address found).1, is_held (address / 4096))
+
+  pub after_readying : {other : Growth} (is_filling : Bool)
+      → Rewrites part
+          (λ page. some (mappingOf readWrite (reserved.frame_of page) PageState.normal))
+          old new
+      → old.next_frame ≤ new.next_frame
+      → has_stack ≡ true
+      → IsLayout loading new (with_stage reserved part is_filling) mapped has_stack other
+  after_readying is_filling change no_fewer claimed = record {
+    is_loading = it.is_loading;
+    is_apart = it.is_apart;
+    present = it.present;
+    rights = λ kind address granted.
+        ap (frame_for kind) (change.pages (address / 4096))
+        ∙ rw (outside_present address (right_is_present it kind address granted))
+            (it.rights kind address granted);
+    held = λ page holds.
+        let was = it.held page holds in
+        by_cases (PageRange.contains part page)
+          (λ inside. (was.0, change.pages page ∙ rw inside refl, λ _. rw inside refl))
+          λ outside. (was.0, change.pages page ∙ rw outside was.1,
+            λ filling. rw outside (was.2 (rw outside at filling)));
+    unwritten = λ place unused. it.unwritten place (grind_qf only unused);
+    spare_is_early = omega (it.spare_is_early, no_fewer);
+    unclaimed = λ never. absurd (true≢false (sym claimed ∙ never));
+    is_low = λ page exists. it.is_low page (
+        by_cases (PageRange.contains part page)
+          (λ inside. ap is_some (it.held page (is_held page inside)).1)
+          λ outside. grind_qf only (outside, exists, change.pages page));
+    none_lost = λ page.
+        grind_qf only
+          (change.pages page, it.none_lost page, (mapping_is_not_lost (reserved.frame_of page)).0);
+    has_vdso = keeps_vdso it.has_vdso change λ page inside.
+        ap is_read_only (it.held page (is_held page inside)).1
+        ∙ fresh_is_not_read_only (reserved.frame_of page) _;
+  }
+
+  -- The pages have these frames, in order.
+  mod _ (frame : ℕ)
+      (in_order : (page : ℕ)
+        → PageRange.contains part page ≡ true
+        → reserved.frame_of page ≡ frame + (page - part.first)) where
+    abbrev pub frames : PageRange
+    frames = record { first = frame; count = part.count }
+
+    abbrev frames_of : (page : ℕ) → Bool
+    frames_of page = PageRange.contains frames (reserved.frame_of page)
+
+    has_twin : (at : ℕ)
+        → PageRange.contains frames at ≡ true
+        → (page : ℕ) × (PageRange.contains part page ≡ true) × (reserved.frame_of page ≡ at)
+    has_twin at shown =
+        let bounds : frame ≤ at × at < frame + part.count =
+          grind_qf only (shown, contains_is frames at) in
+        let twin = part.first + (at - frame) in
+        let inside : PageRange.contains part twin ≡ true =
+          grind_qf only (contains_is part twin, bounds) in
+        (twin, inside, in_order twin inside ∙ omega only bounds)
+
+    pub no_other_has : (page : ℕ)
+        → reserved.page_of (reserved.frame_of page) ≡ page
+        → PageRange.contains part page ≡ false
+        → PageRange.contains frames (reserved.frame_of page) ≡ false
+    no_other_has page back outside = unless_true _ λ shown.
+        let (twin, inside, same) = has_twin (reserved.frame_of page) shown in
+        let one = sym (it.held twin (is_held twin inside)).0.3 ∙ ap reserved.page_of same ∙ back in
+        absurd (true≢false (sym inside ∙ ap (PageRange.contains part) one ∙ outside))
+
+    -- No page that the process has, or that another call holds, shows them.
+    mod _ {loose : ℕ → Bool} {stack : Range}
+        (loose_is_mapped : (address : ℕ) → loose address ≡ true → mapped address ≡ true)
+        (movable : AreMovable old reserved loose has_stack stack) where
+      frames_are_early : (it : ℕ) → PageRange.contains frames it ≡ true → it < reserved.first_spare
+      frames_are_early at shown =
+          let (twin, inside, same) = has_twin at shown in
+          subst (λ frame. frame < reserved.first_spare) same
+            (it.held twin (is_held twin inside)).0.2
+
+      -- Linux doesn't move the frames of a file.
+      pub filled_are_movable :
+          ((page : ℕ) → PageRange.contains part page ≡ true → reserved.is_ready page ≡ true)
+          → (new.immovable ≡ frames ∷ old.immovable)
+            × (new.stack_frames ≡ old.stack_frames)
+            × (new.files ≡ old.files)
+          → old.next_frame ≤ new.next_frame
+          → AreMovable new reserved loose has_stack stack
+      filled_are_movable are_ready (fixes, same_stack, same_files) no_fewer =
+          let fixed = λ (at : ℕ).
+            ap (λ (ranges : List PageRange). List.any ranges λ range. PageRange.contains range at)
+              fixes in
+          record {
+            are_early = λ at shown. grind_qf only (fixed at, shown, frames_are_early at,
+                movable.are_early at, it.spare_is_early, no_fewer);
+            stack_is_fixed = λ at shown.
+                rw (fixes, same_stack)
+                  (grind_qf only (movable.stack_is_fixed at (rw same_stack at shown)));
+            each = λ address own.
+                let was = movable.each address own in
+                let page = address / 4096 in
+                let outside : PageRange.contains part page ≡ false = grind_qf only (own,
+                  loose_is_mapped address, are_ready page, is_held page, it.present address) in
+                let back : reserved.page_of (reserved.frame_of page) ≡ page =
+                  grind_qf only (own, loose_is_mapped address, it.present address, it.held page) in
+                fixed (reserved.frame_of page) ∙ rw (no_other_has page back outside) was;
+            held_off_stack = λ page holds. rw same_stack (movable.held_off_stack page holds);
+            files = λ one listed.
+                let was = movable.files one (subst (λ files. one ∈ files) same_files listed) in
+                record {
+                  is_private = was.is_private;
+                  has_pages = was.has_pages;
+                  are_early = omega (was.are_early, no_fewer);
+                  off_stack = rw same_stack was.off_stack;
+                  no_other = was.no_other;
+                };
+            first_files = λ first. same_files ∙ movable.first_files first;
+          }
+
+      mod _ (same_fixed : (new.immovable ≡ old.immovable) × (new.stack_frames ≡ old.stack_frames))
+          (no_fewer : old.next_frame ≤ new.next_frame) where
+        pub staged_are_movable : (is_filling : Bool)
+            → ((page : ℕ)
+                → is_filling && PageRange.contains part page ≡ true
+                → reserved.is_ready page ≡ false)
+            → (new.files ≡ old.files)
+            → AreMovable new (with_stage reserved part is_filling) loose has_stack stack
+        staged_are_movable _ was_unready same_files = record {
+          are_early = λ at shown. omega (movable.are_early at (rw same_fixed.0 at shown), no_fewer);
+          stack_is_fixed = rw (same_fixed.0, same_fixed.1) movable.stack_is_fixed;
+          each = λ address own. rw same_fixed.0 (movable.each address (grind_qf only own));
+          held_off_stack = λ page holds. rw same_fixed.1 (movable.held_off_stack page holds);
+          files = λ one listed.
+              let was = movable.files one (subst (λ files. one ∈ files) same_files listed) in
+              record {
+                is_private = was.is_private;
+                has_pages = was.has_pages;
+                are_early = omega (was.are_early, no_fewer);
+                off_stack = rw same_fixed.1 was.off_stack;
+                no_other = λ address own.
+                    was.no_other address (grind_qf only (own, was_unready (address / 4096)));
+              };
+          first_files = λ first. same_files ∙ movable.first_files first;
+        }
+
+        -- The call has filled the pages, so they show the file.
+        pub file_is_movable : (one : FileMap)
+            → (new.files ≡ one ∷ old.files)
+              × (one.pages ≡ part)
+              × (one.frame ≡ frame)
+              × (one.shared ≡ false)
+              × (one.neverWritable ≡ false)
+            → 0 < part.count
+            → has_stack ≡ true
+            → AreMovable new (with_stage reserved part false) loose has_stack stack
+        file_is_movable one (more_files, its_pages, its_frame, not_shared, may_write) has_pages
+              claimed =
+            let is_first : PageRange.contains part part.first ≡ true =
+              grind_qf only (contains_is part part.first, has_pages) in
+            let is_last : PageRange.contains part (part.first + part.count - 1) ≡ true =
+              grind_qf only (contains_is part (part.first + part.count - 1), has_pages) in
+            let starts : reserved.frame_of part.first ≡ frame =
+              in_order part.first is_first ∙ omega in
+            let its_frames : FileMap.frames one ≡ frames = rw (its_frame, its_pages) refl in
+            record {
+              are_early =
+                  λ at shown. omega (movable.are_early at (rw same_fixed.0 at shown), no_fewer);
+              stack_is_fixed = rw (same_fixed.0, same_fixed.1) movable.stack_is_fixed;
+              each = λ address own. rw same_fixed.0 (movable.each address (grind_qf only own));
+              held_off_stack = λ page holds. rw same_fixed.1 (movable.held_off_stack page holds);
+              files = λ each listed.
+                  elim (is_first_or_later (subst (λ files. each ∈ files) more_files listed)) [
+                    | inl same ↦
+                        subst (IsCopy new (with_stage reserved part false) loose) (sym same)
+                          (record {
+                            is_private = (not_shared, may_write);
+                            has_pages = rw its_pages has_pages;
+                            are_early =
+                                let last =
+                                  (it.held (part.first + part.count - 1)
+                                    (is_held (part.first + part.count - 1) is_last)).0.2 in
+                                rw (its_frame, its_pages)
+                                  (omega (last, no_fewer, it.spare_is_early, has_pages,
+                                    in_order (part.first + part.count - 1) is_last));
+                            off_stack =
+                                rw (its_frame, ← starts, same_fixed.1)
+                                  (movable.held_off_stack part.first (is_held part.first is_first));
+                            no_other = λ address own.
+                                let page = address / 4096 in
+                                rw its_frames (
+                                  no_other_has page
+                                    (grind_qf only (own, loose_is_mapped address,
+                                      it.present address, it.held page))
+                                    (grind_qf only (own, loose_is_mapped address, is_held page,
+                                      it.present address)));
+                          })
+                    | inr before ↦
+                        let was = movable.files each before in
+                        record {
+                          is_private = was.is_private;
+                          has_pages = was.has_pages;
+                          are_early = omega (was.are_early, no_fewer);
+                          off_stack = rw same_fixed.1 was.off_stack;
+                          no_other = λ address own. was.no_other address (grind_qf only own);
+                        }
+                  ];
+              first_files = λ never. absurd (true≢false (sym claimed ∙ never));
+            }
+
+    pub readying_spares_leaving : {leaving : ℕ → Bool} (is_ready is_filling : ℕ → Bool)
+        → AreLeaving loading old reserved mapped has_stack leaving
+        → ((page : ℕ)
+            → PageRange.contains part page ≡ false
+            → Table.get new.pages page ≡ Table.get old.pages page)
+        → old.next_frame ≤ new.next_frame
+        → ((at : ℕ) → PageRange.contains frames at ≡ false → is_fixed new at ≡ is_fixed old at)
+        → ((one : FileMap) → one ∈ new.files → (one ∈ old.files) ⊎ (FileMap.frames one ≡ frames))
+        → AreLeaving loading new
+            (record reserved { is_ready = is_ready; is_filling = is_filling })
+            mapped has_stack leaving
+    readying_spares_leaving _ _ was same_pages no_fewer fixes files = record {
+      each = λ address left.
+          let (unused, free, claimed, plain, differs) = was.each address left in
+          let outside : PageRange.contains part (address / 4096) ≡ false =
+            grind_qf only (free, is_held (address / 4096)) in
+          let at = plain.entry.frame in
+          let apart : PageRange.contains frames at ≡ false = unless_true _ λ shown.
+            let (twin, inside, same) = has_twin at shown in
+            absurd (grind_qf only (same, differs twin (is_held twin inside))) in
+          (unused, free, claimed,
+            record {
+              entry = plain.entry;
+              is_there = same_pages (address / 4096) outside ∙ plain.is_there;
+              is_writable = plain.is_writable;
+              has_no_guard = plain.has_no_guard;
+              is_kept = plain.is_kept;
+              is_loose = (fixes at apart ∙ plain.is_loose.0, omega (plain.is_loose.1, no_fewer));
+              shows_no_file = λ one listed. elim (files one listed) [
+                | inl before ↦ plain.shows_no_file one before
+                | inr same ↦ rw same apart
+              ];
+            },
+            differs);
+    }

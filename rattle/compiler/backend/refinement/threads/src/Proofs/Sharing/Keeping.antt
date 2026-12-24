@@ -269,6 +269,7 @@ mod _ {processor : Processor} (build : Build processor) (whole : Whole processor
                       keeps_region = λ _ _ had. inl had;
                       spare_is_drained = λ other region lives is_giver.
                           absurd (is_gone other region lives (grind_qf only is_giver));
+                      is_unfiled = λ _ _ _ never. absurd (grind_qf only never);
                       keeps_kept = λ at other is_kept ended _.
                           let old = still_assigned g.chart.kept index at other is_kept in
                           (ended,

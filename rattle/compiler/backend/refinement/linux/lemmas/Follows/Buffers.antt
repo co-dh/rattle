@@ -8,7 +8,7 @@
 from Prim.Native.Nat use ℕ, ◌-◌
 from Rattle.linux.specs.Lemmas.Follows.Follows use
     Guards, HasHeardBlock, MayStore, Stay, StoresIn, WasGiven, any_buffer, is_storing, lent_stack,
-    range_of, stored
+    nothing_seen, range_of, stored
 from Rattle.linux.specs.Lemmas.Follows.Frame use numbers_length
 from Rattle.linux.specs.Lemmas.Follows.Relation use
     HasPins, IsThread, RealThread, in_range_of, paging, working
@@ -32,7 +32,7 @@ from RattleThreads.Kernel use ends_process, filled_with, waits
 use RattleThreads.Machine as Middle
 from RattleThreads.Machine use
     ProcessStep, Task, abandoned, asleep, by_kernel, clobbers, clobbers_early, copies, copying,
-    entered, in_kernel, other_step, uses_stack, with_action, with_task, withdrawn
+    entered, in_kernel, other_step, stores_aside, uses_stack, with_action, with_task, withdrawn
 from RattleThreads.Runs use ProcessSteps, is_being_filled, is_waiting_on, stays, then_steps
 from X86.Base.Bits use Byte, toNat
 from X86.Init use eqBits, eqNat, ◌==◌, ◌∈◌
@@ -124,6 +124,7 @@ mod _ {processor : Processor} (host : Middle.Host processor) (id : ThreadId) whe
           (with_task (with_action process id (stores piece)) id task)
   one_piece {task} process piece (any_buffer storing) = in_any_buffer task process piece storing
   one_piece _ piece lent_stack = λ same can within. by_kernel same (uses_stack piece can within)
+  one_piece _ piece nothing_seen = λ same can within. by_kernel same (stores_aside piece can within)
 
   pub all_pieces :
       (process : Middle.Process processor) (task : Task processor) {area : ℕ → Bool}
@@ -253,6 +254,7 @@ pub area_is_filled : {processor : Processor} {task : Task processor} {area : ℕ
     → is_being_filled task address ≡ true
 area_is_filled (any_buffer _) _ inside = inside
 area_is_filled lent_stack _ inside = rw inside
+area_is_filled nothing_seen _ never = absurd (false≢true never)
 
 -- Where the pieces of a store may fall.
 pub record StoreArea {setup : Setup} (pages : Pages) (stay : Stay setup) (pins : Pins)

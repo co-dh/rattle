@@ -66,8 +66,8 @@ mod _ (loaded : ProcessImage) (boot : Boot) (launch : Launch) where
       → IsLoose (ProcessImage-state loaded boot launch)
       → IsPlain launch.seccomp limit (ProcessImage-state loaded boot launch)
   unfolding ProcessImage-state Launch-task
-  first_is_plain same it = (refl, refl, refl, refl, refl, refl, λ _ _ passes. rw passes, sym same,
-      refl, (it.gives_any_fd, it.may_refuse, it.forgets_ids, it.has_no_parent, it.has_valid_pid))
+  first_is_plain same it = (refl, refl, refl, refl, refl, λ _ _ passes. rw passes, sym same, refl,
+      (it.gives_any_fd, it.may_refuse, it.forgets_ids, it.has_no_parent, it.has_valid_pid))
 
   abbrev main_task : KernelTask
   main_task = Launch-task launch boot.settings loaded.pid loaded.altStackFlags

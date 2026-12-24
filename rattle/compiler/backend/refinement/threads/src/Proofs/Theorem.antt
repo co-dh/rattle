@@ -91,7 +91,7 @@ once_prepared {processor} build main_region statics now registers linked
       starts = (placement, ap (start build.source.main) is_initial);
       shared =
           shared_at_start build main_region statics tables now.memory placement is_initial loaded
-            linked.is_laid_out now.mapped nothing_mapped drained;
+            linked.is_laid_out now.mapped nothing_mapped now.filed drained;
       has_thread = refl;
       has_frames = refl;
       has_local = refl;

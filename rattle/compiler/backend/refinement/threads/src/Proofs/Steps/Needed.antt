@@ -59,7 +59,7 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
     serves_a_need (for_advice _ size _ reached _) = to_advise size reached
     serves_a_need (for_unmap pointer size _ _ is_at _ _) =
         to_unmap pointer size (is_reached past id (stands_at is_at) refl)
-    serves_a_need (for_discard pointer size _ _ is_at _ _ _) =
+    serves_a_need (for_discard pointer size _ _ is_at _ _ _ _) =
         to_discard pointer size (is_reached past id (stands_at is_at) refl)
     serves_a_need (for_release _ pointer size _ reached _) = to_unmap pointer size reached
     serves_a_need (for_remap pointer size new_size _ _ is_at _ _ _ _ _ _) =

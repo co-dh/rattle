@@ -18,12 +18,25 @@ from X86.Init use ◌∈◌
 from X86.Machine.Memory use
     Agent, BufferEntry, BufferEntry-bytes, BufferEntry-isWrite, Memory, StoreKind
 from X86.State.Translation use AccessKind
+use X86.Std.List
 from X86User.Machine.AddressSpace use AddressSpace, lookup
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
-from std.Logic use ◌≢◌
+from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
+
+-- What a slot sees there, with its buffered stores.
+abbrev pub seen_at : Memory ℕ → (slot : ℕ) → PAddr → Byte
+seen_at real slot it =
+    List.foldl (byteAfter it) (Table.get real.contents it)
+      (List.map BufferEntry-bytes (Table.get real.buffer (Agent.processor slot)))
+
+-- The frames that the process doesn't have.
+pub record Aside : Type 0 where
+  pub is_spare : (frame : ℕ) → Bool  -- the process doesn't have it, and no store to it is buffered
+  pub filler : (frame : ℕ) → Option ℕ  -- the slot whose call puts bytes there first
+  pub written : PAddr → ℕ  -- the bytes that it has got so far
 
 -- The bytes that a process has, and where they are.
 pub record Pages : Type 0 where
@@ -31,7 +44,7 @@ pub record Pages : Type 0 where
   pub is_present : (address : ℕ) → Bool
   pub is_writable : (address : ℕ) → Bool
   pub frame_of : (page : ℕ) → ℕ
-  pub is_spare : (frame : ℕ) → Bool  -- it is unused, and holds zeros
+  pub aside : Aside
 
 abbrev pub place_of : Pages → (address : ℕ) → PAddr
 place_of pages = physical pages.frame_of
@@ -48,7 +61,13 @@ pub record AreValid (pages : Pages) : Type 0 where
       (address : ℕ) → pages.is_writable address ≡ true → pages.is_present address ≡ true
   pub none_is_spare : (address : ℕ)
       → pages.is_present address ≡ true
-      → pages.is_spare (pages.frame_of (address / 4096)) ≡ false
+      → pages.aside.is_spare (pages.frame_of (address / 4096)) ≡ false
+  pub none_is_filled : (address : ℕ)
+      → pages.is_present address ≡ true
+      → pages.aside.filler (pages.frame_of (address / 4096)) ≡ none
+  pub filled_is_not_spare : (frame slot : ℕ)
+      → pages.aside.filler frame ≡ some slot
+      → pages.aside.is_spare frame ≡ false
   pub image_is_constant : (address : ℕ)
       → is_some (code_bytes pages.image address) ≡ true
       → (pages.is_present address ≡ true) × (pages.is_writable address ≡ false)
@@ -84,16 +103,28 @@ mod _ (pages : Pages) where
     pub is_ordered : BufferEntry-isWrite StoreKind.nonTemporal entry ≡ false
     pub is_unordered : BufferEntry-isWrite StoreKind.string entry ≡ true → it.is_unordered ≡ true
 
-  pub data BufferMatches : List BufferEntry → List Store → Type 0 where
-    both_empty : BufferMatches [] []
+  -- The middle machine sees no bytes of a store to a frame that is being filled.
+  pub record IsStoreAside (slot : ℕ) (entry : BufferEntry) (it : Store) : Type 0 where
+    pub shows_nothing : it.patch ≡ no_patch
+    pub is_aside : (it : PAddr)
+        → it ∈ Bytes-loc (BufferEntry-bytes entry)
+        → pages.aside.filler (it / 4096) ≡ some slot
+    pub is_ordered : BufferEntry-isWrite StoreKind.nonTemporal entry ≡ false
+    pub is_unordered : BufferEntry-isWrite StoreKind.string entry ≡ true → it.is_unordered ≡ true
+
+  abbrev pub StandsFor : (slot : ℕ) → BufferEntry → Store → Type 0
+  StandsFor slot entry it = IsStoreFor entry it ⊎ IsStoreAside slot entry it
+
+  pub data BufferMatches (slot : ℕ) : List BufferEntry → List Store → Type 0 where
+    both_empty : BufferMatches slot [] []
     same_store : {entry : BufferEntry} {it : Store} {entries : List BufferEntry} {rest : List Store}
-        → IsStoreFor entry it
-        → BufferMatches entries rest
-        → BufferMatches (entry ∷ entries) (it ∷ rest)
+        → StandsFor slot entry it
+        → BufferMatches slot entries rest
+        → BufferMatches slot (entry ∷ entries) (it ∷ rest)
     -- What is left of a store that landed early.
     leftover : {entries : List BufferEntry} {rest : List Store}
-        → BufferMatches entries rest
-        → BufferMatches entries (record { patch = no_patch; is_unordered = true } ∷ rest)
+        → BufferMatches slot entries rest
+        → BufferMatches slot entries (record { patch = no_patch; is_unordered = true } ∷ rest)
 
   abbrev pub IsCurrent : PAddr × Byte → Type 0
   IsCurrent copy =
@@ -113,7 +144,9 @@ mod _ (pages : Pages) where
     pub one_seat : (a b : ℕ) (id : ThreadId) → seat a ≡ some id → seat b ≡ some id → a ≡ b
     pub buffers : (slot : ℕ) (id : ThreadId)
         → seat slot ≡ some id
-        → BufferMatches (Table.get real.buffer (Agent.processor slot)) (middle.buffers id)
+        → BufferMatches slot
+            (Table.get real.buffer (Agent.processor slot))
+            (middle.buffers id)
     pub drained : (slot : ℕ) (id : ThreadId)
         → seat slot ≡ some id
         → Table.get real.buffer (Agent.processor slot) ≡ []
@@ -123,4 +156,9 @@ mod _ (pages : Pages) where
     pub devices : (device : ℕ) → Table.get real.buffer (Agent.device device) ≡ []
     pub unseated : (id : ThreadId) → ((slot : ℕ) → seat slot ≢ some id) → middle.buffers id ≡ []
     pub spare_frames :
-        (it : PAddr) → pages.is_spare (it / 4096) ≡ true → toNat (Table.get real.contents it) ≡ 0
+        (it : PAddr)
+        → pages.aside.is_spare (it / 4096) ≡ true
+        → toNat (Table.get real.contents it) ≡ pages.aside.written it
+    pub filled_frames : (it : PAddr) (slot : ℕ)
+        → pages.aside.filler (it / 4096) ≡ some slot
+        → toNat (seen_at real slot it) ≡ pages.aside.written it

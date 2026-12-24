@@ -8,13 +8,17 @@ from Rattle.linux.specs.Lemmas.Follows.Buffers use
     IsExpected, StoreArea, all_pieces, area_is_filled, guards_for_write, in_larger_area,
     is_uncontested, store_area, stored_holds, stored_is_within, thread_fills, waits_on_present
 from Rattle.linux.specs.Lemmas.Follows.Calls use Never
+from Rattle.linux.specs.Lemmas.Follows.Filling use
+    IsHidden, Rewrites, all_missed, asking_is_awake, asking_sees_nothing, filled_is_hidden,
+    fills_nothing, fills_own, none_listed, others_reserve, rewrites_nothing, rewrites_own,
+    scene_rewritten, shows_no_piece
 from Rattle.linux.specs.Lemmas.Follows.Follows use
-    Becomes, Folds, Guards, Leaves, Stay, StoresIn, Then, stored
+    Becomes, FillsPages, Folds, Guards, Leaves, MayStore, Stay, StoresIn, Then, stored
 from Rattle.linux.specs.Lemmas.Follows.Frame use
     Outcome, Ready, all_sound, all_unfiltered, all_waiters, being_filled, by_becoming, by_number,
-    count_after_set, each_after_set, has_bytes, knows_stays, knows_with_duties, memory_shifts,
-    moves_match, moves_shift, moves_with_duties, others_stay, pinned_by_some, reach_has_pages,
-    real_of, scene_after, scene_with_memory, tells_block, windows_stay, with_event
+    count_after_set, each_after_set, has_bytes, hidden_is_at, knows_stays, knows_with_duties,
+    memory_shifts, moves_match, moves_shift, moves_with_duties, others_stay, pinned_by_some,
+    reach_has_pages, real_of, scene_after, scene_with_memory, tells_block, windows_stay, with_event
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Keeping use window_moves
 from Rattle.linux.specs.Lemmas.Follows.Relation use
     IsInside, IsThread, IsUser, Purpose, RealThread, Returning, StaysSound, Tied, filled_is_pinned,
@@ -26,20 +30,22 @@ from Rattle.linux.specs.Lemmas.Follows.Scene use
     Local, Moves, Scene, Sees, Setup, host_of, linux_of, one_seat, pages_in, sleeps_on
 from Rattle.linux.specs.Lemmas.Follows.Signals.Subscribed use
     IsSubscribed, hears_nothing, hears_reply, hears_start, still_subscribed
+from Rattle.linux.specs.Lemmas.Follows.Space use Held, Reserves
 from Rattle.linux.specs.Lemmas.Follows.Table use
     Duty, HasDuty, after_counting, assign_duty, has_next_duty, keeps_duty, stays_balanced
 from Rattle.linux.specs.Observe use LinuxEvent, numbers
 from Rattle.x86_processor.specs.Instruction use registers_of
-from Rattle.x86_processor.specs.Lemmas.User.Changes use forget_matches, seats_match
+from Rattle.x86_processor.specs.Lemmas.User.Changes use drops_match, forget_matches, seats_match
 from Rattle.x86_processor.specs.Lemmas.User.Kernel use
-    Buffers, HasStored, Throughout, buffer_is_placed, copies_out, is_drained, loads_word,
-    place_is_listed, places, reads_range, stores_whole
+    Buffers, HasStored, Throughout, buffer_is_placed, copies_out, fills_whole, first_piece,
+    is_drained, loads_word, no_more, place_is_listed, places, reads_range, stores_whole
 from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
 from Rattle.x86_processor.specs.Lemmas.User.Thread use before_instruction, is_between
 from RattleLanguage.Bytes use in_range, range
 from RattleLanguage.Options use is_some
 from RattleMemory.Memory use ThreadId
-from RattleThreads.Buffers use Buffered, Holds, IsWithin, Patch, assigned, seen_by, through
+from RattleThreads.Buffers use
+    Buffered, Holds, IsWithin, Patch, after_action, assigned, no_patch, seen_by, stores, through
 from RattleThreads.Kernel use bytes_in, filled_with
 from RattleThreads.Machine use Task, word_at
 from RattleThreads.Runs use is_being_filled
@@ -73,7 +79,9 @@ from X86User.Machine.UserMachine use
     CanStart, Pin, Pins, Serves, Thread, Thread-born, Threads-get, Threads-set, UserMachine,
     memView, setThread
 from X86User.Proofs.Basics use
-    forall_mem_cons, mem_filter, mem_filter_of_mem, mem_map, mem_of_contains, not_contains
+    forall_mem_cons, length_map, length_range', mem_filter, mem_filter_of_mem, mem_left, mem_map,
+    mem_of_contains, not_contains
+from X86User.Proofs.Lent use fills_at
 from X86User.Proofs.Threads use CanStart-free, Threads-length_set
 from std.Bool use Bool, false, false≢true, true
 from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
@@ -108,13 +116,23 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
         bytes = has_bytes tied.matches;
       }
 
-      by_then : (kernel : State) {events : List LinuxEvent}
+      by_changing : (kernel : State) {events : List LinuxEvent} {after : Memory ℕ}
+          → MemoryMatches (pages_in now) now.seats after now.process.memory
           → IsSubscribed setup.subscription events now.kernel.tasks now.process.task_count
           → (rest : M UserRegs) → Then slot stay now kernel events (Rest rest)
-          → Outcome slot now retired (after_step kernel memory (Thread.inKernel pins rest)) events
-      by_then _ told rest (local, change, follows) =
+          → Outcome slot now retired (after_step kernel after (Thread.inKernel pins rest)) events
+      by_changing _ matches told rest (local, change, follows) =
           let duties = (scene_after tied safe slot change).duties in
-          by_becoming tied safe slot change (Thread.inKernel pins rest) told inside.has_duty
+          by_becoming
+            (record {
+              scene = tied.scene;
+              matches = matches;
+              each = tied.each;
+              same_count = tied.same_count;
+              table = tied.table;
+              subscribed = tied.subscribed;
+            })
+            safe slot change (Thread.inKernel pins rest) told inside.has_duty
             (inside.knows, λ _. inside.stays_on) (unretired,
               working purpose (record stay { local = local })
                 (inside_stays
@@ -122,6 +140,37 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
                   local (knows_with_duties duties change.knows)
                   (has_next_duty slot now.duties change.table inside.has_duty) change.guards inside)
                 (record { holds = follows }))
+
+      by_then : (kernel : State) {events : List LinuxEvent}
+          → IsSubscribed setup.subscription events now.kernel.tasks now.process.task_count
+          → (rest : M UserRegs) → Then slot stay now kernel events (Rest rest)
+          → Outcome slot now retired (after_step kernel memory (Thread.inKernel pins rest)) events
+      by_then kernel told rest follows = by_changing kernel tied.matches told rest follows
+
+      is_empty_now :
+          Memory.drained memory (Agent.processor slot) ≡ true
+          → IsInside now slot purpose (record stay { local.is_drained = true }) pins
+      is_empty_now empty = record {
+        knows = record {
+          seat = inside.knows.seat;
+          task = inside.knows.task;
+          mood = inside.knows.mood;
+          reserved = inside.knows.reserved;
+          drained = λ _.
+              is_drained (scene_has_pages tied.scene).are_valid tied.matches slot stay.local.id
+                inside.knows.seat empty;
+          seen = inside.knows.seen;
+        };
+        has_pins = record {
+          held = inside.has_pins.held;
+          guarded = inside.has_pins.guarded;
+          uncontested = inside.has_pins.uncontested;
+          is_first = inside.has_pins.is_first;
+        };
+        has_purpose = inside.has_purpose;
+        has_duty = inside.has_duty;
+        stays_on = inside.stays_on;
+      }
 
       by_staying : (rest : M UserRegs)
           → Rest rest stay
@@ -168,8 +217,9 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
         stays_on = inside.stays_on;
       }
 
-      abbrev after_storing : Patch → Stay setup
-      after_storing seen = record stay {
+      abbrev after_storing : Option Held → Patch → Stay setup
+      after_storing held seen = record stay {
+        local.reserved = held;
         local.seen = seen;
         local.is_drained = false;
         may_have_stored = true;
@@ -178,31 +228,40 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
       -- The thread buffers some stores to the buffer that it is filling.
       by_storing :
           (area : ℕ → Bool) (new : Buffered) (after : Memory ℕ) (seen : Patch) (written : List ℕ)
-          (rest : M UserRegs)
+          (rest : M UserRegs) {has_written : ℕ → ℕ} {held : Option Held}
+          → Rewrites now slot has_written
+          → Reserves (record now.reserved { written = has_written }) slot held
           → sleeps_on stay.local.task ≡ none
           → StoresIn stay.local.task area
           → Buffers stay.local.id area now.process.memory new
-          → MemoryMatches (pages_in now) now.seats after new
+          → MemoryMatches
+              (pages_in (record now { reserved.written = has_written }))
+              now.seats after new
           → IsWithin seen (is_being_filled stay.local.task) × Holds (seen_by new stay.local.id) seen
-          → Rest rest (after_storing seen)
+          → Rest rest (after_storing held seen)
           → Outcome slot now retired
               (after_step now.kernel after
                 (Thread.inKernel (record pins { written = written }) rest))
               now.events
-      by_storing area new after seen written rest awake storing pieces matches view follows =
+      by_storing area new after seen written rest {has_written} {held} rewrites reserves awake
+            storing pieces matches view follows =
           let (labels, steps, same_ram, same_queues) =
             all_pieces (host_of setup) stay.local.id now.process stay.local.task
               tied.scene.is_running storing (own_task seeing awake) pieces in
-          let later : Scene setup = record now { process.memory = new } in
-          let shifts = memory_shifts tied.scene safe new steps in
-          let own : IsInside later slot purpose (after_storing seen)
+          let later : Scene setup = record now {
+            process.memory = new;
+            reserved.written = has_written;
+          } in
+          let is_scene = scene_rewritten tied.scene rewrites new in
+          let shifts = memory_shifts tied.scene safe new is_scene steps in
+          let own : IsInside later slot purpose (after_storing held seen)
               (record pins { written = written }) =
             record {
               knows = record {
                 seat = inside.knows.seat;
                 task = inside.knows.task;
                 mood = inside.knows.mood;
-                reserved = inside.knows.reserved;
+                reserved = reserves;
                 drained = λ never. absurd (false≢true never);
                 seen = view;
               };
@@ -224,7 +283,7 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
                 is_real = refl;
                 has_events = refl;
                 tied = record {
-                  scene = scene_with_memory new tied.scene;
+                  scene = is_scene;
                   table = tied.table;
                   subscribed = tied.subscribed;
                   same_count = count_after_set tied slot _ inside.knows.seat _;
@@ -238,8 +297,19 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
                             (λ local knows.
                               let same =
                                 same_queues local.id (other_id seeing other local differ knows) in
-                              knows_stays knows later.process refl (λ empty. same ∙ empty)
-                                λ address _ i. through (same i) (same_ram i) address)
+                              let there =
+                                knows_stays knows later.process refl (λ empty. same ∙ empty)
+                                  λ address _ i. through (same i) (same_ram i) address in
+                              record {
+                                seat = there.seat;
+                                task = there.task;
+                                mood = there.mood;
+                                reserved =
+                                    others_reserve tied.scene rewrites other local.reserved differ
+                                      knows.reserved;
+                                drained = there.drained;
+                                seen = there.seen;
+                              })
                             (Threads-get threads other) (retired other) (tied.each other);
                 };
                 same_world = refl;
@@ -250,7 +320,11 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
                 λ _ _ _ _ found. inl found))
 
       mod _ (start : U64) (bytes : List Byte) (next : Unit {0} → M UserRegs)
-          (follows : Rest (ask (KernelReq.store start bytes) next) stay) where
+          (follows : Guards setup stay.local.task (Buffer-forStore start bytes)
+            × MayStore stay (Buffer-forStore start bytes)
+            × Rest
+                (next tt)
+                (after_storing stay.local.reserved (stored start bytes stay.local.seen))) where
         is_filled : (address : ℕ)
             → in_range (range (toNat start) (List.length bytes)) address ≡ true
             → is_being_filled stay.local.task address ≡ true
@@ -306,11 +380,11 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
                   (Thread.inKernel (record pins { written = written }) (next tt)))
                 now.events
         by_whole_store after written within (new, pieces, matches, view) =
-            by_storing _ new after _ written (next tt) follows.0.0 its_area.is_allowed
-              (in_larger_area within pieces) matches (new_view (seen_by new stay.local.id) view)
-              follows.2
+            by_storing _ new after _ written (next tt) (rewrites_nothing now slot)
+              inside.knows.reserved follows.0.0 its_area.is_allowed (in_larger_area within pieces)
+              matches (new_view (seen_by new stay.local.id) view) follows.2
 
-        pub by_copying : (place : List ℕ) (pieces : List BufferEntry)
+        copies_own : (place : List ℕ) (pieces : List BufferEntry)
             → Threads-get threads slot
               ≡ Thread.inKernel pins (ask (KernelReq.store start bytes) next)
             → place ≡ UserMachine.loc (linux_of setup) real (Buffer-forStore start bytes)
@@ -325,7 +399,7 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
                   (enqueueAll memory (Agent.processor slot) pieces)
                   (Thread.inKernel (record pins { written = place ++ pins.written }) (next tt)))
                 now.events
-        by_copying place pieces is_here target is_copy same =
+        copies_own place pieces is_here target is_copy same =
             by_whole_store _ _ {area = its_area.area} (λ _ it. it)
               (copies_out (scene_has_pages tied.scene).are_valid real tied.matches slot
                 stay.local.id inside.knows.seat (toNat start) bytes is_writable its_area.area
@@ -345,6 +419,169 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
                       (List.zip ((target ∙ is_placed) i) bytes)
                       (List.flatMap BufferEntry-bytes pieces))
                   ∙ same))
+
+      -- A store to pages that the process doesn't have yet.
+      mod _ (start : U64) (bytes : List Byte) (next : Unit {0} → M UserRegs)
+          (it : FillsPages stay start bytes (Rest (next tt))) where
+        hidden : IsHidden now slot (Buffer-forStore start bytes)
+        hidden = filled_is_hidden tied.scene inside.knows it
+
+        hidden_place :
+            UserMachine.loc (linux_of setup) real (Buffer-forStore start bytes)
+            ≡ places (pages_in now) (toNat start) (List.length bytes)
+        unfolding UserMachine.reach
+        hidden_place = (hidden_is_at hidden).0
+
+        fills_unseen : (new : Buffered) (after : Memory ℕ) (written : List ℕ) {has_written : ℕ → ℕ}
+            → Rewrites now slot has_written
+            → Reserves
+                (record now.reserved { written = has_written })
+                slot
+                (some (record {
+                  pages = it.pages;
+                  filling = some (record it.filling {
+                    is_ready = true;
+                    is_buffered = true;
+                    bytes =
+                        filled_with
+                          [ range (toNat start) (List.length bytes) ]
+                          [ numbers bytes ]
+                          it.filling.bytes;
+                  });
+                  opening = it.opening;
+                }))
+            → Buffers stay.local.id (λ _. false) now.process.memory new
+            → MemoryMatches
+                (pages_in (record now { reserved.written = has_written }))
+                now.seats after new
+            → Outcome slot now retired
+                (after_step now.kernel after
+                  (Thread.inKernel (record pins { written = written }) (next tt)))
+                now.events
+        fills_unseen new after written rewrites reserves pieces matches =
+            by_storing (λ _. false) new after stay.local.seen written (next tt) rewrites reserves
+              (asking_is_awake stay.local.task it.is_asking).0
+              (asking_sees_nothing stay.local.task it.is_asking) pieces matches
+              (inside.knows.seen.0,
+                λ address n found.
+                  shows_no_piece address pieces ∙ inside.knows.seen.1 address n found)
+              it.next
+
+        fills_hidden : {after : Memory ℕ} (written : List ℕ)
+            → Serves setup.chip.config real slot
+                (MemEvent.store StoreKind.plain (
+                  List.zip
+                    (UserMachine.loc (linux_of setup) real (Buffer-forStore start bytes))
+                    bytes))
+                after
+            → Outcome slot now retired
+                (after_step now.kernel after
+                  (Thread.inKernel (record pins { written = written }) (next tt)))
+                now.events
+        fills_hidden {after} written served =
+            fills_unseen
+              (after_action now.process.memory stay.local.id
+                (stores (record { patch = no_patch; is_unordered = false })))
+              after written (rewrites_own tied.scene inside.knows it tied.matches)
+              (fills_own tied.scene inside.knows it tied.matches)
+              (first_piece (record { patch = no_patch; is_unordered = false })
+                (record {
+                  finds = λ _ _ never. absurd (cc only never);
+                  writes_bytes = λ _ _ never. absurd (cc only never);
+                  is_drained = λ never. absurd never;
+                })
+                (λ _ never. absurd (false≢true never)) no_more)
+              (fills_whole (scene_has_pages tied.scene).are_valid tied.matches slot stay.local.id
+                inside.knows.seat (toNat start) bytes hidden.filler
+                (subst
+                  (λ place.
+                    Serves setup.chip.config real slot
+                      (MemEvent.store StoreKind.plain (List.zip place bytes)) after)
+                  hidden_place served))
+
+        -- Its pages aren't pinned, so that a copy in pieces has nothing to copy.
+        copies_hidden : (place : List ℕ) (pieces : List BufferEntry)
+            → Threads-get threads slot
+              ≡ Thread.inKernel pins (ask (KernelReq.store start bytes) next)
+            → place ≡ UserMachine.loc (linux_of setup) real (Buffer-forStore start bytes)
+            → isCopy pieces ≡ true
+            → UserMachine-copyingTo real slot
+                (place ++ pins.written)
+                (List.zip place bytes)
+                (List.flatMap BufferEntry-bytes pieces)
+              ≡ true
+            → Outcome slot now retired
+                (after_step now.kernel
+                  (enqueueAll memory (Agent.processor slot) pieces)
+                  (Thread.inKernel (record pins { written = place ++ pins.written }) (next tt)))
+                now.events
+        unfolding Bytes-loc Thread-pinned Thread-pinnedForWrite
+        copies_hidden place pieces is_here target is_copy same =
+            let no_pin : pins.held ≡ [] = none_listed pins.held λ pin listed.
+              elim (subst (λ buffers. pin.buffer ∈ buffers) it.no_pins
+                (inside.has_pins.held pin listed).0) [ ] in
+            let none_pinned : Thread-pinnedForWrite (Threads-get threads slot) ≡ [] =
+              rw (is_here, no_pin) refl in
+            let placed_there = target ∙ hidden_place in
+            let copied =
+              sym (λ i.
+                UserMachine-copyingTo real slot (place ++ pins.written)
+                  (List.zip (placed_there i) bytes) (List.flatMap BufferEntry-bytes pieces))
+              ∙ same in
+            let no_bytes : bytes ≡ [] =
+              all_missed (places (pages_in now) (toNat start) (List.length bytes)) bytes
+                (length_map _ _ ∙ length_range' _ _)
+                λ place listed.
+                  elim (subst (λ pinned. place ∈ pinned) none_pinned
+                    (fills_at real slot _ _ _ copied place (mem_left _ listed)).0) [ ] in
+            let nothing : filled_with [ range (toNat start) (List.length bytes) ] [ numbers bytes ]
+                  it.filling.bytes
+                ≡ it.filling.bytes =
+              ap
+                (λ (some_bytes : List Byte).
+                  filled_with [ range (toNat start) (List.length some_bytes) ]
+                    [ numbers some_bytes ] it.filling.bytes)
+                no_bytes
+              ∙ fills_nothing (toNat start) it.filling.bytes in
+            let (new, buffered, matches, _) =
+              copies_out (scene_has_pages tied.scene).are_valid real tied.matches slot stay.local.id
+                inside.knows.seat (toNat start) bytes
+                (λ address low high. absurd (omega (low, high, ap List.length no_bytes)))
+                (λ _. false) (place ++ pins.written) (λ _ never. absurd (false≢true never))
+                (λ place listed _. elim (subst (λ pinned. place ∈ pinned) none_pinned listed) [ ])
+                (is_uncontested now slot _ (retired slot) (tied.each slot)) pieces is_copy copied in
+            fills_unseen new _ _ (rewrites_nothing now slot)
+              (subst (λ held. Reserves now.reserved slot held)
+                (it.is_held ∙ λ i. some (record {
+                  pages = it.pages;
+                  filling = some (record it.filling {
+                    is_ready = true;
+                    is_buffered = true;
+                    bytes = sym nothing i;
+                  });
+                  opening = it.opening;
+                }))
+                inside.knows.reserved)
+              buffered matches
+
+      pub by_copying : (start : U64) (bytes : List Byte) (next : Unit {0} → M UserRegs)
+          → Rest (ask (KernelReq.store start bytes) next) stay
+          → (place : List ℕ) (pieces : List BufferEntry)
+          → Threads-get threads slot ≡ Thread.inKernel pins (ask (KernelReq.store start bytes) next)
+          → place ≡ UserMachine.loc (linux_of setup) real (Buffer-forStore start bytes)
+          → isCopy pieces ≡ true
+          → UserMachine-copyingTo real slot
+              (place ++ pins.written)
+              (List.zip place bytes)
+              (List.flatMap BufferEntry-bytes pieces)
+            ≡ true
+          → Outcome slot now retired
+              (after_step now.kernel
+                (enqueueAll memory (Agent.processor slot) pieces)
+                (Thread.inKernel (record pins { written = place ++ pins.written }) (next tt)))
+              now.events
+      by_copying start bytes next (inl own) = copies_own start bytes next own
+      by_copying start bytes next (inr hides) = copies_hidden start bytes next hides
 
       by_spawning :
           (told : ℕ → Notice) (admit : ℕ → State → Option State) (child : UserRegs)
@@ -456,6 +693,7 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
                 keeps_windows =
                     windows_stay tied safe slot (Thread.inKernel pins (next true)) born.moves λ _.
                       window_moves inside.knows born.knows
+                        (λ page was. inl (born.keeps_opened page was))
                         λ address never. absurd (false≢true (sym (closed address) ∙ never));
               },
                 λ _ _ _ _ found. inl (rw born.same_pages at found)))
@@ -693,7 +931,10 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
                 place served)
             ∙ ap (λ queue. word_at (through queue now.process.memory.ram) (toNat a))
                 (inside.knows.drained follows.0)))
-    by_answer {stay} {pins} inside (KernelAnswer.store {a} {bytes} {m} served) next follows _ =
+    by_answer {pins} inside (KernelAnswer.store {a} {bytes} served) next (inr hides) _ =
+        fills_hidden inside a bytes next hides pins.written served
+    by_answer {stay} {pins} inside (KernelAnswer.store {a} {bytes} {m} served) next (inl follows)
+          _ =
         by_whole_store inside a bytes next follows m pins.written
           (its_area inside a bytes next follows).has_buffer
           (stores_whole (scene_has_pages tied.scene).are_valid tied.matches slot stay.local.id
@@ -703,30 +944,13 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
                 Serves setup.chip.config real slot
                   (MemEvent.store StoreKind.plain (List.zip it bytes)) m)
               (is_placed inside a bytes next follows) served))
-    by_answer {stay} {pins} inside (KernelAnswer.drain empty) next follows _ =
-        let known : IsInside now slot purpose (record stay { local.is_drained = true }) pins =
-          record {
-            knows = record {
-              seat = inside.knows.seat;
-              task = inside.knows.task;
-              mood = inside.knows.mood;
-              reserved = inside.knows.reserved;
-              drained = λ _.
-                  is_drained (scene_has_pages tied.scene).are_valid tied.matches slot stay.local.id
-                    inside.knows.seat empty;
-              seen = inside.knows.seen;
-            };
-            has_pins = record {
-              held = inside.has_pins.held;
-              guarded = inside.has_pins.guarded;
-              uncontested = inside.has_pins.uncontested;
-              is_first = inside.has_pins.is_first;
-            };
-            has_purpose = inside.has_purpose;
-            has_duty = inside.has_duty;
-            stays_on = inside.stays_on;
-          } in
-        by_staying known (next tt) follows
+    by_answer inside (KernelAnswer.drain empty) next follows _ =
+        by_staying (is_empty_now inside empty) (next tt) follows
+    by_answer inside (KernelAnswer.flushCode {drops} empty) next follows _ =
+        let known = is_empty_now inside empty in
+        by_changing known now.kernel
+          (drops_match (scene_has_pages tied.scene).are_valid tied.matches (drops now.kernel))
+          tied.subscribed (next tt) (_, unchanged (seeing known), follows)
     by_answer inside (KernelAnswer.wake over) next follows _ =
         by_then inside now.kernel tied.subscribed (next tt) ((follows now (seeing inside)).1 over)
     by_answer inside (KernelAnswer.spawn {notice = told} {admit} {child} {hold} {j} {x} can) next

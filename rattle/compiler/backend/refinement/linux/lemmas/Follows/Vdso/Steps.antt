@@ -214,6 +214,7 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) where
         table = change.table;
         opens = change.opens;
         keeps_window = change.keeps_window;
+        keeps_opened = change.keeps_opened;
         guards = change.guards;
       }
 
@@ -282,6 +283,7 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) where
           keeps_memory = memory_unchanged (pages_in now) now.process.memory now.process.stable;
           keeps_stable = λ _ _ _ it. it;
           keeps_ending = λ it. it;
+          keeps_opened = λ _ _ _ it. it;
           keeps_held = λ _ it. it;
           keeps_others = λ other local _. still other local;
         };
@@ -290,6 +292,7 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) where
         table = same_table;
         opens = λ _ _ _ found. inl found;
         keeps_window = λ _ _ it. it;
+        keeps_opened = λ _ _. inl;
         guards = λ _ _ it. it;
       }
 

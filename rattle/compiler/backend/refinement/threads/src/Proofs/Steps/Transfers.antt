@@ -6,11 +6,13 @@
 -- MIR takes a step when the request shows, and another at the reply.
 
 from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
 from RattleDenotation.Platform use Exchange, SystemCall, replied, requested
 from RattleFunction.Processor use Processor
 from RattleFunction.Proofs.Blocks use by_test
 from RattleFunction.Simulation use the_cache
-from RattleIntegers.Integer use ℤ
+from RattleIntegers.Integer use negsuc, ℤ
+from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use fits
 from RattleMachine.World use World
@@ -21,17 +23,19 @@ from RattleThreads.Kernel use
     Service, Transfer, filled_with, fits_buffers, in_lent, in_ranges, kernel_fills, kernel_writes,
     request_for, sent_from, transfers
 from RattleThreads.Machine use
-    Process, answered, asking, copying, entered, holding, in_kernel, with_action, with_task
+    Process, answered, asking, copying, entered, holding, in_kernel, with_action, with_task, working
 from RattleThreads.Proofs.Foresight use Tags
 from RattleThreads.Proofs.Lending use
     SameBeside, filled_is_written, lent_for, still_agrees, written_is_filled
 from RattleThreads.Proofs.Protocol use MayTransfer, same_sent, transfer_in
 from RattleThreads.Proofs.SharingLaws use Local, RetagsFor
 from RattleThreads.Proofs.Steps.Calling use
-    gets_reply, makes_request, still_transfers, writable_is_readable
+    gets_reply, is_refused, makes_request, nothing_fits, starts_copying, still_transfers,
+    writable_is_readable
 from RattleThreads.Proofs.Steps.Invariant use
-    Awaits, Core, Delay, Ghost, IsPoised, MayResume, Premises, WereBuilt, is_plain_answer, living,
-    local_of, scene_of, sequel_of, slice_of, unranked, whole_of, with_bytes
+    Awaits, Core, Delay, Ghost, IsPoised, IsRefused, MayResume, Premises, WereBuilt,
+    is_plain_answer, living, local_of, plain_unless_maps, scene_of, sequel_of, slice_of, unranked,
+    whole_of, with_bytes
 from RattleThreads.Proofs.Steps.Moves use
     Followed, assigned_here, changes_local, followed, inside_of, plain_of, renews, seeing,
     sets_local, sync_of
@@ -41,8 +45,8 @@ from RattleThreads.Proofs.Steps.Sleepers use naps_of
 from std.Bool use false, false≢true, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Option use some, some-injective
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Option use none, some, some-injective
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now : Process processor}
     {tags : Tags} {delays : ThreadId → Delay given.protocol.Rank} {ghost : Ghost processor}
@@ -63,6 +67,18 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
           (in_kernel registers (transfers transfer)
             (copying (filled_with transfer.filled received (seen_by now.memory id)) result)))
         tags
+
+  -- MIR's trace also has the refusals, which no row looks at.
+  pub is_allowed : {name : String} (row : SystemCall) (event exchange : Exchange)
+      → event ≡ exchange
+      → given.build.host.system_calls name ≡ some row
+      → row.allows now.trace event ≡ true
+      → row.allows ghost.world.trace exchange ≡ true
+  is_allowed {name} row event _ is_event is_row allowed =
+      ap (row.allows ghost.world.trace) (sym is_event)
+      ∙ given.ignores_refusals name row ghost.world.trace event is_row
+      ∙ ap (λ trace. row.allows trace event) core.books.same_trace
+      ∙ allowed
 
   mod _ {registers : processor.Registers} where
     -- MIR could make its request now, so the buffers don't race.
@@ -172,6 +188,47 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
             }))
             (inl refl))
 
+    -- The kernel stores nothing in memory that the process has.
+    pub follows_aside : {service : Service} {sent : List (List ℕ)}
+        → now.tasks id ≡ in_kernel registers service (asking sent)
+        → (piece : Store) (new_tags : Tags) → CanAct now.memory id (stores piece)
+        → IsWithin piece.patch (λ _. false)
+        → RetagsFor given.build (whole_of (scene_of now tags) ghost) id (stores piece) new_tags
+        → Followed given id tags delays ghost false
+            (with_task
+              (with_action now id (stores piece))
+              id
+              (in_kernel registers service (asking sent)))
+            new_tags
+    follows_aside {service} {sent} is_task piece new_tags can_act within retags =
+        let it = is_living given id core is_task λ never. never in
+        let inside = inside_of given id core it.is_in in
+        let after = with_action now id (stores piece) in
+        let bytes = patched piece.patch it.now.cpu.bytes in
+        let same : bytes ≡ it.now.cpu.bytes = fun_ext λ address. grind_qf only (within address) in
+        let changed = changes_local given id inside after.memory new_tags now.mapped bytes (
+          (plain_of given id inside).on_action (stores piece) new_tags
+            (λ _ never. absurd (false≢true never),
+              λ address is_written. absurd (false≢true (within address is_written)))
+            can_act retags) in
+        followed given id core false after new_tags (in_kernel registers service (asking sent))
+          (delays id) changed.1 changed.2.books changed.2.shared (λ _ _. (refl, refl))
+          (λ _ away. away)
+          (living (record {
+            region = it.region;
+            spare = it.spare;
+            now = with_bytes it.now bytes;
+            is_in = changed.2.is_in;
+            awake = ap (λ (world : World). naps_of id world.sleepers) changed.3 ∙ it.awake;
+            has_asked =
+                subst
+                  (λ bytes.
+                    Awaits given id it.region it.spare registers (with_bytes it.now bytes) sent
+                      service)
+                  (sym same) it.has_asked;
+          }))
+          (inr (inr (inr (refl, refl))))
+
     pub follows_reply : {transfer : Transfer} {sent : List (List ℕ)}
         → now.tasks id ≡ in_kernel registers (transfers transfer) (asking sent)
         → (row : SystemCall) (received : List (List ℕ)) (result : ℤ) (event : Exchange)
@@ -184,9 +241,10 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
         → row.allows now.trace event ≡ true
         → fits i64 result ≡ true
         → fits_buffers transfer.filled received ≡ true
+        → transfer.maps ≡ none
         → FollowsReply registers transfer received result event
     follows_reply {transfer} {sent} is_task row received result event is_event is_row allowed
-          is_small fit =
+          is_small fit no_maps =
         let it = is_living given id core is_task λ never. never in
         let exchange : Exchange = record {
           request = request_for transfer sent;
@@ -196,18 +254,82 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
         let got =
           gets_reply given id (inside_of given id core it.is_in) it.awake it.has_asked row received
             result (sym (given.same_calls transfer.name) ∙ is_row)
-            (ap (row.allows ghost.world.trace) (sym is_event)
-              ∙ given.ignores_refusals transfer.name row ghost.world.trace event is_row
-              ∙ ap (λ trace. row.allows trace event) core.books.same_trace
-              ∙ allowed)
-            is_small fit in
+            (is_allowed row event exchange is_event is_row allowed) is_small fit in
         subst (FollowsReply registers transfer received result) (sym is_event) (
           followed given id core false (record now { trace = now.trace ++ [ replied id exchange ] })
             tags
             (in_kernel registers (transfers transfer)
               (copying (filled_with transfer.filled received (seen_by now.memory id)) result))
             unranked got.logged.moves got.logged.is_inside.books got.logged.is_inside.shared
-            (λ _ _. (refl, refl)) (λ _ away. away) (living got.is_copying) (inl refl))
+            (λ _ _. (refl, refl)) (λ _ away. away)
+            (living (
+              starts_copying given id (inside_of given id core it.is_in) it.awake got no_maps
+                is_small))
+            (inl refl))
+
+    pub follows_no_file : {transfer : Transfer} {sent : List (List ℕ)}
+        → now.tasks id ≡ in_kernel registers (transfers transfer) (asking sent)
+        → (row : SystemCall) (event : Exchange)
+        → event ≡ record { request = request_for transfer sent; received = []; result = negsuc 0 }
+        → is_some transfer.maps ≡ true
+        → given.build.host.system_calls transfer.name ≡ some row
+        → row.allows now.trace event ≡ true
+        → Followed given id tags delays ghost false
+            (with_task
+              (record now { trace = now.trace ++ [ replied id event ] })
+              id
+              (in_kernel registers (transfers transfer) working))
+            tags
+    follows_no_file {transfer} {sent} is_task row event is_event is_maps is_row allowed =
+        let it = is_living given id core is_task λ never. never in
+        let exchange : Exchange = record {
+          request = request_for transfer sent;
+          received = [];
+          result = negsuc 0;
+        } in
+        let got =
+          gets_reply given id (inside_of given id core it.is_in) it.awake it.has_asked row []
+            (negsuc 0) (sym (given.same_calls transfer.name) ∙ is_row)
+            (is_allowed row event exchange is_event is_row allowed) refl
+            (nothing_fits transfer.filled) in
+        subst
+          (λ (event : Exchange).
+            Followed given id tags delays ghost false
+              (with_task (record now { trace = now.trace ++ [ replied id event ] }) id
+                (in_kernel registers (transfers transfer) working))
+              tags)
+          (sym is_event)
+          (followed given id core false
+            (record now { trace = now.trace ++ [ replied id exchange ] }) tags
+            (in_kernel registers (transfers transfer) working) unranked got.logged.moves
+            got.logged.is_inside.books got.logged.is_inside.shared (λ _ _. (refl, refl))
+            (λ _ away. away)
+            (living (inr (inr (
+                is_refused given id (inside_of given id core it.is_in) it.awake got refl is_maps
+                  refl))))
+            (inl refl))
+
+    pub follows_refused : {transfer : Transfer}
+        → IsRefused given id (delays id) (slice_of ghost id) registers (transfers transfer)
+        → (error : ℕ)
+        → Followed given id tags delays ghost false
+            (with_task now id (in_kernel registers (transfers transfer) (answered (negsuc error))))
+            tags
+    follows_refused {transfer} it error =
+        changes_task given id core
+          (in_kernel registers (transfers transfer) (answered (negsuc error)))
+          (record {
+            region = it.region;
+            spare = it.spare;
+            now = record it.now { touched = [] };
+            held = it.now.touched;
+            is_in = it.is_in;
+            awake = λ _. it.awake;
+            goes_on = it.goes_on error;
+            lets_go = inr (refl, it.in_sync);
+            has_got = λ _ never. absurd (false≢true never);
+            is_no_claim = λ _ never. cc only never;
+          })
 
     mod _ {service : Service} {wanted : ℕ → ℕ} {result : ℤ}
         (is_task : now.tasks id ≡ in_kernel registers service (copying wanted result)) where
@@ -296,7 +418,8 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
             unranked changed.1 changed.0 once.1 (λ _ _. (refl, refl)) (λ _ away. away)
             (living (
               plainly_answered given id service result
-                (ap (λ it. is_plain_answer it result) it.is_transfer.1)
+                (ap (λ it. is_plain_answer it result) it.is_transfer.1
+                  ∙ plain_unless_maps it.is_transfer.0 result it.is_transfer.2)
                 (record {
                   region = it.region;
                   spare = it.spare;

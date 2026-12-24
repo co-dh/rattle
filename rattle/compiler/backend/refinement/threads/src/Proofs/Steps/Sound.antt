@@ -111,16 +111,15 @@ mod _ {processor : Processor} (given : Premises processor) (scene : Scene) where
       → IsIn (slice_of before.ghost id) region spare now
       → IsAwake given id before.ghost
       → Holding before id service
-  holds_while_waiting before id has_asked is_in awake =
+  holds_while_waiting before id {region} {spare} has_asked is_in awake =
       let (_, _, got) = could_get_reply given id (inside_variant before id is_in) awake has_asked in
-      let it = got.is_copying in
       record {
         variant = variant_of id got.logged.is_inside;
         others = got.logged.moves.others;
-        own = local_of it.region it.spare (with_bytes it.final it.bytes);
-        has_own = it.is_in.own;
-        may_read = it.may_read;
-        may_fill = it.may_fill;
+        own = local_of region spare got.state;
+        has_own = got.logged.is_inside.is_in.own;
+        may_read = got.may_read;
+        may_fill = got.may_fill;
       }
 
   mod _ (before : Variant) (id : ThreadId) where
@@ -209,7 +208,16 @@ mod _ {processor : Processor} (given : Premises processor) (scene : Scene) where
           absurd (false≢true pinned)
       living_holds (in_kernel _ _ working) (inl (_, _, _, (advising, _), _)) pinned =
           absurd (false≢true pinned)
-      living_holds (in_kernel _ _ working) (inr (_, is_it, _, _, _)) pinned = absurd (false≢true
+      living_holds (in_kernel _ _ working) (inr (inr it)) _ = record {
+        variant = before;
+        others = λ _ _. refl;
+        own = local_of it.region it.spare it.now;
+        has_own = it.is_in.own;
+        may_read = it.may_read;
+        may_fill = it.may_fill;
+      }
+      living_holds (in_kernel _ _ working) (inr (inl (_, is_it, _, _, _))) pinned = absurd (
+          false≢true
             (ap (λ it. kernel_reads it address || kernel_writes it address) (sym is_it) ∙ pinned))
       living_holds (in_kernel _ _ (asking _)) it _ =
           holds_while_waiting before id it.has_asked it.is_in it.awake
@@ -418,7 +426,8 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
           (in_kernel registers (claims_stack probe) phase)
   living_never_claims _ _ entered it = elim it.serves [ ]
   living_never_claims _ _ working (inl it) = elim it.4 [ ]
-  living_never_claims _ _ working (inr it) = cc only it.1
+  living_never_claims _ _ working (inr (inl it)) = cc only it.1
+  living_never_claims _ _ working (inr (inr it)) = cc only it.is_transfer.1
   living_never_claims _ _ (asleep _) it = cc only it.3
   living_never_claims _ _ (Phase.holding _) it = cc only it.1
   living_never_claims _ _ withdrawn it = cc only it.1.1
@@ -493,11 +502,12 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
   serves_soundly _ address (for_unmap pointer size next callers is_at in_sync _) is_in awake =
       let inside = inside_of given id core is_in in
       (λ never. absurd (false≢true never),
-        λ does. or_left _ (
-          ((sync_of given id inside in_sync).on_unmap pointer size (
-              defined_of given id inside awake (plain (MemoryOp.unmap_pages pointer size)) next
-                callers is_at)).0
-            address does))
+        λ does.
+          or_left _
+            (((sync_of given id inside in_sync).on_unmap pointer size (
+                defined_of given id inside awake (plain (MemoryOp.unmap_pages pointer size)) next
+                  callers is_at)).0
+              address does).0)
   serves_soundly _ address (for_release part _ _ is_spare _ _) is_in _ =
       (λ never. absurd (false≢true never),
         λ does.
@@ -529,19 +539,23 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
           defined_of given id inside awake (remap_pages pointer size new_size) next callers
             is_at) in
         record {
-          is_mapped = λ address is_old. rw is_set_up.2 (grind_qf only (it.0 address is_old).0);
+          is_mapped = λ address is_old.
+              rw is_set_up.2 (grind_qf only ((it.0 address is_old).0, (it.0 address is_old).1));
           stays_low = elim is_low [ inl fits ↦ inl fits | inr below ↦ inr (it.1 below) ];
         }
 
     may_discard : {part : Range}
         → Serves given.build id region sequel spare state (discards part)
         → (address : ℕ) → in_range (whole_pages part) address ≡ true
-        → now.mapped address ≡ true
-    may_discard (for_discard pointer size next callers is_at in_sync _ _) =
+        → (now.mapped address ≡ true) × (now.filed address ≡ false)
+    may_discard (for_discard pointer size next callers is_at in_sync _ is_large _) address in_part =
         let inside = inside_of given id core is_in in
-        ((sync_of given id inside in_sync).on_unmap pointer size (
-          defined_of given id inside awake (plain (MemoryOp.unmap_pages pointer size)) next callers
-            is_at)).0
+        let laws =
+          ((sync_of given id inside in_sync).on_unmap pointer size (
+              defined_of given id inside awake (plain (MemoryOp.unmap_pages pointer size)) next
+                callers is_at)).0
+            address in_part in
+        (laws.0, laws.1 is_large)
 
     pub remaps_alone : {part : Range} {size : ℕ}
         → Serves given.build id region sequel spare state (remaps part size)
@@ -558,7 +572,7 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
             (((sync_of given id inside in_sync).remaps_pages pointer size new_size grows.0 (
                 defined_of given id inside (ap (λ (it : Slice processor). it.naps) same ∙ awake)
                   (remap_pages pointer size new_size) next callers is_at)).0
-              address is_old).1 in
+              address is_old).2 in
         record {
           is_mapped = (alone actual refl).0;
           no_race = unpinned address λ variant same.
@@ -755,7 +769,8 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
     still_leaving = λ _ part address is_task inside.
         elim (is_living given id core is_task λ never. never) [
           | inl (_, _, _, (way, _), _) ↦ elim way [ ]
-          | inr (owed, is_part, _, has_spare, _) ↦
+          | inr (inr it) ↦ absurd (cc only it.is_transfer.1)
+          | inr (inl (owed, is_part, _, has_spare, _)) ↦
               let same : owed ≡ part = cc only is_part in
               let had = ap owed_by has_spare ∙ ap some same in
               (core.owes.away id address (part, had, inside)).0
@@ -763,6 +778,10 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
     remapping = λ _ _ _ is_task.
         let it = has_entered given id core is_task tt in
         may_remap it.is_in it.awake it.serves is_set_up;
+    keeps_new = λ address new.
+        let (theirs, found, got) = got_new id address (now.tasks id) (core.behaves id) new in
+        (given.laws.plain_laws (whole_of the_scene ghost) id theirs core.shared found).got_is_mapped
+          address got;
     uses_delivered = λ address used.
         by_test (is_pinned (now.tasks id) address) (pins_are_delivered address) λ unpinned.
           waits_on_delivered (now.tasks id) address (core.behaves id) (rw unpinned at used);

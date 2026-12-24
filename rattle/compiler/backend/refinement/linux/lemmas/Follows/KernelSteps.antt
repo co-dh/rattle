@@ -20,7 +20,8 @@ from Rattle.linux.specs.Lemmas.Follows.Rules use accounts_log, all_snoc, own_tas
 from Rattle.linux.specs.Lemmas.Follows.Scene use
     Accounts, Knows, Scene, Setup, allocator_of, host_of, linux_of, processor_of
 from Rattle.linux.specs.Lemmas.Follows.Table use assign_duty
-from Rattle.linux.specs.Observe use LinuxEvent, add_event, asks_for_thread, is_ordinary, status_of
+from Rattle.linux.specs.Observe use
+    LinuxEvent, asks_for_thread, is_ordinary, show_event, shown_in, status_of
 from Rattle.x86_processor.specs.Lemmas.User.Executing use goes_on
 from Rattle.x86_processor.specs.Lemmas.User.Keep use between_after_clobber, needed_is_mapped
 from Rattle.x86_processor.specs.Lemmas.User.Kernel use is_drained
@@ -56,7 +57,7 @@ from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], foldl, foldl-append, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
-from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 this_not_that : (a b : Bool) → a && not b ≡ true → (a ≡ true) × (b ≡ false)
 this_not_that _ _ holds = grind_qf
@@ -145,19 +146,20 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
       let logged : (it : Option Notice)
           → List.all (with_notice slot [] it) is_farewell ≡ true
           → (List.all (with_notice slot now.events it) is_ordinary ≡ true)
-            × (foldl add_event [] (with_notice slot now.events it) ≡ foldl add_event [] now.events)
+            × ((shown_in (with_notice slot now.events it)).trace ≡ (shown_in now.events).trace)
             × Accounts now.process.ledger (with_notice slot now.events it) now.kernel.allocHistory =
         elim [
           | none ↦ λ _. (tied.scene.ordinary, refl, tied.scene.ledger)
           | some (Notice.answered _ _) ↦ λ never. absurd (cc only never)
           | some (Notice.sigprocmask _ _) ↦ λ never. absurd (cc only never)
+          | some (Notice.mapped _) ↦ λ never. absurd (cc only never)
           | some it ↦ λ holds.
               let event : LinuxEvent = Interface.notice slot it in
               let (usual, no_thread) =
                 this_not_that (is_ordinary event) (asks_for_thread event)
                   (all_of_mem {x = event} {xs = [ event ]} is_farewell ◌∈◌.head holds) in
               (all_snoc is_ordinary now.events event tied.scene.ordinary usual,
-                foldl-append add_event [] now.events [ event ],
+                ap (λ it. it.trace) (foldl-append show_event _ now.events [ event ]),
                 accounts_log tied.scene.ledger event no_thread)
         ] in
       let facts = logged told ordinary in
@@ -170,7 +172,7 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
             table = subst (IsRunFrom setup.inherited) (sym trace) tied.table.is_run;
             ended = ended;
             ordinary = facts.0;
-            trace = trace ∙ tied.scene.trace ∙ sym facts.1;
+            trace = trace ∙ ap (λ it. it.trace) tied.scene.trace ∙ sym facts.1;
             ledger =
                 subst
                   (λ (it : Ledger).

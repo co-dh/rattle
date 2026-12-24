@@ -205,14 +205,15 @@ mod _ {processor : Processor} (build : Build processor) (main_region : Region) (
     tables = tables;
   }
 
-  abbrev pub first_whole : (mapped : ℕ → Bool) → Whole processor
-  first_whole mapped = record {
+  abbrev pub first_whole : (mapped filed : ℕ → Bool) → Whole processor
+  first_whole mapped filed = record {
     world = record { memory = statics; history = empty_history; sleepers = []; trace = [] };
     count = 1;
     locals = assigned (λ _. none) 0 (some first_local);
     real = real;
     tags = λ _. [];
     mapped = mapped;
+    filed = filed;
     tables = tables;
     kept = λ _. false;
   }
@@ -349,12 +350,12 @@ mod _ {processor : Processor} (build : Build processor) (main_region : Region) (
         disjoint = only_statics.disjoint;
       }
 
-      pub shared_at_start :
-          ((id : ThreadId) → real.buffers id ≡ []) → Shared build (first_whole mapped)
-      shared_at_start drained =
+      pub shared_at_start : (filed : ℕ → Bool)
+          → ((id : ThreadId) → real.buffers id ≡ []) → Shared build (first_whole mapped filed)
+      shared_at_start filed drained =
           let has_cache : HoldsTables processor (setting_of build main_region) tables real.ram =
             λ address inside. loaded.has_cache address inside in
-          shared_with build (record (first_whole mapped) { locals = λ _. none })
+          shared_with build (record (first_whole mapped filed) { locals = λ _. none })
             (record { flat = real.ram; chart = first_chart; held = λ _. [] }) 0 first_local
             (record {
               space = first_space;
@@ -386,6 +387,7 @@ mod _ {processor : Processor} (build : Build processor) (main_region : Region) (
                 in_buffers = λ id _. rw (drained id);
               };
               held_writable = λ _ _ _ never. absurd (false≢true never);
+              files = λ address _ _ _ never. absurd (grind_qf only never);
               unborn = λ _ _. refl;
             })
             (λ _ theirs _ never. absurd (none-ne-some theirs never))

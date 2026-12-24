@@ -8,6 +8,7 @@ from Rattle.linux.specs.Executable use is_at_most_sigpipe
 from Rattle.linux.specs.Lemmas.Follows.Calls use Never
 from Rattle.linux.specs.Lemmas.Follows.Follows use
     Always, Guards, Stay, Then, Wp, is_steady, range_of
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Files use writes_no_file
 from Rattle.linux.specs.Lemmas.Follows.Relation use steady_is_present
 from Rattle.linux.specs.Lemmas.Follows.Rules use
     own_task, wp_bind, wp_fail, wp_get_modify, wp_if, wp_pure, wp_same, wp_weaken, wp_when
@@ -100,7 +101,9 @@ mod _ {setup : Setup} {slot : ℕ} {local : Local setup} {now : Scene setup}
     (sees : Sees slot local now) where
   pub is_unshared : MmState-writesFiles now.kernel.mm || not (State.alone now.kernel) ≡ false
   unfolding MmState-writesFiles State.alone
-  is_unshared = rw (sees.scene.plain.0, sees.scene.plain.1, sees.scene.plain.2)
+  is_unshared = rw (sees.scene.plain.0, sees.scene.plain.1,
+      writes_no_file now.kernel.files
+        λ it listed. (sees.scene.movable.files it listed).is_private.0)
 
   has_guarded_byte :
       sleeps_on local.task ≡ none

@@ -15,7 +15,7 @@ from RattleLanguage.Value use BlockId, Pointer, Provenance
 use RattleMachine.History
 from RattleMachine.History use after_wake, conflict
 from RattleMachine.World use World
-from RattleMemory.Memory use Block, Memory, ThreadId, cast_pointer, exposes, find_block
+from RattleMemory.Memory use Block, Memory, ThreadId, cast_pointer, exposes, find_block, is_file
 from RattleThreads.Buffers use Buffered, Covers, Patch, patched
 from RattleThreads.Build use Build, Region, setting_of
 from RattleThreads.Machine use word_at
@@ -420,6 +420,9 @@ mod _ {processor : Processor} (build : Build processor) where
               real_bytes = small;
               held_writable = λ other home address wrote.
                   (alike.shape home).writable ∙ core.held_writable other home address wrote;
+              files = λ address home is_filed is_mapped owned.
+                  ap is_file (alike.shape home).kind
+                  ∙ core.files address home is_filed is_mapped owned;
               unborn = core.unborn;
             };
             others =

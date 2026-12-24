@@ -12,7 +12,8 @@ from RattleLanguage.Bytes use Range, in_range
 from RattleLanguage.Options use any
 from RattleLanguage.Value use BlockId, Byte, Provenance, uninit
 from RattleMachine.History use Access
-from RattleMemory.Memory use Block, Memory, ThreadId, holds_static, new_block, pages
+from RattleMemory.Memory use
+    Block, BlockKind, Memory, ThreadId, holds_static, is_pages, new_block, pages
 from RattleThreads.Buffers use assigned
 from RattleThreads.Build use Build, Region, setting_of
 from RattleThreads.Proofs.Landing.Laws use lands_reshaped
@@ -167,6 +168,7 @@ mod _ {processor : Processor} (build : Build processor) where
             core.held_writable other block address
               (sym (ap (λ list. writes_to list block address) same) ∙ wrote)
       ];
+      files = core.files;
       unborn = λ other late. elim (assigned_cases g.held id [] other) [
         | inl (_, empty) ↦ empty
         | inr (_, same) ↦ same ∙ core.unborn other late
@@ -469,8 +471,12 @@ mod _ {processor : Processor} (build : Build processor) where
     pub core : Core build g
     pub others : Others build g locals id
     pub settled : Settled build g id region spare
+    pub kind : BlockKind
+    pub is_kind : is_pages kind ≡ true
     pub contents : ℕ → Byte
-    pub is_new : block_at g.memory block ≡ new_block pages part contents
+    pub is_exposed : Bool
+    pub is_new :
+        block_at g.memory block ≡ record (new_block kind part contents) { exposed = is_exposed }
     pub is_low : 0 < part.start × part.start < 2 ^ 63
     pub is_aligned : part.start % 4096 ≡ 0
     pub holds : g.held id ≡ [ whole_write block part ]
@@ -549,7 +555,7 @@ mod _ {processor : Processor} (build : Build processor) where
         let it = block_at holder.memory block in
         let shape = picture_shape (released g id) away.core block in
         let live : it.live ≡ true = shape.live ∙ λ i. (made.is_new i).live in
-        let is_whole : it ≡ record (new_block pages part it.contents) { exposed = it.exposed } =
+        let is_whole : it ≡ record (new_block made.kind part it.contents) { exposed = it.exposed } =
           λ i. record {
             kind = (shape.kind ∙ λ j. (made.is_new j).kind) i;
             addresses = (shape.addresses ∙ λ j. (made.is_new j).addresses) i;
@@ -560,6 +566,8 @@ mod _ {processor : Processor} (build : Build processor) where
             writable = (shape.writable ∙ λ j. (made.is_new j).writable) i;
           } in
         record {
+          kind = made.kind;
+          is_kind = made.is_kind;
           contents = it.contents;
           is_exposed = it.exposed;
           has_block = elim (block_cases holder.memory block) [

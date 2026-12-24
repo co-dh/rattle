@@ -228,11 +228,12 @@ mod _ {processor : Processor} {build : Build processor} (given : Given build) (i
                       for_unmap pointer (suc last) next callers is_at inside.agree λ result.
                         giving cpu m k inside well_formed result unit _ (λ _. tt) (results result)
                           (goes_on tt)
-            | inr asks ↦
+            | inr (is_large, asks) ↦
                 until_request (discards part) _ start.cpu m n at_the_call asks
                   λ cpu k _ inside well_formed requests results.
                     at_last (some (discards part)) requests λ _.
                       for_discard pointer (suc last) next callers is_at inside.agree refl
+                        is_large
                         λ reached result.
                           resuming cpu m k inside well_formed result (discarded part)
                             (λ _ thread. thread ≡ resumed (next tt) callers) _ (results result)

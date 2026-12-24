@@ -13,7 +13,7 @@ from RattleLanguage.Options use all, any
 from RattleLanguage.Syntax use StaticId
 from RattleLanguage.Value use BlockId
 from RattleMachine.History use Access, History
-from RattleMemory.Memory use Memory, ThreadId, holds_static, thread_local
+from RattleMemory.Memory use Memory, ThreadId, holds_static, is_file, thread_local
 from RattleThreads.Buffers use Buffered, Holds, Store, patched
 from RattleThreads.Build use Build, Region, locals_in, setting_of
 from RattleThreads.Proofs.Foresight use Tags
@@ -22,7 +22,7 @@ from RattleThreads.Proofs.Landing.Ledger use Ledger, Misses, covers
 from RattleThreads.Proofs.Protocol use Reserve
 from RattleThreads.Proofs.Sharing.Aside use Aside
 from RattleThreads.Proofs.Sharing.Blocks use Becomes, block_at, in_holes
-from RattleThreads.Proofs.Sharing.Space use Map, Space, spare_of
+from RattleThreads.Proofs.Sharing.Space use Map, Space, pages_of, spare_of
 from RattleThreads.Proofs.SharingLaws use Local, Whole, cache_of, with_local
 from RattleThreads.Runs use is_buffered
 from native.Bool use ltb
@@ -58,6 +58,7 @@ pub record Global (processor : Processor) : Type 0 where
   pub real : Buffered
   pub tags : Tags
   pub mapped : (address : ℕ) → Bool
+  pub filed : (address : ℕ) → Bool
   pub tables : processor.Tables
   pub kept : (index : ℕ) → Bool
   pub flat : (address : ℕ) → ℕ
@@ -72,6 +73,7 @@ global_of whole ghost = record {
   real = whole.real;
   tags = whole.tags;
   mapped = whole.mapped;
+  filed = whole.filed;
   tables = whole.tables;
   kept = whole.kept;
   flat = ghost.flat;
@@ -119,6 +121,12 @@ mod _ {processor : Processor} (build : Build processor) (g : Global processor) w
     pub held_writable : (id : ThreadId) (block : BlockId) (address : ℕ)
         → writes_to (g.held id) block address ≡ true
         → (block_at g.memory block).writable ≡ true
+    -- Pages of a file that the program still has are in a block of that kind.
+    pub files : (address : ℕ) (block : BlockId)
+        → g.filed address ≡ true
+        → g.mapped address ≡ true
+        → g.chart.owner address ≡ pages_of block
+        → is_file (block_at g.memory block).kind ≡ true
     pub unborn : (id : ThreadId) → g.count ≤ id → g.held id ≡ []
 
   -- The thread is running in these regions, and its thread locals are live or yet to be made.

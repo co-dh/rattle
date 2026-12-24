@@ -3,42 +3,44 @@
 
 -- A weakest precondition for kernel code: each of its steps is some steps of the middle machine.
 
-from Prim.Native.Nat use suc, ℕ, ◌-◌
+from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌/◌
 from Rattle.linux.specs.Executable use MayReply, Subscription, has_sent
 from Rattle.linux.specs.Lemmas.Follows.Group use Blocks, calm, listing, may_spawn
-from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use Opens, in_window
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use Opens, in_window, window_of
 from Rattle.linux.specs.Lemmas.Follows.Scene use
     AsksToEnd, Knows, Local, Moves, Scene, Sees, Setup, processor_of, sleeps_on
 from Rattle.linux.specs.Lemmas.Follows.Signals.Subscribed use IsSubscribed
-from Rattle.linux.specs.Lemmas.Follows.Space use Reservations, layout_of
+from Rattle.linux.specs.Lemmas.Follows.Space use Filling, Reservations, is_opened, layout_of
 from Rattle.linux.specs.Lemmas.Follows.Table use Counts, KeepsTable, clear
 from Rattle.linux.specs.Observe use
-    LinuxEvent, asks_for_thread, is_ordinary, numbers, request_of, sizes_stack
+    LinuxEvent, Opening, asks_for_thread, is_ordinary, numbers, request_of, sizes_stack
 from Rattle.x86_processor.specs.Instruction use IsOrdinary, registers_of
 from RattleDenotation.Platform use SystemRequest
 from RattleFunction.Processor use Processor
 from RattleLanguage.Bytes use Range, in_range, range
+from RattleLanguage.Options use is_some
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use Holds, Patch, assigned, no_patch, seen_by
-from RattleThreads.Kernel use Transfer, bytes_in, in_lent, request_for, transfers
+from RattleThreads.Kernel use Transfer, bytes_in, filled_with, in_lent, request_for, transfers
 use RattleThreads.Machine as Middle
 from RattleThreads.Machine use
     Task, abandoned, asking, copying, holding, in_kernel, ready, withdrawn, word_at
 from RattleThreads.Runs use is_being_filled, is_pinned, is_stuck, is_waiting_on
 from X86.Base.Bits use Bits, Byte, toNat
-from X86.Init use ◌∈◌
+from X86.Init use ◌#◌, ◌∈◌
 from X86.State.Regs use UserRegs
 from X86.State.Translation use AccessKind
 use X86.Std.List
 from X86User.Abi.Errno use EAGAIN
 from X86User.Linux.Interface use ExitStatus, Notice, Request, Request-Reply, interface
+use X86User.Linux.Mm.PageRange
 from X86User.Linux.Monad use M
-from X86User.Linux.State use KernelTask, State
+from X86User.Linux.State use KernelTask, PageRange, State
 from X86User.Machine.AddressSpace use Buffer, Buffer-forStore
 use X86User.Machine.Interface
 from X86User.Machine.Interface use OrError, U64
 from X86User.Machine.KernelProg use KernelExit, KernelReq, KernelReq-Ans, ThreadEnd, ask, exit, ret
-from native.List use get_or, length
+from native.List use get_or, length, replicate
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
@@ -90,6 +92,9 @@ pub data StoresIn {processor : Processor} : Task processor → (area : ℕ → B
       {task : Task processor} → is_storing task ≡ true → StoresIn task (is_being_filled task)
   lent_stack : {registers : processor.Registers} {it : Transfer} {sent : List (List ℕ)}
       → StoresIn (in_kernel registers (transfers it) (holding sent)) (in_lent it.lent)
+  -- The pages of a mapping whose call hasn't returned show no store.
+  nothing_seen : {registers : processor.Registers} {it : Transfer} {sent : List (List ℕ)}
+      → StoresIn (in_kernel registers (transfers it) (asking sent)) λ _. false
 
 -- Only the first store of a stay is sure to keep to its buffer. A later one may write the bytes of
 -- an earlier one again.
@@ -104,7 +109,8 @@ abbrev pub asked_by : {processor : Processor} → Task processor → Option Syst
 asked_by (in_kernel _ (transfers it) (asking sent)) = some (request_for it sent)
 asked_by _ = none
 
--- A thread can be held up by one of MIR's calls only once it has made the request.
+-- A thread can be held up by one of MIR's calls only once it has made the request. The bytes of a
+-- file may be zeros.
 abbrev pub IsPending : {processor : Processor}
     → Task processor
     → (is_over : State → Bool) (asked : Request)
@@ -116,7 +122,44 @@ IsPending task is_over (Request.syscall call args _) _ =
     → asked_by task ≡ some (request_of call args)
 IsPending _ _ Request.threadId admit =
     (kernel : State) → admit (OrError.error EAGAIN) kernel ≡ some kernel
+IsPending _ _ (Request.readMapping _ _ size) admit =
+    (kernel : State) → admit (replicate size (0 # 8)) kernel ≡ some kernel
 IsPending _ _ _ _ = Unit
+
+-- The thread stores to pages that Linux has given it, but not yet the process.
+pub record FillsPages {setup : Setup} (stay : Stay setup) (address : U64) (bytes : List Byte)
+    (Next : Stay setup → Type 0) : Type 0 where
+  pub pages : PageRange
+  pub filling : Filling
+  pub opening : Option Opening
+  pub is_held :
+      stay.local.reserved ≡ some (record {
+        pages = pages;
+        filling = some (record filling { is_ready = true; is_buffered = true });
+        opening = opening;
+      })
+  pub no_pins : stay.pins ≡ []
+  pub is_asking : is_some (asked_by stay.local.task) ≡ true
+  pub inside : (place : ℕ)
+      → in_range (range (toNat address) (List.length bytes)) place ≡ true
+      → PageRange.contains pages (place / 4096) ≡ true
+  pub next : Next (record stay {
+    local.reserved = some (record {
+      pages = pages;
+      filling = some (record filling {
+        is_ready = true;
+        is_buffered = true;
+        bytes =
+            filled_with
+              [ range (toNat address) (List.length bytes) ]
+              [ numbers bytes ]
+              filling.bytes;
+      });
+      opening = opening;
+    });
+    local.is_drained = false;
+    may_have_stored = true;
+  })
 
 -- What holds of a reply, once the world has given it.
 abbrev pub WasGiven : Subscription → (asked : Request) → Request-Reply asked → Type 0
@@ -137,6 +180,7 @@ newborn id registers = record {
 abbrev pub is_farewell : LinuxEvent → Bool
 is_farewell (Interface.notice _ (Notice.answered _ _)) = false
 is_farewell (Interface.notice _ (Notice.sigprocmask _ _)) = false
+is_farewell (Interface.notice _ (Notice.mapped _)) = false
 is_farewell event = is_ordinary event && not (asks_for_thread event)
 
 abbrev pub with_notice : (slot : ℕ) → List LinuxEvent → Option Notice → List LinuxEvent
@@ -175,11 +219,20 @@ mod _ {setup : Setup} (slot : ℕ) where
         → buffer ∈ stay.pins
         → Guards setup stay.local.task buffer
         → Guards setup local.task buffer
-    pub opens : Opens setup.loading (layout_of now.kernel) (layout_of kernel) (in_window local.task)
+    pub opens :
+        Opens setup.loading
+          (layout_of now.kernel)
+          (layout_of kernel)
+          (window_of reserved slot local.task)
     pub keeps_window :
         stay.is_returning ≡ false
         → (address : ℕ) → in_window stay.local.task address ≡ true
         → in_window local.task address ≡ true
+    pub keeps_opened :
+        stay.is_returning ≡ false
+        → (page : ℕ) → is_opened now.reserved slot page ≡ true
+        → (is_opened reserved slot page ≡ true)
+          ⊎ ((address : ℕ) → address / 4096 ≡ page → in_window local.task address ≡ true)
 
   abbrev pub Then :
       Stay setup → Scene setup → State → List LinuxEvent → (Stay setup → Type 0) → Type 0
@@ -212,6 +265,9 @@ mod _ {setup : Setup} (slot : ℕ) where
     pub is_clear : local.duty ≡ clear
     pub is_not_ending : now.kernel.groupExit ≡ none
     pub same_pages : later.kernel.pages ≡ now.kernel.pages
+    pub keeps_opened : (page : ℕ)
+        → is_opened now.reserved slot page ≡ true
+        → is_opened later.reserved slot page ≡ true
     pub tells : Tells now events later.process.task_count
 
   pub record Leaves (now : Scene setup) (kernel : State) (events : List LinuxEvent) : Type 0 where
@@ -284,14 +340,16 @@ mod _ {setup : Setup} (slot : ℕ) where
         → toNat found ≡ word_at now.process.memory.ram (toNat address)
         → Then stay now (f found now.kernel) now.events (Next found)
   Asks stay (KernelReq.store address bytes) Next =
-      Guards setup stay.local.task (Buffer-forStore address bytes)
-      × MayStore stay (Buffer-forStore address bytes)
-      × Next tt (record stay {
-        local.seen = stored address bytes stay.local.seen;
-        local.is_drained = false;
-        may_have_stored = true;
-      })
+      (Guards setup stay.local.task (Buffer-forStore address bytes)
+        × MayStore stay (Buffer-forStore address bytes)
+        × Next tt (record stay {
+          local.seen = stored address bytes stay.local.seen;
+          local.is_drained = false;
+          may_have_stored = true;
+        }))
+      ⊎ FillsPages stay address bytes (Next tt)
   Asks stay KernelReq.drain Next = Next tt (record stay { local.is_drained = true })
+  Asks stay (KernelReq.flushCode _) Next = Next tt (record stay { local.is_drained = true })
   Asks stay (KernelReq.block is_over) Next = Always stay λ now.
       (is_over now.kernel ≡ false
         → (now.kernel.groupExit ≡ none) × (is_stuck (now.process.tasks stay.local.id) ≡ true))

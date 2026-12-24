@@ -1,0 +1,224 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A file arrives in new pages, in the step that answers the call.
+
+from Prim.Native.Nat use max, ℕ, ◌<◌
+from RattleDenotation.Operations use await_reply
+from RattleDenotation.Platform use Exchange, SystemCall, replied
+from RattleFunction.Frames use frames_after
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use Processor
+from RattleFunction.Simulation use State, Synchronizes
+from RattleIntegers.Integer use pos, ℤ
+from RattleLanguage.Bytes use in_range, range
+from RattleLanguage.Options use is_some, only_if
+from RattleLanguage.Syntax use i64
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use fits
+from RattleMachine.World use World, fill_buffers, map_file
+from RattleMemory.Memory use ThreadId
+from RattleMemory.Result use Result, assume, done, undefined, ◌>>=◌
+from RattleThreads.Build use Region, setting_of, source_in
+from RattleThreads.Kernel use Transfer, bytes_in, request_for, transfers, whole_pages
+from RattleThreads.Machine use
+    Process, answered, asking, in_kernel, pages_from, with_bytes, with_task
+from RattleThreads.Proofs.Foresight use Tags
+from RattleThreads.Proofs.Protocol use Spare, transfer_with
+from RattleThreads.Proofs.SharingLaws use AreFreePages, Local, with_local
+from RattleThreads.Proofs.Steps.Accounts use affords_nothing, excuses_call
+from RattleThreads.Proofs.Steps.Invariant use
+    Awaits, Core, Delay, Ghost, Premises, awaits, open_call, scene_of, slice_of, whole_of
+from RattleThreads.Proofs.Steps.Mir use does_perform, request_is_defined
+from RattleThreads.Proofs.Steps.Moves use
+    Followed, Inside, IsAwake, inside_of, plain_of, renews, seeing, sync_of
+from RattleThreads.Proofs.Steps.Serving use answers_with_pages, calls_of_both, is_living
+from RattleThreads.Proofs.Steps.Sleepers use is_awake
+from RattleThreads.Proofs.Steps.Transfers use is_allowed
+from RattleThreads.Stubs use heard, transfer_for, transfer_of, with_built
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+if_maps : (is_mapping : Bool) (asked : ℕ) {size : ℕ}
+    → only_if is_mapping asked ≡ some size
+    → is_mapping ≡ true
+if_maps true _ _ = refl
+if_maps false _ never = absurd (none-ne-some _ never)
+
+mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now : Process processor}
+    {tags : Tags} {delays : ThreadId → Delay given.protocol.Rank} {ghost : Ghost processor}
+    (core : Core given now tags delays ghost) where
+  abbrev pub Maps :
+      processor.Registers
+      → Transfer
+      → (bytes : List ℕ) (start : ℕ) (contents : ℕ → ℕ) → Exchange
+      → Type 0
+  Maps registers transfer bytes start contents event =
+      let pages = whole_pages (range start (length bytes)) in
+      Followed given id tags delays ghost false
+        (with_task
+          (record now {
+            mapped = λ address. in_range pages address || now.mapped address;
+            filed = λ address. in_range pages address || now.filed address;
+            memory.ram = with_bytes pages contents now.memory.ram;
+            trace = now.trace ++ [ replied id event ];
+          })
+          id (in_kernel registers (transfers transfer) (answered (pos start))))
+        tags
+
+  file_arrives :
+      {registers : processor.Registers} {region : Region} {spare : Spare} {state : State processor}
+      {transfer : Transfer} {sent : List (List ℕ)}
+      (inside : Inside given id (scene_of now tags) ghost region spare state)
+      → IsAwake given id ghost
+      → Awaits given id region spare registers state sent (transfers transfer)
+      → (found : SystemCall) (bytes : List ℕ) (start : ℕ) (contents : ℕ → ℕ)
+      → let it : Exchange = record {
+        request = request_for transfer sent;
+        received = [ bytes ];
+        result = pos start;
+      } in
+        given.build.source.program.system_calls transfer.name ≡ some found
+        → found.allows ghost.world.trace it ≡ true
+        → transfer.maps ≡ some (length bytes)
+        → 0 < length bytes
+        → fits i64 (pos start) ≡ true
+        → ((address : ℕ) → contents address < 256)
+        → bytes_in contents start (length bytes) ≡ bytes
+        → AreFreePages given.build (whole_of (scene_of now tags) ghost) (range start (length bytes))
+        → ((address : ℕ)
+            → in_range (whole_pages (range start (length bytes))) address ≡ true
+            → now.leaving address ≡ false)
+        → Maps registers transfer bytes start contents it
+  file_arrives {registers} {region} {spare} {state} {sent} inside awake
+        (awaits name row loads footprint lent built next callers is_at in_sync is_row _ _ _ goes_on)
+        found bytes start contents is_found allowed is_maps positive is_small small same free
+        in_use =
+      let part = range start (length bytes) in
+      let request = await_reply (open_call name row built loads footprint sent) in
+      let it : Exchange = record {
+        request = request_for (with_built built loads (transfer_of name footprint)) sent;
+        received = [ bytes ];
+        result = pos start;
+      } in
+      let is_fine : fits i64 (pos start) && row.allows ghost.world.trace it ≡ true =
+        ap₂ ◌&&◌ is_small (
+          (λ i. (some-injective row found (sym is_row ∙ is_found) i).allows ghost.world.trace it)
+          ∙ allowed) in
+      let maps_here : row.maps && eqb (length footprint.filled) 0 ≡ true = if_maps _ _ is_maps in
+      let finish : Bool → Result World → Bool → Result (ℤ × World) = λ is_mapping placed test.
+        cond is_mapping placed (fill_buffers x86_64 id footprint.filled [ bytes ] ghost.world)
+        >>= λ (last : World). assume test >>= λ _.
+            done (pos start, record last { trace = ghost.world.trace ++ [ replied id it ] }) in
+      let performs : (placed : Result World)
+          → map_file x86_64 id [ bytes ] (pos start) ghost.world ≡ placed
+          → finish (row.maps && eqb (length footprint.filled) 0)
+              (map_file x86_64 id [ bytes ] (pos start) ghost.world)
+              (fits i64 (pos start) && row.allows ghost.world.trace it)
+            ≡ finish true placed true =
+        λ _ went i. finish (maps_here i) (went i) (is_fine i) in
+      let (block, world, went, same_sleepers, once) =
+        (sync_of given id inside in_sync).on_file bytes start contents positive small same
+          (λ bad.
+            request_is_defined (source_in given.build) given.is_x86 ghost.threads ghost.world id
+              (is_awake id ghost.world awake) inside.books.is_safe request next callers
+              (inside.is_in.thread ∙ ap some is_at) ([ bytes ], pos start) (performs undefined bad))
+          free in
+      let (picture, released, is_there, held, kept) = once in
+      let trace = ghost.world.trace ++ [ replied id it ] in
+      let last = record world { trace = trace } in
+      let after = record now {
+        mapped = λ address. in_range (whole_pages part) address || now.mapped address;
+        filed = λ address. in_range (whole_pages part) address || now.filed address;
+        memory.ram = with_bytes (whole_pages part) contents now.memory.ram;
+        trace = now.trace ++ [ replied id it ];
+      } in
+      let retraced =
+        λ (own : Local processor)
+            (shared : given.Shared (
+              with_local given.build
+                (whole_of (scene_of after tags) (record ghost { world = world })) id own)).
+          given.laws.ignores
+            (with_local given.build
+              (whole_of (scene_of after tags) (record ghost { world = world })) id own)
+            world.sleepers trace shared in
+      let size_is : max 1 (length bytes) ≡ length bytes = omega only positive in
+      let maps = (transfer_for row name footprint).maps in
+      let hears : heard maps (pos start) ≡ pos start =
+        ap (λ maps. heard maps (pos start)) is_maps in
+      answers_with_pages given id core inside awake after
+        (transfers (transfer_with built loads lent row name footprint)) spare block part
+        state.frames state.steps is_at
+        (does_perform request next callers ([ bytes ], pos start) (pos start) _
+          (performs (done world) went) λ _ write never. absurd (none-ne-some write never))
+        (ap (λ thread. frames_after thread state.frames) (sym is_at)) (refl, refl, refl)
+        (λ address away. (away.0, grind_qf only (away, in_use address)), λ _ same. same)
+        (calls_of_both ghost.world.trace [ replied id it ]
+          ∙ ap (λ calls. calls ++ [ replied id it ]) inside.books.same_trace)
+        same_sleepers
+        (affords_nothing given.build.source.config
+          (excuses_call inside.books.few_failures (replied id it) refl))
+        (picture, retraced _ released, is_there, held, (retraced _ kept.0, kept.1))
+        (λ picture shared _.
+          let synced =
+            renews given id inside.books region spare
+              (record state { thread = resumed (next (pos start)) callers }) picture
+              (plain_of given id inside).others_update
+              (whole_of (scene_of after tags) (record ghost { world = last })) shared in
+          goes_on state.cpu.bytes (pos start) _ (λ _ _. refl)
+            (ap (λ maps. is_some maps || fits i64 (pos start)) is_maps)
+            (subst
+              (λ answer.
+                Synchronizes processor (setting_of given.build region)
+                  (record state { thread = resumed (next answer) callers })
+                  (record (seeing given id state picture) {
+                    thread = resumed (next (pos start)) callers;
+                  }))
+              (sym hears) synced))
+        (ap
+              (λ maps.
+                pages_from
+                  (transfers
+                    (record (transfer_with built loads lent row name footprint) { maps = maps }))
+                  (pos start))
+              is_maps
+            ∙ ap (λ size. in_range (whole_pages (range start size))) (sym size_is),
+          λ _ never. cc only never)
+
+  pub follows_file : {registers : processor.Registers} {transfer : Transfer} {sent : List (List ℕ)}
+      → now.tasks id ≡ in_kernel registers (transfers transfer) (asking sent)
+      → (row : SystemCall) (bytes : List ℕ) (start : ℕ) (contents : ℕ → ℕ) (event : Exchange)
+      → event ≡ record {
+        request = request_for transfer sent;
+        received = [ bytes ];
+        result = pos start;
+      }
+      → transfer.maps ≡ some (length bytes)
+      → 0 < length bytes
+      → given.build.host.system_calls transfer.name ≡ some row
+      → row.allows now.trace event ≡ true
+      → fits i64 (pos start) ≡ true
+      → ((address : ℕ) → contents address < 256)
+      → bytes_in contents start (length bytes) ≡ bytes
+      → AreFreePages given.build (whole_of (scene_of now tags) ghost) (range start (length bytes))
+      → ((address : ℕ)
+          → in_range (whole_pages (range start (length bytes))) address ≡ true
+          → now.leaving address ≡ false)
+      → Maps registers transfer bytes start contents event
+  follows_file {registers} {transfer} {sent} is_task row bytes start contents event is_event is_maps
+        positive is_row allowed is_small small same free in_use =
+      let it = is_living given id core is_task λ never. never in
+      let exchange : Exchange = record {
+        request = request_for transfer sent;
+        received = [ bytes ];
+        result = pos start;
+      } in
+      subst (Maps registers transfer bytes start contents) (sym is_event) (
+        file_arrives (inside_of given id core it.is_in) it.awake it.has_asked row bytes start
+          contents (sym (given.same_calls transfer.name) ∙ is_row)
+          (is_allowed given id core row event exchange is_event is_row allowed) is_maps positive
+          is_small small same free in_use)

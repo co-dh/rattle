@@ -368,8 +368,8 @@ mod _ (word : ℕ → U64) where
                   (listed old (toNat it.iovlen) (toNat it.iov)) in
               (_,
                 enters_phase setup (record caller { pins = [ buffer ] }) entered calm false no_patch
-                  sees (holding (sent_from old wants)) calm (part_of wants.filled old) [ buffer ]
-                  now.process.trace now.events
+                  sees (λ _. refl) (holding (sent_from old wants)) calm (part_of wants.filled old)
+                  [ buffer ] now.process.trace now.events
                   (λ is_own. then_steps id sees.scene.is_running (by_kernel is_own gathers) stays)
                   sees.scene.ordinary sees.scene.trace (λ _. refl) sees.scene.ledger sees.knows.mood
                   (knows_filled wants old) λ _ _ holds. holds,
@@ -657,7 +657,7 @@ mod _ (word : ℕ → U64) where
                   pages (others_are_mapped fills is_null null_is sees),
                 (_, unchanged {stay = gathered setup caller old pins} sees,
                 invokes_with_list (list_word it) call setup slot id registers fills old is_valid
-                  pages sees.scene.plain.9.0 (marshals_others fills is_null null_is) pins))
+                  pages sees.scene.plain.8.0 (marshals_others fills is_null null_is) pins))
 
       abbrev as_given : (fills is_null : Bool) (name control size : U64) → List U64
       as_given fills is_null name control size =
@@ -743,7 +743,7 @@ serves_message true setup slot id registers context wants passes within is_asked
               wp_get λ now sees. wp_bind _ _ (
                 wp_demand _
                   (grind_qf only (is_valid, are_apart,
-                    none_is_shared now.kernel.mm (toNat (word 1)) 56 sees.scene.plain.8))
+                    none_is_shared now.kernel.mm (toNat (word 1)) 56 sees.scene.plain.7))
                   (wp_bind _ _ (
                     wp_when _ _ (λ never. absurd (grind_qf only (never, is_nothing)))
                       λ _.

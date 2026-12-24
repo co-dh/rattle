@@ -5,11 +5,12 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.linux.specs.Lemmas.Follows.Buffers use waits_on_present
+from Rattle.linux.specs.Lemmas.Follows.Filling use filled_is_hidden
 from Rattle.linux.specs.Lemmas.Follows.Follows use Folds, Guards, Stay, Wp
 from Rattle.linux.specs.Lemmas.Follows.Relation use guarded_has_right, scene_has_pages
 from Rattle.linux.specs.Lemmas.Follows.Rules use asks_weaken, unchanged
 from Rattle.linux.specs.Lemmas.Follows.Scene use Scene, Sees, Setup, allocator_of, pages_in
-from Rattle.x86_processor.specs.Lemmas.User.Kernel use Throughout, buffer_is_placed
+from Rattle.x86_processor.specs.Lemmas.User.Kernel use Throughout, buffer_is_placed, leads_to
 from Rattle.x86_processor.specs.Lemmas.User.Matches use has_right
 from X86.Base.Bits use toNat
 from X86.State.Regs use UserRegs
@@ -18,7 +19,7 @@ from X86User.Linux.Interface use interface
 from X86User.Linux.Mm.Stack use MmState-unreached, growingStack, stillHeld, unreachedBuffers
 from X86User.Linux.Mm.Touch use touchingBuffers
 from X86User.Linux.Monad use M, forM, getMm, when
-from X86User.Linux.State use State
+from X86User.Linux.State use PageMap-space, State
 from X86User.Machine.AddressSpace use Buffer, Buffer-forStore, Buffer-word32
 from X86User.Machine.KernelOps use get, getModifyState, request
 use X86User.Machine.KernelProg
@@ -26,6 +27,7 @@ from X86User.Machine.KernelProg use KernelReq, KernelReq-Ans, KernelReq-ranges, 
 from X86User.Proofs.Reach use MmState-reached
 from std.Bool use false
 from std.List use []
+from std.Logic use inl, inr
 from std.Path use ◌≡◌
 
 mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) {now : Scene setup}
@@ -58,8 +60,15 @@ mod _ {setup : Setup} (slot : ℕ) (Returns : UserRegs → Stay setup → Type 0
       λ _ sees. (_, unchanged sees, rw (guarded_is_reached stay sees it h.0) h)
   only_looks (KernelReq.pinLoose it) _ stay h =
       λ _ sees. (_, unchanged sees, rw (guarded_is_reached stay sees it h.0) h)
-  only_looks (KernelReq.store start bytes) _ stay h = λ _ sees.
-      (_, unchanged sees, rw (guarded_is_reached stay sees (Buffer-forStore start bytes) h.0) h)
+  only_looks (KernelReq.store start bytes) _ stay h = λ now sees.
+      let reached : MmState-unreached now.kernel.mm (Buffer-forStore start bytes) ≡ false = elim h [
+        | inl it ↦ guarded_is_reached stay sees (Buffer-forStore start bytes) it.0
+        | inr it ↦
+            MmState-reached now.kernel.mm (Buffer-forStore start bytes)
+              (leads_to (PageMap-space now.kernel.pages) (pages_in now)
+                (Buffer-forStore start bytes) (filled_is_hidden sees.scene sees.knows it).leads).1
+      ] in
+      (_, unchanged sees, rw reached h)
   only_looks (KernelReq.load start _) _ stay h = λ _ sees. (_, unchanged sees,
       rw
         (is_reached stay sees (Buffer-word32 start AccessKind.read)

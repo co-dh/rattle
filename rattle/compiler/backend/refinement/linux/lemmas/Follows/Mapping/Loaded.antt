@@ -9,7 +9,7 @@ from Rattle.linux.specs.Lemmas.Follows.Mapping.Stack use
     floor_is_below, floor_is_high, is_mapped, pointer_is_below_top, starts_below_pointer
 from Rattle.linux.specs.Lemmas.Follows.Space use
     AreMovable, Growth, HasVdso, IsLayout, IsLoading, IsPlaced, IsUnclaimed, Layout, Loading,
-    Reservations, frame_for, growth_of, is_read_only, layout_of, lookup_by_frame, pages_of
+    Reservations, frame_for, growth_of, is_lost, is_read_only, layout_of, lookup_by_frame, pages_of
 from Rattle.x86_processor.specs.Instruction use is_code, physical
 from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches, both_empty, has_right
 from RattleLanguage.Bytes use Range, end_of, in_range, range
@@ -25,6 +25,7 @@ use X86.Machine.Memory
 from X86.State.Translation use AccessKind
 use X86.Std.BitVec
 use X86.Std.List
+use X86.Std.Option
 use X86User.Abi.Elf
 from X86User.Abi.Elf use
     File, Image-contains, Segment, Segment-byte, Segment-contains, Segment-pageEnd,
@@ -32,15 +33,16 @@ from X86User.Abi.Elf use
 from X86User.Abi.Sysno use clock_gettime
 from X86User.Linux.Execve.Loaded use
     Launch, Launch-stackPages, ProcessImage, ProcessImage-HasVdso, ProcessImage-MappedAs,
-    ProcessImage-Valid, ProcessImage-byteAt, ProcessImage-machine, ProcessImage-rsp,
-    ProcessImage-state, State-pageIn, WellFormed
+    ProcessImage-SegmentsMapped, ProcessImage-Valid, ProcessImage-byteAt, ProcessImage-imagePages,
+    ProcessImage-machine, ProcessImage-rsp, ProcessImage-state, State-pageIn, WellFormed
 use X86User.Linux.Mm.PageRange
 from X86User.Linux.Mm.PageRange use nowhere, pagesFor
 use X86User.Linux.State
 from X86User.Linux.State use Boot, PageMap, UserPage, UserPage-promised, Vdso
 from X86User.Machine.AddressSpace use Mapping-allows
+from X86User.Proofs.Basics use mem_of_any
 from native.Bool use eqb, leb
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.Bool use not, Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
 from std.List use [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -148,6 +150,10 @@ first_reservations image = record {
   frame_of = frame_at image.pages;
   page_of = page_with image.pages;
   first_spare = image.frames;
+  is_ready = λ _. false;
+  is_filling = λ _. false;
+  written = λ _. 0;
+  opened = λ _. none;
 }
 
 entry_of :
@@ -155,10 +161,17 @@ entry_of :
 entry_of (some entry) _ = (entry, refl)
 entry_of none never = absurd (false≢true never)
 
+interpreter_of : (interpreter : Option Elf.Image) {test : Elf.Image → Bool}
+    → Option.any test interpreter ≡ true
+    → (it : Elf.Image) × (interpreter ≡ some it) × (test it ≡ true)
+interpreter_of (some it) found = (it, refl, found)
+interpreter_of none never = absurd (false≢true never)
+
 vdso_is_read_only : (image : ProcessImage) (boot : Boot) (vdso : Option Vdso)
     → ProcessImage-HasVdso image boot vdso
     → (page : ℕ) → PageRange.contains image.vdso page ≡ true
-    → is_read_only (Table.get image.pages page) ≡ true
+    → (is_read_only (Table.get image.pages page) ≡ true)
+      × (is_lost (Table.get image.pages page) ≡ false)
 unfolding PageRange.contains PageRange.disjoint nowhere pagesFor
 vdso_is_read_only image _ none facts page inside =
     let empty : PageRange.contains nowhere page ≡ true =
@@ -167,13 +180,16 @@ vdso_is_read_only image _ none facts page inside =
 vdso_is_read_only image _ (some vdso) (first, facts) page inside =
     let cases : (page < first) ⊎ (first ≤ page) = omega in
     elim cases [
-      | inl below ↦ ap is_read_only (facts.«data» page (grind_qf only inside) below).1
+      | inl below ↦
+          let is = (facts.«data» page (grind_qf only inside) below).1 in
+          (ap is_read_only is, ap is_lost is)
       | inr above ↦
           let same : page ≡ (first * 4096 + (page - first) * 4096) / 4096 = omega in
-          ap (λ it. is_read_only (Table.get image.pages it)) same
-          ∙ ap is_read_only
-              (facts.image ((page - first) * 4096)
-                (grind_qf only (inside, above, facts.pages.1))).0.1
+          let is =
+            ap (λ it. Table.get image.pages it) same
+            ∙ (facts.image ((page - first) * 4096)
+                (grind_qf only (inside, above, facts.pages.1))).0.1 in
+          (ap is_read_only is, ap is_lost is)
     ]
 
 mod _ {image : ProcessImage} {boot : Boot} {file : File} {launch : Launch} {loading : Loading}
@@ -194,7 +210,44 @@ mod _ {image : ProcessImage} {boot : Boot} {file : File} {launch : Launch} {load
       record { first = 0; count = image.frames },
       record { first = image.frames; count = image.stackLow },
     ];
+    files = [];
   }
+
+  segment_is_not_lost : (program : Elf.Image) (page : ℕ)
+      → ProcessImage-SegmentsMapped image program
+      → Image-contains program (page * 4096) ≡ true
+      → is_lost (Table.get image.pages page) ≡ false
+  unfolding Image-contains
+  segment_is_not_lost program page mapped inside =
+      let same : page * 4096 / 4096 ≡ page = omega in
+      let (segment, listed, found) =
+        mem_of_any (λ it. Segment-contains it (page * 4096 - program.base)) program.elf.segments
+          (grind_qf only inside) in
+      let offset = page * 4096 - program.base in
+      let is_there = (mapped segment offset listed found).1 in
+      let at : (program.base + offset) / 4096 ≡ page = grind_qf only inside in
+      ap (λ it. is_lost (Table.get image.pages it)) (sym at) ∙ ap is_lost is_there
+
+  none_lost : (page : ℕ) → is_lost (Table.get image.pages page) ≡ false
+  unfolding ProcessImage-imagePages Table.get Table.ofFn
+  none_lost page = unless_true _ λ lost.
+      let same : page * 4096 / 4096 ≡ page = omega in
+      let kept : is_lost (Table.get image.pages page) ≡ false =
+        elim (valid.only page (grind_qf only lost)) [
+          | inl on_image ↦
+              by_cases (Image-contains image.program (page * 4096))
+                (segment_is_not_lost image.program page valid.segments)
+                λ off.
+                  let (it, found, inside) =
+                    interpreter_of image.interpreter {test = λ it. Image-contains it (page * 4096)}
+                      (grind_qf only (on_image, off)) in
+                  segment_is_not_lost it page (valid.linked it found).segments inside
+          | inr (inl inside) ↦ (vdso_is_read_only image boot boot.vdsoFile valid.vdso page inside).1
+          | inr (inr (low, high)) ↦
+              ap (λ it. is_lost (Table.get image.pages it)) (sym same)
+              ∙ ap is_lost (valid.stack (page * 4096) (omega low) high).1
+        ] in
+      false≢true (sym kept ∙ lost)
 
   is_bounded : (page : ℕ)
       → is_some (Table.get image.pages page) ≡ true
@@ -377,7 +430,7 @@ mod _ {image : ProcessImage} {boot : Boot} {file : File} {launch : Launch} {load
   has_vdso = record {
     has_room = has_room;
     has_pages = λ page inside.
-        let read_only = vdso_is_read_only image boot boot.vdsoFile valid.vdso page inside in
+        let read_only = (vdso_is_read_only image boot boot.vdsoFile valid.vdso page inside).0 in
         let bounds = is_bounded page (grind_qf only read_only) in
         (read_only, is_inexact page inside read_only, (bounds.0, bounds.1));
     has_clock = loaded.has_clock;
@@ -394,8 +447,10 @@ mod _ {image : ProcessImage} {boot : Boot} {file : File} {launch : Launch} {load
     present = λ address found. (is_placed address found, refl);
     rights = has_rights;
     held = λ _ never. absurd (false≢true never);
+    unwritten = λ _ _. refl;
     spare_is_early = omega;
     unclaimed = λ _. is_unclaimed;
+    none_lost = none_lost;
     is_low = λ page exists. let it = is_bounded page exists in (it.0, it.1);
     has_vdso = has_vdso;
   }
@@ -414,13 +469,16 @@ mod _ {image : ProcessImage} {boot : Boot} {file : File} {launch : Launch} {load
       → AreMovable
           (layout_of (ProcessImage-state image boot launch))
           (first_reservations image)
-          (first_mapped loading image)
+          (λ address. first_mapped loading image address && not false)
           false stack
   unfolding ProcessImage-state PageRange.contains
   first_movable _ = record {
     are_early = λ _ fixed. grind_qf only fixed;
     stack_is_fixed = λ _ found. grind_qf only found;
     each = λ _ never. absurd (false≢true never);
+    held_off_stack = λ _ never. absurd (false≢true never);
+    files = λ _ listed. elim listed [ ];
+    first_files = λ _. refl;
   }
 
   has_bytes : (address : ℕ)
@@ -464,4 +522,5 @@ mod _ {image : ProcessImage} {boot : Boot} {file : File} {launch : Launch} {load
     unseated = λ _ _. refl;
     spare_frames = λ place spare.
         ap toNat (valid.unused.1 place (grind_qf only spare)) ∙ BitVec.toNat_ofNat 8 0;
+    filled_frames = λ _ _ filled. absurd (grind_qf only filled);
   }

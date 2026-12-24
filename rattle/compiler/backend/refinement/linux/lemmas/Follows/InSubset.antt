@@ -21,6 +21,7 @@ from Rattle.x86_processor.specs.Instruction use
 from Rattle.x86_processor.specs.Lemmas.Text use entry_instruction, is_at_subset
 from Rattle.x86_processor.specs.Lemmas.User.Alone use has_code_byte
 from Rattle.x86_processor.specs.Lemmas.User.Answer use tied_is_sound
+from Rattle.x86_processor.specs.Lemmas.User.Matches use Aside
 from Rattle.x86_processor.specs.Lemmas.User.Thread use
     InUserMode, IsTied, before_instruction, before_retry, is_between
 from Rattle.x86_processor.specs.Processor use Abi, x86
@@ -54,8 +55,8 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)}
     {K : Kernel interface State} {real : UserMachine interface State} {frame_of : ℕ → ℕ}
-    {is_spare : ℕ → Bool} {seat : ℕ → Option ThreadId} {now : Process (x86 machine abi)} {slot : ℕ}
-    {id : ThreadId} (tied : IsTied machine abi host K real frame_of is_spare seat now slot id) where
+    {aside : Aside} {seat : ℕ → Option ThreadId} {now : Process (x86 machine abi)} {slot : ℕ}
+    {id : ThreadId} (tied : IsTied machine abi host K real frame_of aside seat now slot id) where
   decodes_alike : (it : Instr) (parser : Parser Instr) (address : ℕ)
       → decode_code host.image parser address ≡ some it
       → decode_at (K.space real.kernel) real.mem.contents parser address ≡ some it

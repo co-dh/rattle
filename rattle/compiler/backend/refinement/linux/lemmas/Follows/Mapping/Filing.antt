@@ -1,0 +1,189 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What it changes about a layout that filled pages show a file.
+--
+-- This restates a few lines of the model's `Linux/Mm/FileMap.antt`.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Layouts use Rewrites, by_cases, contains_is
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Updates use
+    edited_page, page_updates, rest_of, sets_only, updated_page
+from Rattle.linux.specs.Lemmas.Follows.Space use Layout, layout_with
+use X86.Base.Table
+use X86.Std.List
+use X86.Std.Option
+from X86.Init use !◌, if◌then◌else◌, eqBits, eqNat, ◌∈◌
+from X86User.Linux.Mm.FileMap use frameOf, Frames-pageCacheFrame, filePage,
+    State-allFiles, invalidatePrivateMaps, losePrivatePages, noteWritable, setFilePageStates,
+    writesThrough
+from X86User.Linux.Mm.Mmap use addFileMap, markFileBacked
+use X86User.Linux.Mm.PageRange
+from X86User.Linux.Mm.Pages use MmState-frame, editPages, mappingOf, readWrite, setPageState, setProt
+from X86User.Linux.State use
+    FileMap, MmState, PageRange, PageState, State, UserPage, VdsoMap, onEachVm
+from X86User.Proofs.Basics use any_eq_false, filter_none
+from X86.Proofs.Basics use map_same
+use X86User.Linux.State
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use append-nil, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub becomes_as : {part : PageRange} {entry other : ℕ → Option UserPage} {old new : Layout}
+    → ((page : ℕ) → PageRange.contains part page ≡ true → entry page ≡ other page)
+    → Rewrites part entry old new
+    → Rewrites part other old new
+becomes_as {part} same change = record {
+  same_vdso = change.same_vdso;
+  pages = λ page.
+      change.pages page
+      ∙ by_cases (PageRange.contains part page) (λ inside. rw (inside, same page inside) refl)
+        λ outside. rw outside refl;
+  exact = change.exact;
+}
+
+pub mark_rewrites : (vdso : VdsoMap) (part : PageRange) (mm : MmState)
+    → Rewrites part
+        (λ page. Table.get mm.pages page)
+        (layout_with vdso mm)
+        (layout_with vdso (markFileBacked part mm))
+unfolding markFileBacked page_updates PageRange.set
+mark_rewrites _ part mm = record {
+  same_vdso = refl;
+  pages = λ page. grind_qf;
+  exact = λ page outside.
+      sets_only (λ _. false) part.count part.first mm.rightsExact page (rw contains_is at outside);
+}
+
+pub mark_fixes : (part : PageRange) (mm : MmState)
+    → (rest_of (markFileBacked part mm) ≡ rest_of mm)
+      × ((markFileBacked part mm).nextFrame ≡ mm.nextFrame)
+      × ((markFileBacked part mm).allocHistory ≡ mm.allocHistory)
+      × ((markFileBacked part mm).immovable
+          ≡ record { first = MmState-frame mm part.first; count = part.count } ∷ mm.immovable)
+      × ((markFileBacked part mm).initialFrames ∷ (markFileBacked part mm).stack.frames
+          ≡ mm.initialFrames ∷ mm.stack.frames)
+      × ((markFileBacked part mm).files ≡ mm.files)
+unfolding markFileBacked page_updates
+mark_fixes _ _ = (refl, refl, refl, refl, refl, refl)
+
+-- Setting what is there already.
+sets_the_same : (f : ℕ → Bool) (count first : ℕ) (table : Table.Table ℕ Bool)
+    → ((at : ℕ) → f at ≡ Table.get table at)
+    → List.foldl (λ it at. Table.set it at (f at)) table (List.range' first count) ≡ table
+sets_the_same _ zero _ _ _ = refl
+sets_the_same f (suc count) first table same =
+    let kept : Table.set table first (f first) ≡ table =
+      Table.ext _ table λ at. grind_qf only (Table.get_set table first at (f first), same first) in
+    ap (λ it. List.foldl (λ it at. Table.set it at (f at)) it (List.range' (suc first) count)) kept
+    ∙ sets_the_same f count (suc first) table same
+
+pub none_past : (first : ℕ) (mm : MmState)
+    → setPageState (record { first = first; count = 0 }) [ PageState.normal ] PageState.pastEnd mm
+      ≡ mm
+unfolding setPageState editPages
+none_past _ _ = refl
+
+-- The state once Linux knows that the pages show the file.
+abbrev pub showing : FileMap → MmState → MmState
+showing one mm = setProt one.pages readWrite (addFileMap one mm)
+
+keeps_pages : (cached : Option ℕ) (inside : Bool) (found : Option UserPage)
+    → cached ≡ none
+    → cond inside
+        (Option.map (λ (m : UserPage). record m { frame = Option.getD cached m.frame }) found) found
+      ≡ found
+keeps_pages _ true none same = refl
+keeps_pages _ true (some _) same = rw same refl
+keeps_pages _ false _ same = refl
+
+mod _ (one : FileMap) (mm : MmState) (is_private : one.shared ≡ false) where
+  same_page : (page : ℕ) → Table.get (addFileMap one mm).pages page ≡ Table.get mm.pages page
+  unfolding addFileMap page_updates
+  same_page page =
+      let cached : ℕ → Option ℕ =
+        λ at.
+          if one.shared
+          then Frames-pageCacheFrame mm.frames one.file (filePage one at)
+          else none in
+      updated_page one.pages
+        (λ at. Option.map λ (m : UserPage). record m { frame = Option.getD (cached at) m.frame; })
+        mm page
+      ∙ keeps_pages (cached page) (PageRange.contains one.pages page) (Table.get mm.pages page)
+        (rw is_private refl)
+
+  pub showing_rewrites : (vdso : VdsoMap) (frame_of : ℕ → ℕ)
+      → ((page : ℕ)
+          → PageRange.contains one.pages page ≡ true
+          → Table.get mm.pages page
+            ≡ some (mappingOf readWrite (frame_of page) PageState.normal))
+      → Rewrites one.pages
+          (λ page. some (mappingOf readWrite (frame_of page) PageState.normal))
+          (layout_with vdso mm)
+          (layout_with vdso (showing one mm))
+  unfolding setProt addFileMap page_updates mappingOf PageRange.set
+  showing_rewrites _ frame_of each = record {
+    same_vdso = refl;
+    pages = λ page.
+        edited_page one.pages (λ _ m. mappingOf readWrite m.frame m.state) (addFileMap one mm) page
+        ∙ rw (same_page page)
+            (by_cases (PageRange.contains one.pages page)
+              (λ inside. rw (inside, each page inside) refl)
+              λ outside. rw outside refl);
+    exact = λ page outside.
+        sets_only (λ _. true) one.pages.count one.pages.first mm.rightsExact page
+          (rw contains_is at outside);
+  }
+
+  pub showing_fixes :
+      (rest_of (showing one mm) ≡ rest_of mm)
+      × ((showing one mm).nextFrame ≡ mm.nextFrame)
+      × ((showing one mm).allocHistory ≡ mm.allocHistory)
+      × ((showing one mm).immovable ≡ mm.immovable)
+      × ((showing one mm).initialFrames ∷ (showing one mm).stack.frames
+          ≡ mm.initialFrames ∷ mm.stack.frames)
+      × ((showing one mm).files ≡ one ∷ mm.files)
+  unfolding setProt addFileMap page_updates PageRange.set
+  showing_fixes = (
+    ap (λ (it : Table.Table ℕ Bool). record (rest_of mm) { shared = it; })
+      (sets_the_same (λ at. one.shared || Table.get mm.shared at) one.pages.count one.frame
+        mm.shared λ at. rw is_private refl),
+    refl, refl, refl, refl, refl)
+
+loses_nothing : (mm : MmState) → losePrivatePages [] mm ≡ mm
+unfolding losePrivatePages noteWritable setFilePageStates
+loses_nothing mm =
+    let none : (it : FileMap)
+        → ! it.shared
+            && List.any (List.range' it.offset it.pages.count)
+              (λ source. List.any [] λ (w : FileMap). Option.isSome (frameOf w it.file source))
+          ≡ false =
+      λ it. ap (λ found. ! it.shared && found) 
+          (any_eq_false (λ (_ : ℕ). false) (List.range' it.offset it.pages.count) λ _ _. refl)
+        ∙ grind_qf in
+    let chosen : FileMap → Bool = λ v.
+      ! v.shared
+      && List.any (List.range' v.offset v.pages.count)
+        λ source. List.any [] λ (w : FileMap). Option.isSome (frameOf w v.file source) in
+    rw (filter_none chosen mm.files λ it _. none it)
+      (ap (λ it. record mm { files = it; })
+        (map_same (λ (v : FileMap). record v { neverWritable = v.neverWritable && ! chosen v; })
+          mm.files λ v.
+            ap (λ it. record v { neverWritable = v.neverWritable && ! it; }) (none v)
+            ∙ ap (λ it. record v { neverWritable = it; }) grind_qf))
+
+-- No page is lost while no process writes to a file through a mapping.
+pub none_is_lost : (kernel : State)
+    → kernel.otherSpaces ≡ []
+    → ((it : FileMap) → it ∈ kernel.files → it.shared ≡ false)
+    → invalidatePrivateMaps kernel ≡ kernel
+unfolding invalidatePrivateMaps State-allFiles State.spaces onEachVm
+    writesThrough
+none_is_lost kernel alone private =
+    let no_writer : List.filter (λ it. writesThrough it) (State-allFiles kernel) ≡ [] =
+      rw alone
+        (rw (append-nil kernel.files)
+          (filter_none (λ it. writesThrough it) kernel.files λ it listed.
+            grind_qf only (private it listed))) in
+    rw no_writer (rw (loses_nothing kernel.mm, alone) refl)

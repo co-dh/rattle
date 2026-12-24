@@ -494,6 +494,7 @@ mod _ {setup : Setup} {slot : ℕ} {local : Local setup} {now : Scene setup}
             keeps_memory = memory_unchanged (pages_in now) now.process.memory now.process.stable;
             keeps_stable = λ _ _ _ it. it;
             keeps_ending = λ it. it;
+            keeps_opened = λ _ _ _ it. it;
             keeps_held = holds;
             keeps_others = λ other theirs differ knows.
                 let kept = keeps_seat other theirs.id knows.seat in
@@ -543,6 +544,7 @@ mod _ {setup : Setup} {slot : ℕ} {local : Local setup} {now : Scene setup}
           child_is_ordinary = ordinary;
           is_not_ending = alive;
           same_pages = refl;
+          keeps_opened = λ _ it. it;
         }
 
   pub spawns_thread : (registers : Registers) (child : UserRegs) (kernel : State)

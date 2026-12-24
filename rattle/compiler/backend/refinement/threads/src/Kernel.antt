@@ -10,7 +10,7 @@ from RattleDenotation.Platform use SystemRequest
 from RattleFunction.Processor use Processor
 from RattleIntegers.Integer use ℤ
 from RattleLanguage.Bytes use Range, in_range, range
-from RattleLanguage.Options use all, any
+from RattleLanguage.Options use all, any, is_some
 from native.Bool use leb, ltb
 from native.List use drop, get_or, length
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
@@ -36,6 +36,7 @@ pub record Transfer : Type 0 where
   pub unshown : ℕ  -- how many of those, at the front, are a header or a list of buffers
   pub filled : List Range
   pub lent : Option LentStack
+  pub maps : Option ℕ  -- the size of the file that it maps, at an address that the kernel chooses
 
 abbrev pub request_for : Transfer → (sent : List (List ℕ)) → SystemRequest
 request_for it sent = record {
@@ -73,7 +74,7 @@ pub data Service : Type 0 where
 abbrev pub found_in : (bytes : ℕ → ℕ) → Service → Service
 found_in bytes (finds_transfer find) = transfers (
     Option.get_or (find bytes)
-      (record { name = ""; arguments = []; sent = []; unshown = 0; filled = []; lent = none }))
+      (record { name = ""; arguments = []; sent = []; unshown = 0; filled = []; lent = none; maps = none }))
 found_in _ service = service
 
 -- Only the bytes that are sent decide it.
@@ -103,6 +104,7 @@ changes_pages (unmaps _) = true
 changes_pages (remaps _ _) = true
 changes_pages (advises _) = true
 changes_pages (discards _) = true
+changes_pages (transfers it) = is_some it.maps
 changes_pages _ = false
 
 abbrev pub in_ranges : List Range → (address : ℕ) → Bool

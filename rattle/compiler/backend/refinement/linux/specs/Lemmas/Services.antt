@@ -24,9 +24,9 @@ from RattleLinux.Proofs use Row, indirect_calls, indirect_row, rows
 from RattleLinux.SystemCalls use has_command, kinds_named, padded, passes_test
 from RattleLists.Cases use both_true, both_true as and_right
 from RattleThreads.Kernel use
-    Service, advises, claims_stack, discards, ends_process, ends_thread, finds_transfer, maps,
-    memory_size, reads_size, remaps, sets_up, stack_limit, starts_thread, transfers, unmaps, waits,
-    wakes, yields
+    Service, Transfer, advises, claims_stack, discards, ends_process, ends_thread, finds_transfer,
+    maps, memory_size, reads_size, remaps, sets_up, stack_limit, starts_thread, transfers, unmaps,
+    waits, wakes, yields
 from RattleThreads.Machine use code_bytes
 from X86.Base.Bits use toNat
 use X86.Base.Table
@@ -88,18 +88,81 @@ which_advice value service found = by (eqb (value rdx) 4) refl
         inl (grind_qf only is, fit, same)
     by false is = inr (only_if_found (may_advise value) _ (rw is at found))
 
--- The calls that the runtime makes for its own purposes.
-abbrev pub own_services : (value : Gpr → ℕ) → List (ℕ × Option Service)
-own_services value = [
-  -- mmap, anywhere, of private zeros that can be read and written
-  (9,
-      only_if
+-- What a program's own mapping of a file asks for.
+abbrev pub maps_file_of : (file size : ℕ) → Transfer
+maps_file_of file size = record {
+  name = "mmap";
+  arguments = [ file, size ];
+  sent = [];
+  unshown = 0;
+  filled = [];
+  lent = none;
+  maps = some size;
+}
+
+-- mmap, anywhere, of a file from its start or of private zeros, that can be read and written
+abbrev pub map_service : (value : Gpr → ℕ) → Option Service
+map_service value =
+    cond (eqb (value r10) 2)
+      (only_if
+        (eqb (value rdi) 0
+          && ltb 0 (value rsi)
+          && eqb (value rdx) 3
+          && ltb (value r8) (2 ^ 32)
+          && eqb (value r9) 0)
+        (finds_transfer λ _. some (maps_file_of (value r8) (value rsi))))
+      (only_if
         (eqb (value rdi) 0
           && ltb 0 (value rsi)
           && eqb (value rdx) 3
           && are_map_flags (value r10)
           && eqb (value r9) 0)
-        (maps (value rsi))),
+        (maps (value rsi)))
+
+pub which_mapping : (value : Gpr → ℕ) (service : Service)
+    → map_service value ≡ some service
+    → ((eqb (value rdi) 0
+            && ltb 0 (value rsi)
+            && eqb (value rdx) 3
+            && ltb (value r8) (2 ^ 32)
+            && eqb (value r9) 0)
+          ≡ true)
+        × (value r10 ≡ 2)
+        × (finds_transfer (λ _. some (maps_file_of (value r8) (value rsi))) ≡ service)
+      ⊎ ((eqb (value rdi) 0
+            && ltb 0 (value rsi)
+            && eqb (value rdx) 3
+            && are_map_flags (value r10)
+            && eqb (value r9) 0)
+          ≡ true)
+        × (maps (value rsi) ≡ service)
+which_mapping value service found = by (eqb (value r10) 2) refl
+  where
+    by : (test : Bool)
+        → eqb (value r10) 2 ≡ test
+        → ((eqb (value rdi) 0
+                && ltb 0 (value rsi)
+                && eqb (value rdx) 3
+                && ltb (value r8) (2 ^ 32)
+                && eqb (value r9) 0)
+              ≡ true)
+            × (value r10 ≡ 2)
+            × (finds_transfer (λ _. some (maps_file_of (value r8) (value rsi))) ≡ service)
+          ⊎ ((eqb (value rdi) 0
+                && ltb 0 (value rsi)
+                && eqb (value rdx) 3
+                && are_map_flags (value r10)
+                && eqb (value r9) 0)
+              ≡ true)
+            × (maps (value rsi) ≡ service)
+    by true is =
+        let (fit, same) = only_if_found _ _ (rw is at found) in inl (fit, grind_qf only is, same)
+    by false is = inr (only_if_found _ _ (rw is at found))
+
+-- The calls that the runtime makes for its own purposes, and those that map a file.
+abbrev pub own_services : (value : Gpr → ℕ) → List (ℕ × Option Service)
+own_services value = [
+  (9, map_service value),
   (11,
       only_if (eqb (value rdi % 4096) 0 && ltb 0 (value rsi))
         (unmaps (range (value rdi) (value rsi)))),

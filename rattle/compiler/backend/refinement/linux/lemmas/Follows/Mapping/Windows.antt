@@ -4,16 +4,17 @@
 -- The pages that a call has opened, before it returns.
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌, ◌^◌
-from Rattle.linux.specs.Lemmas.Follows.Space use Layout, Loading, frame_for, is_read_only
+from Rattle.linux.specs.Lemmas.Follows.Space use
+    Layout, Loading, Reservations, frame_for, is_opened, is_read_only
 from RattleFunction.Processor use Processor
 from RattleLanguage.Bytes use in_range
 from RattleMemory.Memory use ThreadId
-from RattleThreads.Kernel use claims_stack, discards, maps, remaps, whole_pages
+from RattleThreads.Kernel use claims_stack, discards, maps, remaps, transfers, whole_pages
 from RattleThreads.Machine use Task, in_kernel, is_new, working
 use X86.Base.Table
 from X86.State.Translation use AccessKind
-from std.Bool use Bool, false, true
-from std.Logic use inl, ◌⊎◌
+from std.Bool use Bool, false, true, ◌||◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, some
 from std.Path use subst, sym, ◌≡◌
 
@@ -25,19 +26,27 @@ in_window {processor} (in_kernel registers (maps size) phase) =
     is_new {processor = processor} (in_kernel registers (maps size) phase)
 in_window {processor} (in_kernel registers (remaps part size) phase) =
     is_new {processor = processor} (in_kernel registers (remaps part size) phase)
+in_window {processor} (in_kernel registers (transfers it) phase) =
+    is_new {processor = processor} (in_kernel registers (transfers it) phase)
 in_window _ = λ _. false
+
+abbrev pub window_of :
+    {processor : Processor} → Reservations → (slot : ℕ) → Task processor → (address : ℕ) → Bool
+window_of reserved slot task address =
+    in_window task address || is_opened reserved slot (address / 4096)
 
 abbrev pub InWindow : {processor : Processor}
     → Loading
+    → Reservations
     → (seats : ℕ → Option ThreadId) (tasks : ThreadId → Task processor) (slot page : ℕ) → Type 0
-InWindow loading seats tasks slot page =
+InWindow loading reserved seats tasks slot page =
     (id : ThreadId) × (seats slot ≡ some id)
     × page + 1 < 2 ^ 35
     × ((address : ℕ)
         → address / 4096 ≡ page
         → (loading.is_loaded address ≡ false)
           × (loading.clock.is_entry address ≡ false)
-          × (in_window (tasks id) address ≡ true))
+          × (window_of reserved slot (tasks id) address ≡ true))
 
 abbrev pub Opens : Loading → (old new : Layout) (window : ℕ → Bool) → Type 0
 Opens loading old new window =
@@ -48,6 +57,16 @@ Opens loading old new window =
           × ((address : ℕ)
               → address / 4096 ≡ page
               → (loading.is_loaded address ≡ false) × (window address ≡ true)))
+
+pub opens_more : (loading : Loading) (old new : Layout) {small large : ℕ → Bool}
+    → ((address : ℕ) → small address ≡ true → large address ≡ true)
+    → Opens loading old new small
+    → Opens loading old new large
+opens_more _ _ _ within opens kind page frame found = elim (opens kind page frame found) [
+  | inl it ↦ inl it
+  | inr (writable, inside) ↦
+      inr (writable, λ address here. let it = inside address here in (it.0, within address it.1))
+]
 
 pub opens_nothing : (loading : Loading) (old new : Layout) {window : ℕ → Bool}
     → new.pages ≡ old.pages

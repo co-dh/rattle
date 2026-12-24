@@ -10,28 +10,30 @@ from RattleDenotation.Platform use
     Buffer, Event, Exchange, Footprint, SystemCall, calls_in, is_refusal, replied, requested
 from RattleDenotation.Sha256 use next
 from RattleFunction.Agreement use IsWellFormed, MayBecome, is_private, is_visible
+from RattleFunction.Cache use no_updates
 from RattleFunction.Frames use frames_after
 from RattleFunction.Operations use IsShared, at_builtin, is_readable, is_writable, resumed
 from RattleFunction.Processor use Processor, Setting
 from RattleFunction.Proofs.Blocks use by_test
-from RattleFunction.Simulation use State, Synchronizes, after_step, synchronizes, the_cache
+from RattleFunction.Simulation use InSync, State, Synchronizes, after_step, synchronizes, the_cache
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use Bytes, Range, in_range, range
 from RattleLanguage.MemoryOp use load
-from RattleLanguage.Options use any
+from RattleLanguage.Options use any, is_some
 from RattleLanguage.Syntax use i32, i64
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use Pointer, Value, fits
 from RattleMachine.History use Access
 from RattleMachine.Thread use Thread
-from RattleMachine.World use World, perform_plain, send_buffers, sent_numbers, start_call
+from RattleMachine.World use
+    World, fill_buffers, map_file, perform_plain, send_buffers, sent_numbers, start_call
 from RattleMemory.Memory use Memory, ThreadId
 from RattleMemory.Result use Result, assume, done, undefined, ◌>>=◌
 from RattleThreads.Buffers use seen_by
 from RattleThreads.Build use Build, Region, setting_of, source_in
 from RattleThreads.Kernel use
     IsFound, Service, Transfer, filled_with, finds_transfer, fits_buffers, in_lent, in_ranges,
-    kernel_fills, request_for, sent_from, transfers
+    kernel_fills, kernel_reads, kernel_writes, request_for, sent_from, transfers
 from RattleThreads.Proofs.Forward use IsRecent
 from RattleThreads.Proofs.Lending use MayLend, SameBeside, block_is_not_lent, lent_for, still_agrees
 from RattleThreads.Proofs.Protocol use
@@ -42,20 +44,21 @@ from RattleThreads.Proofs.SharingLaws use HasTouched, with_local
 from RattleThreads.Proofs.Solo.Lists use built_or_loaded, drops_loads, is_still_sent, loaded_or_sent
 from RattleThreads.Proofs.Steps.Accounts use affords_nothing, excuses_call
 from RattleThreads.Proofs.Steps.Invariant use
-    Awaits, Ghost, IsCopying, ObeysFrom, Premises, Scene, WereBuilt, awaits, local_of, open_call,
-    sequel_of, slice_of, unranked, whole_of, with_bytes
+    Awaits, Ghost, IsCopying, IsRefused, MayResume, ObeysFrom, Premises, Scene, WereBuilt, awaits,
+    local_of, open_call, sequel_of, slice_of, unranked, whole_of, with_bytes
 from RattleThreads.Proofs.Steps.Mir use
     Does, call_is_defined, does_call, does_perform, request_is_defined
 from RattleThreads.Proofs.Steps.Moves use
-    Inside, IsAwake, Moves, advance, own_built, plain_of, quietly, sync_of
+    Inside, IsAwake, Moves, advance, own_built, plain_of, quietly, sync_of, valid_of
 from RattleThreads.Proofs.Steps.Serving use calls_of_both, stays_private
 from RattleThreads.Proofs.Steps.Sleepers use is_awake
-from RattleThreads.Stubs use loads_of, transfer_of, with_built
+from RattleThreads.Stubs use heard, loads_of, transfer_for, transfer_of, with_built
+from native.Bool use eqb
 from native.List use drop, get_or, length
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use Option, none-ne-some, some, some-injective
+from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 same_filled : (address : ℕ) (parts : List Range) (received : List (List ℕ)) (a b : ℕ → ℕ)
@@ -81,9 +84,34 @@ not_filled address (part ∷ parts) (first ∷ rest) old fit outside =
     ∙ grind_qf only (fit, outside)
 not_filled _ _ _ _ _ _ = refl
 
-nothing_fits : (parts : List Range) → fits_buffers parts [] ≡ true
+pub nothing_fits : (parts : List Range) → fits_buffers parts [] ≡ true
 nothing_fits [] = refl
 nothing_fits (_ ∷ _) = refl
+
+nothing_new : (parts : List Range) (old : ℕ → ℕ) → filled_with parts [] old ≡ old
+nothing_new [] _ = refl
+nothing_new (_ ∷ _) _ = refl
+
+-- A row that maps a file has nothing to fill. If no bytes came, neither has any effect.
+reply_fills :
+    (id : ThreadId) (is_mapping : Bool) (buffers : List Buffer) (received : List (List ℕ))
+    (result : ℤ) (world : World)
+    → fits_buffers (ranges_of buffers) received ≡ true
+    → cond
+        (is_mapping && eqb (length buffers) 0)
+        (map_file x86_64 id received result world)
+        (fill_buffers x86_64 id buffers received world)
+      ≡ fill_buffers x86_64 id buffers received world
+reply_fills _ false _ _ _ _ _ = refl
+reply_fills _ true [] [] _ _ _ = refl
+reply_fills _ true [] (_ ∷ _) _ _ never = absurd (false≢true never)
+reply_fills id true (first ∷ rest) received result world _ =
+    let has_some : eqb (length (first ∷ rest)) 0 ≡ false = grind_qf in
+    ap
+      (λ is_empty.
+        cond is_empty (map_file x86_64 id received result world)
+          (fill_buffers x86_64 id (first ∷ rest) received world))
+      has_some
 
 written_is_touched : (address : ℕ) (touched : List Access)
     → any (λ (it : Access). it.writes && in_range it.location.addresses address) touched ≡ true
@@ -364,7 +392,7 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {scen
           sent_shared filled_shared goes_on may_lend may_show continues find is_asked finds) =
       let setting = setting_of given.build region in
       let loads = loads_of row operands header in
-      let transfer = transfer_with built loads lent name footprint in
+      let transfer = transfer_with built loads lent row name footprint in
       let it = open_call name row built loads footprint (sent_from now.cpu.bytes transfer) in
       let by_row =
         ap (λ found. start_call x86_64 id found name operands now.cpu.bytes ghost.world) is_row in
@@ -438,7 +466,8 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {scen
                 filled_shared)
               still_lends is_held
               λ bytes result later same is_small synced new resuming.
-                let thread = resumed (next result) callers in
+                let thread =
+                  resumed (next (heard (transfer_for row name footprint).maps result)) callers in
                 let swapped =
                   synchronizes_first setting (with_bytes now bytes) thread held.memory held.touched
                     bytes (may_become_with setting held.may_become bytes bytes λ _ _. refl)
@@ -468,12 +497,35 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {scen
                 bytes λ address is_sent. same address is_sent ∙ was_seen address is_sent;
       }
 
+  abbrev maps_of : Service → Option ℕ
+  maps_of (transfers it) = it.maps
+  maps_of _ = none
+
   pub record HasReplied (registers : processor.Registers) (service : Service) (it : Exchange)
       (wanted : ℕ → ℕ) : Type 0 where
     pub state : State processor
     pub logged : Logged (replied id it) state
-    pub is_copying :
-        IsCopying given id unranked (slice_of logged.later id) registers service wanted it.result
+    pub may_read : (address : ℕ)
+        → kernel_reads service address ≡ true
+        → is_readable (setting_of given.build region) state.memory state.touched address ≡ true
+    pub may_fill : (address : ℕ)
+        → kernel_writes service address ≡ true
+        → is_writable (setting_of given.build region) state.memory state.touched address ≡ true
+    pub may_lend : MayLend (setting_of given.build region) state.memory (lent_for service)
+    pub filled : ℕ → ℕ
+    pub has_none : it.received ≡ [] → filled ≡ state.cpu.bytes
+    pub will_have : (address : ℕ)
+        → in_lent (lent_for service) address ≡ false
+        → filled address
+          ≡ cond (kernel_fills service address) (wanted address) (state.cpu.bytes address)
+    pub in_sync : InSync processor (setting_of given.build region) (with_bytes state filled)
+    -- The thread hears `it.result` of any result that the kernel may still give.
+    pub goes_on : (result : ℤ)
+        → heard (maps_of service) result ≡ it.result
+        → (is_some (maps_of service) || fits i64 result) ≡ true
+        → (last : ℕ → ℕ) (later : State processor) → SameBeside (lent_for service) filled last
+        → Synchronizes processor (setting_of given.build region) (with_bytes state last) later
+        → MayResume given id region spare unranked registers result later
     pub is_apart : (address : ℕ)
         → kernel_fills service address ≡ true
         → in_lent (lent_for service) address ≡ false
@@ -509,6 +561,7 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {scen
       let is_fine : fits i64 result && row.allows ghost.world.trace it ≡ true = ap₂ ◌&&◌ is_small (
         (λ i. (some-injective row found (sym is_row ∙ is_found) i).allows ghost.world.trace it)
         ∙ allowed) in
+      let fills = reply_fills id row.maps footprint.filled received result ghost.world fit in
       let finish : Result World → Bool → Result (ℤ × World) = λ filled test.
         filled >>= λ (last : World). assume test >>= λ _.
         done (result, record last { trace = ghost.world.trace ++ [ replied id it ] }) in
@@ -516,14 +569,15 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {scen
         (sync_of given id inside in_sync).on_fill footprint.filled received are_shared fit λ bad.
           request_is_defined (source_in given.build) given.is_x86 ghost.threads ghost.world id
             (is_awake id ghost.world awake) inside.books.is_safe request next callers
-            (inside.is_in.thread ∙ ap some is_at) (received, result) (ap₂ finish bad is_fine) in
+            (inside.is_in.thread ∙ ap some is_at) (received, result)
+            (ap₂ finish (fills ∙ bad) is_fine) in
       let moved = record now { thread = resumed (next result) callers } in
       let state = record moved { memory = held.memory; touched = held.touched } in
       let bytes = filled_with parts received now.cpu.bytes in
       let logged =
         logs (replied id it) state world refl is_at
-          (does_perform request next callers (received, result) result _ (ap₂ finish went is_fine)
-            λ _ write never. absurd (none-ne-some write never))
+          (does_perform request next callers (received, result) result _
+            (ap₂ finish (fills ∙ went) is_fine) λ _ write never. absurd (none-ne-some write never))
           (ap (λ thread. frames_after thread now.frames) (sym is_at)) (own_built given id inside)
           held.same_sleepers held.shared in
       let laws = plain_of given id logged.is_inside in
@@ -535,47 +589,132 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {scen
         is_apart = λ address is_filled.
             block_is_not_lent setting held.memory lent still_lends address
               (held.has_filled address is_filled);
-        is_copying = record {
-          region = region;
-          spare = spare;
-          final = with_bytes state bytes;
-          bytes = now.cpu.bytes;
-          is_in = logged.is_inside.is_in;
-          awake = logged.is_awake;
-          has_delay = refl;
-          may_read = λ address is_sent.
-              held_is_readable setting held.memory held.touched address
-                (elim (has_read address is_sent) [
-                  | inl was_read ↦ inl (held.has_touched address (inr was_read))
-                  | inr private ↦
-                      inr (stays_private held.may_become laws.is_well_formed address private)
-                ]);
-          may_fill = λ address is_written.
-              grind_qf only (is_written, still_lends address, held.may_fill address);
-          is_transfer = (_, refl);
-          may_lend = still_lends;
-          will_have = λ address _.
-              by_test (in_ranges parts address)
-                (λ is_filled. grind_qf only (is_filled,
-                  same_filled address parts received (seen_by scene.real id) now.cpu.bytes (
-                    laws.sees address (
-                      grind_qf only (
-                        writable_is_readable setting held.memory held.touched address
-                          (held.may_fill address is_filled))))))
-                λ is_not.
+        filled = bytes;
+        has_none = λ is_empty.
+            ap (λ received. filled_with parts received now.cpu.bytes) is_empty
+            ∙ nothing_new parts now.cpu.bytes;
+        may_read = λ address is_sent.
+            held_is_readable setting held.memory held.touched address
+              (elim (has_read address is_sent) [
+                | inl was_read ↦ inl (held.has_touched address (inr was_read))
+                | inr private ↦
+                    inr (stays_private held.may_become laws.is_well_formed address private)
+              ]);
+        may_fill = λ address is_written.
+            grind_qf only (is_written, still_lends address, held.may_fill address);
+        may_lend = still_lends;
+        will_have = λ address _.
+            by_test (in_ranges parts address)
+              (λ is_filled. grind_qf only (is_filled,
+                same_filled address parts received (seen_by scene.real id) now.cpu.bytes (
+                  laws.sees address (
+                    grind_qf only (
+                      writable_is_readable setting held.memory held.touched address
+                        (held.may_fill address is_filled))))))
+              λ is_not.
+                grind_qf only (is_not, not_filled address parts received now.cpu.bytes fit is_not);
+        in_sync = held.agree;
+        goes_on = λ given_back hears may last later same synced.
+            let is_heard =
+              subst
+                (λ answer.
+                  Synchronizes processor setting
+                    (record state { thread = resumed (next answer) callers; cpu.bytes = last })
+                    later)
+                (sym hears) synced in
+            let before =
+              λ (address : ℕ). cond (in_lent lent address) (last address) (now.cpu.bytes address) in
+            goes_on before given_back later (λ _ is_left. rw is_left) may
+              (synchronizes_too setting
+                (record now {
+                  thread =
+                      resumed (next (heard (transfer_for row name footprint).maps given_back))
+                        callers;
+                  cpu.bytes = before;
+                })
+                held.memory held.touched last
+                (may_become_with setting held.may_become before last λ address private.
                   grind_qf only
-                    (is_not, not_filled address parts received now.cpu.bytes fit is_not);
-          in_sync = held.agree;
-          goes_on = λ last later same synced.
-              let before = λ (address : ℕ).
-                cond (in_lent lent address) (last address) (now.cpu.bytes address) in
-              goes_on before result later (λ _ is_left. rw is_left) is_small
-                (synchronizes_too setting (with_bytes moved before) held.memory held.touched last
-                  (may_become_with setting held.may_become before last λ address private.
-                    grind_qf only
-                      (same address, held.may_become.same_private_bytes address refl private))
-                  laws.is_well_formed synced);
-        };
+                    (same address, held.may_become.same_private_bytes address refl private))
+                laws.is_well_formed is_heard);
+      }
+
+  -- The kernel has yet to copy what a call brought that maps no file.
+  pub starts_copying :
+      {registers : processor.Registers} {transfer : Transfer} {it : Exchange} {wanted : ℕ → ℕ}
+      (got : HasReplied registers (transfers transfer) it wanted)
+      → transfer.maps ≡ none
+      → fits i64 it.result ≡ true
+      → IsCopying given id unranked
+          (slice_of got.logged.later id)
+          registers
+          (transfers transfer)
+          wanted it.result
+  starts_copying {transfer} {it} got no_maps is_small = record {
+    region = region;
+    spare = spare;
+    final = with_bytes got.state got.filled;
+    bytes = got.state.cpu.bytes;
+    is_in = got.logged.is_inside.is_in;
+    awake = got.logged.is_awake;
+    has_delay = refl;
+    may_read = got.may_read;
+    may_fill = got.may_fill;
+    is_transfer = (_, refl, no_maps);
+    may_lend = got.may_lend;
+    will_have = got.will_have;
+    in_sync = got.in_sync;
+    goes_on =
+        got.goes_on it.result (ap (λ maps. heard maps it.result) no_maps)
+          (ap (λ maps. is_some maps || fits i64 it.result) no_maps ∙ is_small);
+  }
+
+  hears_refusal :
+      (maps : Option ℕ) (error : ℕ) → is_some maps ≡ true → heard maps (negsuc error) ≡ negsuc 0
+  hears_refusal (some _) _ _ = refl
+  hears_refusal none _ never = absurd (false≢true never)
+
+  -- Nothing came with the refusal of a mapping, so the thread is as it was.
+  pub is_refused :
+      {registers : processor.Registers} {transfer : Transfer} {it : Exchange} {wanted : ℕ → ℕ}
+      (got : HasReplied registers (transfers transfer) it wanted)
+      → it.received ≡ []
+      → is_some transfer.maps ≡ true
+      → it.result ≡ negsuc 0
+      → IsRefused given id unranked (slice_of got.logged.later id) registers (transfers transfer)
+  is_refused {transfer} {it} got is_empty is_maps is_error =
+      let bytes = got.has_none is_empty in
+      record {
+        is_transfer = (_, refl);
+        region = region;
+        spare = spare;
+        now = got.state;
+        is_in = got.logged.is_inside.is_in;
+        awake = got.logged.is_awake;
+        may_read = got.may_read;
+        may_fill = got.may_fill;
+        in_sync =
+            subst
+              (λ bytes.
+                InSync processor (setting_of given.build region) (with_bytes got.state bytes))
+              bytes got.in_sync;
+        goes_on = λ error.
+            got.goes_on (negsuc error) (hears_refusal transfer.maps error is_maps ∙ sym is_error)
+              (ap (λ test. test || fits i64 (negsuc error)) is_maps) got.state.cpu.bytes
+              (record got.state { touched = [] })
+              (λ address _. ap (λ (bytes : ℕ → ℕ). bytes address) (sym bytes))
+              (synchronizes
+                (record {
+                  same_addresses = λ _ block found _. (block, found, refl, refl);
+                  same_stack_blocks = λ _. refl;
+                  same_private_bytes = λ _ _ _. refl;
+                })
+                no_updates
+                (subst
+                  (λ bytes.
+                    InSync processor (setting_of given.build region) (with_bytes got.state bytes))
+                  bytes got.in_sync)
+                (valid_of given id got.logged.is_inside));
       }
 
   abbrev pub MayBeAnswered : processor.Registers → Service → Type 0

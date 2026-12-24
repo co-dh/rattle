@@ -193,7 +193,8 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId)
   living_dozes (executing _ _) it = has_none (λ never. never) it.awake
   living_dozes (in_kernel _ _ entered) it = has_none (λ never. never) it.awake
   living_dozes (in_kernel _ _ working) (inl it) = has_none (λ never. never) it.2.awake
-  living_dozes (in_kernel _ _ working) (inr it) = has_none (λ never. never) it.4
+  living_dozes (in_kernel _ _ working) (inr (inl it)) = has_none (λ never. never) it.4
+  living_dozes (in_kernel _ _ working) (inr (inr it)) = has_none (λ never. never) it.awake
   living_dozes (in_kernel _ _ (holding _)) it = has_none (λ never. never) it.2.awake
   living_dozes (in_kernel _ _ (asking _)) it = has_none (λ never. never) it.awake
   living_dozes (in_kernel _ _ (copying _ _)) it = has_none (λ never. never) it.awake

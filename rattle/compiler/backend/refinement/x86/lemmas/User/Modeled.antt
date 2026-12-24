@@ -17,7 +17,7 @@ from Rattle.x86_processor.specs.Lemmas.User.Control use keeps_privileged, stays_
 from Rattle.x86_processor.specs.Lemmas.User.Executing use
     WritesBytes, access_is_permitted, alone_has_rights, attempt_is_safe, goes_on, has_stepped,
     is_tame_after, same_write_rights
-from Rattle.x86_processor.specs.Lemmas.User.Matches use IsPatchFor
+from Rattle.x86_processor.specs.Lemmas.User.Matches use Aside, IsPatchFor
 from Rattle.x86_processor.specs.Lemmas.User.Memory use
     patch_for, patch_has_bytes, patch_is_written, view_matches
 from Rattle.x86_processor.specs.Lemmas.User.Thread use
@@ -140,9 +140,9 @@ updated_word (atomic (Access.updates word)) _ = (word, refl)
 updated_word _ never = absurd (false≢true never)
 
 mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : Interface}
-    {κ : Type 0} {K : Kernel I κ} {real : UserMachine I κ} {frame_of : ℕ → ℕ} {is_spare : ℕ → Bool}
+    {κ : Type 0} {K : Kernel I κ} {real : UserMachine I κ} {frame_of : ℕ → ℕ} {aside : Aside}
     {seat : ℕ → Option ThreadId} {now : Process (x86 machine abi)} {slot : ℕ} {id : ThreadId}
-    (tied : IsTied machine abi host K real frame_of is_spare seat now slot id) where
+    (tied : IsTied machine abi host K real frame_of aside seat now slot id) where
   abbrev pub EachExecutes : Registers → Log → (saved : Regs) → Prog Regs → Type 0
   EachExecutes start log saved rest =
       (rights : Rights) (bytes : ℕ → ℕ)

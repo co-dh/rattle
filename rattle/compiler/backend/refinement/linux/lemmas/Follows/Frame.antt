@@ -6,6 +6,7 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.linux.specs.Executable use Subscription, has_sent
 from Rattle.linux.specs.Lemmas.Follows.Calls use Never, entering
+from Rattle.linux.specs.Lemmas.Follows.Filling use IsHidden
 from Rattle.linux.specs.Lemmas.Follows.Follows use Becomes, Folds, Stay, Then
 from Rattle.linux.specs.Lemmas.Follows.Group use Blocks, Feels, calm, listing
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Keeping use
@@ -23,7 +24,8 @@ from Rattle.linux.specs.Lemmas.Follows.Table use
     Duties, Duty, HasDuty, after_counting, assign_duty, keeps_duty
 from Rattle.linux.specs.Lemmas.Follows.Waiters use ShowsWaiters
 from Rattle.linux.specs.NewMemory use IsInKernel
-from Rattle.linux.specs.Observe use LinuxEvent, add_event, is_ordinary, numbers, status_of
+from Rattle.linux.specs.Observe use LinuxEvent, is_ordinary, numbers, shown_in, status_of
+from Rattle.x86_processor.specs.Lemmas.User.Kernel use IsAt, leads_to
 from Rattle.x86_processor.specs.Lemmas.User.Matches use HasPages, MemoryMatches, Pages
 from RattleFunction.Processor use Processor
 from RattleLanguage.Options use is_some
@@ -46,6 +48,7 @@ from X86User.Linux.Mm.Touch use residentSpace
 from X86User.Linux.Monad use M
 use X86User.Linux.State
 from X86User.Linux.State use KernelTask, State
+from X86User.Machine.AddressSpace use Buffer
 from X86User.Machine.Interface use U64, notice
 use X86User.Machine.Kernel
 from X86User.Machine.KernelProg use KernelReq, ask
@@ -151,6 +154,15 @@ mod _ {setup : Setup} where
           ((space_has_pages scene).looks_up kind address granted);
   }
 
+  pub hidden_is_at : {now : Scene setup} {slot : ℕ} {buffer : Buffer}
+      → IsHidden now slot buffer
+      → IsAt (Kernel.reach (linux_of setup) now.kernel) (pages_in now) buffer
+  unfolding residentSpace
+  hidden_is_at {now} {buffer} hidden =
+      leads_to (Kernel.reach (linux_of setup) now.kernel) (pages_in now) buffer λ address low high.
+        Kernel-lookup_reach (linux_of setup) now.kernel buffer.kind address
+          (hidden.leads address low high)
+
   pub all_sound : {now : Scene setup} → IsScene now → StaysSound now → AllSound now
   all_sound {now} scene safe = (safe [] now.process stays scene.is_running).0
 
@@ -242,6 +254,7 @@ mod _ {setup : Setup} where
     is_scene = assumption it.is_scene;
     keeps_memory = it.keeps_memory;
     keeps_stable = it.keeps_stable;
+    keeps_opened = it.keeps_opened;
     keeps_ending = it.keeps_ending;
     keeps_held = it.keeps_held;
     keeps_others = λ other local differ knows.
@@ -272,11 +285,14 @@ mod _ {setup : Setup} where
   pub memory_shifts : {now : Scene setup}
       → IsScene now
       → StaysSound now
-      → (memory : Buffered) {labels : List Middle.Label}
+      → (memory : Buffered) {written : ℕ → ℕ}
+      → IsScene (record now { process.memory = memory; reserved.written = written })
+      → {labels : List Middle.Label}
       → ProcessSteps (host_of setup) now.process labels (record now.process { memory = memory })
-      → (slot : ℕ) → Shifts slot now (record now { process.memory = memory })
-  memory_shifts scene safe _ steps _ = record {
-    are_valid = ((scene_has_pages scene).are_valid, (scene_has_pages scene).are_valid);
+      → (slot : ℕ)
+      → Shifts slot now (record now { process.memory = memory; reserved.written = written })
+  memory_shifts scene safe _ is_scene steps _ = record {
+    are_valid = ((scene_has_pages scene).are_valid, (scene_has_pages is_scene).are_valid);
     are_sound = (all_sound scene safe, (safe _ _ steps scene.is_running).0);
     seat = refl;
     less_stable = λ _ _ _ it. it;
@@ -300,7 +316,7 @@ mod _ {setup : Setup} where
         → MemoryMatches (pages_in now) now.seats memory now.process.memory
         → MemoryMatches (pages_in later) now.seats memory later.process.memory
     moves_match {memory} =
-        moves.keeps_memory.matches now.seats memory
+        moves.keeps_memory.matches memory
           ((scene_has_pages scene).are_valid, (scene_has_pages moves.is_scene).are_valid)
           λ id address held.
             (((safe _ _ moves.steps moves.is_scene.is_running).0 id).buffer address held).is_mapped
@@ -339,7 +355,7 @@ pub record HasEnded (setup : Setup) (world : Subscription) (real : UserMachine i
         none
         (some (status_of (some status) false))
   pub ordinary : List.all events is_ordinary ≡ true
-  pub trace : process.trace ≡ foldl add_event [] events
+  pub trace : process.trace ≡ (shown_in events).trace
   pub ledger : Accounts process.ledger events real.kernel.allocHistory
   pub table : IsRunFrom setup.inherited process.trace
 
@@ -397,7 +413,8 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
             (own (rw (same, Threads-get_set_same others slot thread) at inside) page
               (subst (λ it. HasWindow now it page) same has)))
         λ differ.
-          other_window_stays tied place (λ local. moves.keeps_others place local differ) page has
+          other_window_stays tied place (λ local. moves.keeps_others place local differ)
+            (λ which. moves.keeps_opened place which differ) page has
 
   abbrev pub scene_after :
       {stay : Stay setup} {kernel : State} {events : List LinuxEvent} {local : Local setup}
@@ -448,8 +465,8 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
             same_world = refl;
             keeps_seats = λ _ _. inl;
             keeps_ending = λ ending. (change.moves.keeps_ending ending, λ _ it. it);
-            keeps_windows =
-                windows_stay thread moves
-                  λ inside. window_moves knows informed (change.keeps_window (stays_on inside));
+            keeps_windows = windows_stay thread moves λ inside.
+                window_moves knows informed (change.keeps_opened (stays_on inside))
+                  (change.keeps_window (stays_on inside));
           },
             λ _. opens_for now moves.is_scene informed change.opens))

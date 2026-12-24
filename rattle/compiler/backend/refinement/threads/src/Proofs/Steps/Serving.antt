@@ -3,10 +3,11 @@
 
 -- What the kernel's services have in common.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use suc, ℕ
 from RattleDenotation.Operations use Request, RequestAnswer, on_world
 from RattleDenotation.Platform use Event, calls_in, replied, requested
 from RattleFunction.Agreement use IsWellFormed, MayBecome, block_is, has_byte, is_private, is_real
+from RattleFunction.Frames use Frame, frames_after
 from RattleFunction.Operations use at_builtin, resumed
 from RattleFunction.Processor use Processor, Setting
 from RattleFunction.Proofs.Blocks use any_at
@@ -18,19 +19,21 @@ from RattleLanguage.Value use BlockId
 from RattleMachine.Thread use Caller, Computation, Thread
 from RattleMachine.World use World
 from RattleMemory.Memory use Memory, ThreadId
-from RattleThreads.Build use setting_of, source_in
-from RattleThreads.Kernel use Service, claims_stack, ends_thread, maps, remaps
+from RattleThreads.Build use Region, setting_of, source_in
+from RattleThreads.Kernel use Service, claims_stack, ends_thread, maps, remaps, transfers
 from RattleThreads.Machine use
     Phase, Process, Task, answered, charged, entered, in_kernel, pages_from, with_task
-from RattleThreads.Proofs.Foresight use Retags, Tags, adds_tag, drops_tag, keeps_tags
+from RattleThreads.Proofs.Foresight use
+    Retags, Tags, adds_tag, drops_tag, gives_by_change, keeps_tags
 from RattleThreads.Proofs.Forward use IsRecent
 from RattleThreads.Proofs.Protocol use Continues, Serves, Spare, is_ahead
-from RattleThreads.Proofs.SharingLaws use OnceMapped, OnceRenewed, Performs, as_mapping, pages_for
+from RattleThreads.Proofs.SharingLaws use
+    OnceMapped, OnceRenewed, Performs, Picture, as_mapping, pages_for, renewed, with_local
 from RattleThreads.Proofs.Steps.Accounts use Affords, Excuses
 from RattleThreads.Proofs.Steps.Invariant use
     Behaves, Core, Delay, Ghost, HasAnswer, HasEntered, IsLeaving, IsLiving, IsPoised, IsServed,
-    Premises, Scene, Slice, is_plain_answer, leaving, living, local_of, scene_of, sequel_of,
-    slice_of, unborn, unranked, whole_of
+    MayResume, Premises, Scene, Slice, is_plain_answer, leaving, living, local_of, scene_of,
+    sequel_of, slice_of, unborn, unranked, whole_of
 from RattleThreads.Proofs.Steps.Mir use
     Does, IsNoReply, SleepersAfter, does_perform, keeps_the_rest, trace_after
 from RattleThreads.Proofs.Steps.Moves use
@@ -90,6 +93,10 @@ pub gives_no_pages : (service : Service) (result : ℤ)
 gives_no_pages (maps _) (pos _) never = absurd (false≢true never)
 gives_no_pages (remaps _ _) (pos _) never = absurd (false≢true never)
 gives_no_pages (claims_stack _) _ never = absurd (false≢true never)
+gives_no_pages (transfers it) (pos start) is_plain =
+    (λ address new.
+        grind_qf only (is_plain, gives_by_change (transfers it) (pos start) address new),
+      λ _ never. cc only never)
 gives_no_pages _ _ _ = (λ _. false≢true, λ _ never. cc only never)
 
 pub plainly_answered :
@@ -197,6 +204,81 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
   performing request no_reply next callers answer world how =
       let rest = keeps_the_rest id request no_reply how.0 ghost.world world answer how.1 in
       (does_perform request next callers how.0 answer world how.1 how.2, rest.0, rest.1)
+
+  -- The thread's step gives it pages, which it keeps to itself until the call returns.
+  pub answers_with_pages :
+      {registers : processor.Registers} {region : Region} {spare : Spare} {state : State processor}
+      (inside : Inside given id (scene_of now tags) ghost region spare state)
+      → IsAwake given id ghost
+      → (after : Process processor) (service : Service) (new_spare : Spare) (block : BlockId)
+        (part : Range) (frames : List Frame) (steps : ℕ) {before thread : Thread} {world : World}
+      → state.thread ≡ before
+      → Does (source_in given.build) (IsRecent tags) id ghost.world before thread world
+      → frames ≡ frames_after state.thread state.frames
+      → (after.tasks ≡ now.tasks)
+        × (after.stable ≡ now.stable)
+        × (now.task_count ≡ after.task_count)
+      → StaysAway now.mapped now.leaving after.mapped after.leaving
+        × OwesNoMore (some spare) (some new_spare)
+      → calls_in world.trace ≡ after.trace
+      → world.sleepers ≡ ghost.world.sleepers
+      → Affords given.build.source.config id now.ledger after.ledger world.trace before spare
+          new_spare
+      → OnceMapped given.build given.Shared
+          (whole_of (scene_of after tags) (record ghost { world = world }))
+          id
+          (local_of region new_spare state)
+          block part
+      → ((picture : Picture given.build id (local_of region new_spare state) ghost.tables)
+          → given.Shared (
+              with_local given.build
+                (whole_of (scene_of after tags) (record ghost { world = world }))
+                id
+                (renewed given.build picture))
+          → block_is is_real picture.memory block ≡ true
+          → MayResume given id region new_spare unranked registers
+              (pos part.start)
+              (record (seeing given id state picture) {
+                thread = thread;
+                frames = frames;
+                steps = steps;
+              }))
+      → (pages_from service (pos part.start) ≡ in_range (pages_for part))
+        × ((probe : ℕ) → ¬ (service ≡ claims_stack probe))
+      → Followed given id tags delays ghost false
+          (with_task after id (in_kernel registers service (answered (pos part.start))))
+          tags
+  answers_with_pages {registers} {region} {state} inside is_awake after service new_spare block part
+        frames steps {thread} is_at does same_frames same owed same_trace same_sleepers counted
+        (picture, released, is_there, held, kept) goes_on gives =
+      let last = record (seeing given id state picture) {
+        thread = thread;
+        frames = frames;
+        steps = steps;
+      } in
+      let advanced =
+        advance given id inside is_awake (scene_of after tags) new_spare
+          (record last { touched = held }) is_at does same_frames core.books.tables_built same.2
+          same_trace counted kept.0 in
+      let (so_far, awake) = quietly given id inside advanced owed.1 same_sleepers is_awake in
+      followed given id core false after tags
+        (in_kernel registers service (answered (pos part.start))) unranked so_far
+        advanced.is_inside.books advanced.is_inside.shared
+        (λ other _. (λ i. same.0 i other, λ i. same.1 i other)) owed.0
+        (living (record {
+          region = region;
+          spare = new_spare;
+          now = last;
+          held = held;
+          is_in = advanced.is_inside.is_in;
+          awake = λ _. awake;
+          goes_on = goes_on picture released is_there;
+          lets_go = inr (refl, picture.agree);
+          has_got = λ address inside.
+              as_mapping block part kept.1 ((λ i. sym gives.0 i address) ∙ inside);
+          is_no_claim = gives.1;
+        }))
+        (inl refl)
 
   mod _ {registers : processor.Registers}
       (it : IsPoised given id (delays id) (slice_of ghost id) registers) where
@@ -316,37 +398,17 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
           × ((probe : ℕ) → ¬ (service ≡ claims_stack probe))
         → Answers after service (pos part.start)
     answers_with_mapping after service new_spare block part {thread} {world} is_at does same owed
-          same_trace same_sleepers counted (picture, released, is_there, held, kept) continues
-          gives =
-        let setting = setting_of given.build it.region in
-        let seen = seeing given id it.now picture in
-        let last = after_step processor setting seen thread seen.memory in
-        let synced =
-          renews given id core.books it.region new_spare it.now picture
-            (plain_of given id poised).others_update
-            (whole_of (scene_of after tags) (record ghost { world = world })) released in
-        let advanced =
-          advance given id poised it.awake (scene_of after tags) new_spare
-            (record last { touched = held }) is_at does refl core.books.tables_built same.2
-            same_trace counted kept.0 in
-        let (so_far, awake) = quietly given id poised advanced owed.1 same_sleepers it.awake in
-        followed given id core false after tags
-          (in_kernel registers service (answered (pos part.start))) unranked so_far
-          advanced.is_inside.books advanced.is_inside.shared
-          (λ other _. (λ i. same.0 i other, λ i. same.1 i other)) owed.0
-          (living (record {
-            region = it.region;
-            spare = new_spare;
-            now = last;
-            held = held;
-            is_in = advanced.is_inside.is_in;
-            awake = λ _. awake;
-            goes_on = λ new went.
-                let next = continues seen new thread synced (resumes_from went) (is_there, refl) in
-                (next.0, next.1, tt, next.2);
-            lets_go = inr (refl, picture.agree);
-            has_got = λ address inside.
-                as_mapping block part kept.1 ((λ i. sym gives.0 i address) ∙ inside);
-            is_no_claim = gives.1;
-          }))
-          (inl refl)
+          same_trace same_sleepers counted once continues gives =
+        answers_with_pages poised it.awake after service new_spare block part
+          (frames_after it.now.thread it.now.frames) (suc it.now.steps) is_at does refl same owed
+          same_trace same_sleepers counted once
+          (λ picture released is_there new went.
+            let synced =
+              renews given id core.books it.region new_spare it.now picture
+                (plain_of given id poised).others_update
+                (whole_of (scene_of after tags) (record ghost { world = world })) released in
+            let next =
+              continues (seeing given id it.now picture) new thread synced (resumes_from went)
+                (is_there, refl) in
+            (next.0, next.1, tt, next.2))
+          gives

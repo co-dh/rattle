@@ -3,8 +3,9 @@
 
 -- The kernel's record of the process's pages.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.linux.specs.Lemmas.Clock use Clock
+from Rattle.linux.specs.Observe use Opening, Openings
 from Rattle.x86_processor.specs.Instruction use is_code
 from Rattle.x86_processor.specs.Lemmas.User.Matches use HasPages, Pages, has_right
 from RattleFunction.Processor use Image
@@ -13,24 +14,25 @@ from RattleLanguage.Options use is_some, only_if
 from RattleX86Words.Proofs.Words use ofNat-toNat
 from X86.Base.Bits use ofNat, toNat
 use X86.Base.Table
-from X86.Init use eqBits
+from X86.Init use eqBits, ◌==◌, ◌∈◌
 from X86.State.Translation use AccessKind
 use X86.Std.List
 from X86User.Abi.Sysno use Sysno, clock_gettime
+use X86User.Linux.Mm.FileMap
 use X86User.Linux.Mm.PageRange
 from X86User.Linux.Mm.PageRange use pageOf
 from X86User.Linux.Mm.Pages use
     MmState-mayGrowTo, MmState-mustFault, MmState-pastEof, MmState-surelyFree,
     MmState-surelyUnmapped, mappingOf, readWrite
 from X86User.Linux.State use
-    MmState, PageMap, PageMap-space, PageRange, PageState, State, UserPage, UserPage-promised,
-    VdsoMap
+    FileMap, MmState, PageMap, PageMap-space, PageRange, PageState, State, UserPage,
+    UserPage-promised, VdsoMap, eqPageState
 use X86User.Machine.AddressSpace
 from X86User.Machine.AddressSpace use Mapping-allows
 from X86User.Machine.Interface use U64
 from X86User.Proofs.Unfold use all as x86_user-specs-Proofs-Unfold-all
-from native.Bool use eqb, leb
-from std.Bool use Bool, false, false≢true, not, true, ◌&&◌, ◌||◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, none-ne-some, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -48,6 +50,7 @@ pub record Layout : Type 0 where
   pub vdso : VdsoLayout
   pub immovable : List PageRange
   pub stack_frames : List PageRange  -- those that were loaded, or are set aside for the stack
+  pub files : List FileMap
 
 abbrev pub layout_with : VdsoMap → MmState → Layout
 layout_with vdso mm = record {
@@ -57,6 +60,7 @@ layout_with vdso mm = record {
   vdso = record { pages = vdso.vdso; entries = vdso.vdsoEntries; stack = mm.boot.vdsoStack };
   immovable = mm.immovable;
   stack_frames = mm.initialFrames ∷ mm.stack.frames;
+  files = mm.files;
 }
 
 abbrev pub layout_of : State → Layout
@@ -79,12 +83,16 @@ growth_of mm = record {
   remapping = mm.remapping;
 }
 
--- Ghost state: the frames of the process's pages, and the pages that `mmap`s under way have set aside.
+-- Ghost state: the frames of the process's pages, and the pages that `mmap`s under way hold.
 pub record Reservations : Type 0 where
   pub holder : (page : ℕ) → Option ℕ
   pub frame_of : (page : ℕ) → ℕ
   pub page_of : (frame : ℕ) → ℕ
   pub first_spare : ℕ  -- the process has no frame from this one up
+  pub is_ready : (page : ℕ) → Bool  -- Linux has given it, but its holder still puts bytes there
+  pub is_filling : (page : ℕ) → Bool  -- its holder's stores to it may still be buffered
+  pub written : (place : ℕ) → ℕ
+  pub opened : Openings  -- what the threads have asked Linux to map
 
 pub record Loading : Type 0 where
   pub image : Image
@@ -94,16 +102,31 @@ pub record Loading : Type 0 where
   pub stack_room : Range
   pub clock : Clock
 
+-- Linux has given the page to the call in this slot, but the process doesn't have it yet.
+abbrev pub is_opened : Reservations → (slot page : ℕ) → Bool
+is_opened reserved slot page =
+    reserved.is_ready page && elim (reserved.holder page) [ some it ↦ eqb it slot | none ↦ false ]
+
+abbrev pub is_held_frame : Reservations → (test : (page : ℕ) → Bool) (frame : ℕ) → Bool
+is_held_frame reserved test frame =
+    let page = reserved.page_of frame in
+    is_some (reserved.holder page) && eqb (reserved.frame_of page) frame && test page
+
 abbrev pub pages_of : Loading → Reservations → (mapped : ℕ → Bool) → Pages
 pages_of loading reserved mapped = record {
   image = loading.image;
   is_present = λ address. loading.is_loaded address || mapped address;
   is_writable = λ address. loading.is_writable address || mapped address;
   frame_of = reserved.frame_of;
-  is_spare = λ frame.
-      leb reserved.first_spare frame
-      || is_some (reserved.holder (reserved.page_of frame))
-        && eqb (reserved.frame_of (reserved.page_of frame)) frame;
+  aside = record {
+    is_spare = λ frame.
+        leb reserved.first_spare frame
+        || is_held_frame reserved (λ page. not (reserved.is_filling page)) frame;
+    filler = λ frame.
+        cond (ltb frame reserved.first_spare && is_held_frame reserved reserved.is_filling frame)
+          (reserved.holder (reserved.page_of frame)) none;
+    written = reserved.written;
+  };
 }
 
 -- Where a page leads, if it promises this kind of access.
@@ -117,6 +140,10 @@ IsPlaced reserved page =
     × page + 1 < 2 ^ 35
     × reserved.frame_of page < reserved.first_spare
     × (reserved.page_of (reserved.frame_of page) ≡ page)
+
+-- Linux may bring in the page from its file again.
+abbrev pub is_lost : Option UserPage → Bool
+is_lost = elim [ none ↦ false | some it ↦ it.state == PageState.lost ]
 
 abbrev pub is_read_only : Option UserPage → Bool
 is_read_only (some entry) = not entry.writable && not entry.executable
@@ -201,11 +228,21 @@ pub record IsLayout (loading : Loading) (layout : Layout) (reserved : Reservatio
       → is_some (reserved.holder page) ≡ true
       → IsPlaced reserved page
         × (Table.get layout.pages page
-            ≡ some (mappingOf readWrite (reserved.frame_of page) PageState.inTransition))
+            ≡ some (
+                mappingOf readWrite
+                  (reserved.frame_of page)
+                  (cond (reserved.is_ready page) PageState.normal PageState.inTransition)))
+        × (reserved.is_filling page ≡ true → reserved.is_ready page ≡ true)
+  pub unwritten : (place : ℕ)
+      → leb reserved.first_spare (place / 4096)
+          || is_held_frame reserved (λ page. not (reserved.is_ready page)) (place / 4096)
+        ≡ true
+      → reserved.written place ≡ 0
   pub spare_is_early : reserved.first_spare ≤ layout.next_frame
   pub unclaimed : has_stack ≡ false → IsUnclaimed loading layout reserved mapped growth
   pub is_low :
       (page : ℕ) → is_some (Table.get layout.pages page) ≡ true → 0 < page × page + 1 < 2 ^ 35
+  pub none_lost : (page : ℕ) → is_lost (Table.get layout.pages page) ≡ false
   pub has_vdso : HasVdso loading layout
 
 pub writable_is_not_read_only : (found : Option UserPage) {frame : ℕ}
@@ -218,6 +255,11 @@ pub fresh_is_not_read_only :
     (frame : ℕ) (state : PageState) → is_read_only (some (mappingOf readWrite frame state)) ≡ false
 unfolding x86_user-specs-Proofs-Unfold-all
 fresh_is_not_read_only _ _ = refl
+
+pub fresh_leads : (frame : ℕ)
+    → frame_for AccessKind.write (some (mappingOf readWrite frame PageState.normal)) ≡ some frame
+unfolding frame_for UserPage-promised Mapping-allows x86_user-specs-Proofs-Unfold-all
+fresh_leads _ = refl
 
 never_runs : (pages : PageMap) (address : ℕ)
     → is_read_only (Table.get pages (address / 4096)) ≡ true
@@ -248,22 +290,63 @@ clock_entry kernel address it is_entry =
 abbrev pub is_fixed : Layout → (frame : ℕ) → Bool
 is_fixed layout frame = List.any layout.immovable λ frames. PageRange.contains frames frame
 
+abbrev pub is_of_stack : Layout → (frame : ℕ) → Bool
+is_of_stack layout frame = List.any layout.stack_frames λ frames. PageRange.contains frames frame
+
+-- Linux lets go of the ranges that start where a file's frames do, so of none of these.
 abbrev pub StackIsFixed : Layout → Type 0
 StackIsFixed layout =
     (frame : ℕ)
-    → List.any layout.stack_frames (λ frames. PageRange.contains frames frame) ≡ true
-    → is_fixed layout frame ≡ true
+    → is_of_stack layout frame ≡ true
+    → List.any layout.immovable
+        (λ frames. PageRange.contains frames frame && is_of_stack layout frames.first)
+      ≡ true
 
--- `mremap` can move the frames that `mmap` has given or set aside.
+pub any_weakens : {A : Type 0} {test other : A → Bool} (items : List A)
+    → ((it : A) → test it ≡ true → other it ≡ true)
+    → List.any items test ≡ true
+    → List.any items other ≡ true
+any_weakens [] _ never = absurd (false≢true never)
+any_weakens (it ∷ items) weaker found = grind_qf only (found, weaker it, any_weakens items weaker)
+
+pub stack_frame_is_fixed : (layout : Layout)
+    → StackIsFixed layout
+    → (frame : ℕ) → is_of_stack layout frame ≡ true
+    → is_fixed layout frame ≡ true
+stack_frame_is_fixed layout it frame found =
+    any_weakens layout.immovable (λ _ both. grind_qf only both) (it frame found)
+
+-- A call holds the page, and Linux has no file's bytes for it yet.
+abbrev pub is_unfiled : Reservations → (page : ℕ) → Bool
+is_unfiled reserved page =
+    is_some (reserved.holder page) && not (reserved.is_ready page && not (reserved.is_filling page))
+
+-- The process has its own copy of the file. No page outside the mapping has a frame of it.
+pub record IsCopy (layout : Layout) (reserved : Reservations) (mapped : ℕ → Bool) (it : FileMap)
+    : Type 0 where
+  pub is_private : (it.shared ≡ false) × (it.neverWritable ≡ false)
+  pub has_pages : 0 < it.pages.count
+  pub are_early : it.frame + it.pages.count ≤ layout.next_frame
+  pub off_stack : is_of_stack layout it.frame ≡ false
+  pub no_other : (address : ℕ)
+      → mapped address || is_unfiled reserved (address / 4096) ≡ true
+      → PageRange.contains (FileMap.frames it) (reserved.frame_of (address / 4096)) ≡ false
+
+-- `mremap` can move the frames that `mmap` has given or set aside. Those of a file it can't.
 pub record AreMovable (layout : Layout) (reserved : Reservations) (mapped : ℕ → Bool)
     (has_stack : Bool) (stack : Range) : Type 0 where
   pub are_early : (frame : ℕ) → is_fixed layout frame ≡ true → frame < layout.next_frame
   pub stack_is_fixed : StackIsFixed layout
   pub each : (address : ℕ)
       → has_stack && mapped address && not (in_range stack address)
-          || is_some (reserved.holder (address / 4096))
+          || is_some (reserved.holder (address / 4096)) && not (reserved.is_ready (address / 4096))
         ≡ true
       → is_fixed layout (reserved.frame_of (address / 4096)) ≡ false
+  pub held_off_stack : (page : ℕ)
+      → is_some (reserved.holder page) ≡ true
+      → is_of_stack layout (reserved.frame_of page) ≡ false
+  pub files : (it : FileMap) → it ∈ layout.files → IsCopy layout reserved mapped it
+  pub first_files : has_stack ≡ false → layout.files ≡ []
 
 -- Linux can discard the page or unmap it.
 pub record IsPlainPage (layout : Layout) (page : ℕ) : Type 0 where
@@ -271,7 +354,11 @@ pub record IsPlainPage (layout : Layout) (page : ℕ) : Type 0 where
   pub is_there : Table.get layout.pages page ≡ some entry
   pub is_writable : entry.writable ≡ true
   pub has_no_guard : ¬ (entry.state ≡ PageState.guarding)
+  pub is_kept : is_lost (some entry) ≡ false
   pub is_loose : (is_fixed layout entry.frame ≡ false) × entry.frame < layout.next_frame
+  pub shows_no_file : (it : FileMap)
+      → it ∈ layout.files
+      → PageRange.contains (FileMap.frames it) entry.frame ≡ false
 
 -- The pages that were discarded are out of use, but still in the table.
 pub record AreLeaving (loading : Loading) (layout : Layout) (reserved : Reservations)
@@ -281,7 +368,9 @@ pub record AreLeaving (loading : Loading) (layout : Layout) (reserved : Reservat
       → (loading.is_loaded address || mapped address ≡ false)
         × (is_some (reserved.holder (address / 4096)) ≡ false)
         × (has_stack ≡ true)
-        × IsPlainPage layout (address / 4096)
+        × (it : IsPlainPage layout (address / 4096)) × ((page : ℕ)
+            → is_some (reserved.holder page) ≡ true
+            → eqb (reserved.frame_of page) it.entry.frame ≡ false)
 
 pub lookup_by_frame : (pages : PageMap) (kind : AccessKind) (address frame : ℕ)
     → frame_for kind (Table.get pages (address / 4096)) ≡ some frame
@@ -346,6 +435,9 @@ mod _ {loading : Loading} {layout : Layout} {reserved : Reservations} {mapped : 
       writable_is_present = right_is_present AccessKind.write;
       none_is_spare = λ address found.
           let facts = it.present address found in grind_qf only (facts.0.2, facts.0.3, facts.1);
+      none_is_filled = λ address found.
+          let facts = it.present address found in grind_qf only (facts.0.2, facts.0.3, facts.1);
+      filled_is_not_spare = λ _ _ filled. grind_qf only filled;
       image_is_constant = λ address found.
           let facts = it.is_loading.image_is_constant address (grind_qf only found) in
           (grind_qf only facts.0, grind_qf only (facts.0, facts.1, it.is_apart address));
@@ -354,7 +446,78 @@ mod _ {loading : Loading} {layout : Layout} {reserved : Reservations} {mapped : 
         lookup_by_frame layout.pages kind address _ (it.rights kind address granted);
   }
 
-abbrev pub Reserves : Layout → Reservations → (slot : ℕ) → Option PageRange → Type 0
-Reserves _ _ _ none = Unit
-Reserves _ reserved slot (some part) =
-    (page : ℕ) → PageRange.contains part page ≡ true → reserved.holder page ≡ some slot
+-- What a call has put in the pages that it holds.
+pub record Filling : Type 0 where
+  pub frame : ℕ  -- the first one
+  pub is_ready : Bool  -- Linux has given the pages
+  pub is_buffered : Bool  -- some of its stores may be
+  pub bytes : (address : ℕ) → ℕ
+
+pub record Held : Type 0 where
+  pub pages : PageRange
+  pub filling : Option Filling
+  pub opening : Option Opening  -- none if it isn't known
+
+abbrev pub unfilled : PageRange → Held
+unfilled part = record { pages = part; filling = none; opening = none }
+
+abbrev pub HasFilled : Reservations → PageRange → (page : ℕ) → Option Filling → Type 0
+HasFilled reserved _ page none =
+    (reserved.is_ready page ≡ false) × (reserved.is_filling page ≡ false)
+HasFilled reserved part page (some it) =
+    (reserved.is_ready page ≡ it.is_ready)
+    × (reserved.is_filling page ≡ it.is_buffered)
+    × (reserved.frame_of page ≡ it.frame + (page - part.first))
+    × ((address : ℕ)
+        → address / 4096 ≡ page
+        → reserved.written (reserved.frame_of page * 4096 + address % 4096) ≡ it.bytes address)
+
+abbrev pub Reserves : Reservations → (slot : ℕ) → Option Held → Type 0
+Reserves _ _ none = Unit
+Reserves reserved slot (some held) =
+    ((it : Opening) → held.opening ≡ some it → reserved.opened slot ≡ some it)
+    × ((page : ℕ)
+        → PageRange.contains held.pages page ≡ true
+        → (reserved.holder page ≡ some slot) × HasFilled reserved held.pages page held.filling)
+
+-- A step leaves a page of another thread's call alone.
+pub record KeepsPage (old new : Reservations) (page : ℕ) : Type 0 where
+  pub same_holder : new.holder page ≡ old.holder page
+  pub same_stage :
+      (new.is_ready page ≡ old.is_ready page) × (new.is_filling page ≡ old.is_filling page)
+  pub same_frame : new.frame_of page ≡ old.frame_of page
+  pub same_bytes : (offset : ℕ)
+      → offset < 4096
+      → let place = old.frame_of page * 4096 + offset in new.written place ≡ old.written place
+
+has_still_filled : {old new : Reservations} {page : ℕ} (part : PageRange) (filling : Option Filling)
+    → KeepsPage old new page
+    → HasFilled old part page filling
+    → HasFilled new part page filling
+has_still_filled _ none kept was = (kept.same_stage.0 ∙ was.0, kept.same_stage.1 ∙ was.1)
+has_still_filled {old} {new} _ (some it) kept was = (kept.same_stage.0 ∙ was.0,
+    kept.same_stage.1 ∙ was.1, kept.same_frame ∙ was.2,
+    λ address here.
+      ap (λ (frame : ℕ). new.written (frame * 4096 + address % 4096)) kept.same_frame
+      ∙ kept.same_bytes (address % 4096) omega
+      ∙ was.3 address here)
+
+pub still_reserves : (before after : Reservations) (slot : ℕ) (held : Option Held)
+    → ((page : ℕ) → before.holder page ≡ some slot → KeepsPage before after page)
+    → after.opened slot ≡ before.opened slot
+    → Reserves before slot held
+    → Reserves after slot held
+still_reserves _ _ _ none _ _ _ = tt
+still_reserves _ _ _ (some it) keeps same was = (λ opening known. same ∙ was.0 opening known,
+    λ page inside.
+      let (holds, filled) = was.1 page inside in
+      let kept = keeps page holds in
+      (kept.same_holder ∙ holds, has_still_filled it.pages it.filling kept filled))
+
+pub keeps_page : (reserved : Reservations) (page : ℕ) → KeepsPage reserved reserved page
+keeps_page _ _ = record {
+  same_holder = refl;
+  same_stage = (refl, refl);
+  same_frame = refl;
+  same_bytes = λ _ _. refl;
+}

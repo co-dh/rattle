@@ -9,15 +9,16 @@ from Rattle.linux.specs.Lemmas.Clock use ResumesIn, service_in
 from Rattle.linux.specs.Lemmas.Follows.Group use
     Feels, Given, IgnoresPipe, IsGroup, KeepsHeld, Mood, all_let_through, given_to, is_from_outside,
     listing
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use in_window
 from Rattle.linux.specs.Lemmas.Follows.Space use
-    AreLeaving, AreMovable, IsLayout, Loading, Reservations, Reserves, growth_of, layout_of,
-    pages_of
+    AreLeaving, AreMovable, Held, IsLayout, Loading, Reservations, Reserves, growth_of, is_opened,
+    layout_of, pages_of
 from Rattle.linux.specs.Lemmas.Follows.Table use Duties, Duty
 from Rattle.linux.specs.Lemmas.Follows.Waiters use ShowsWaiters
 from Rattle.linux.specs.Lemmas.Services use Forks, IsCallOf
 from Rattle.linux.specs.Observe use
-    Allocation, LinuxEvent, add_event, asks_for_thread, asks_to_unmap, bytes_asked, is_ordinary,
-    is_plain_allocation, refuses_memory, refuses_thread, status_of
+    Allocation, LinuxEvent, Shown, asks_for_thread, asks_to_unmap, bytes_asked, is_ordinary,
+    is_plain_allocation, refuses_memory, refuses_thread, shown_in, status_of
 from Rattle.x86_processor.specs.Instruction use Host
 from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, MemoryMatches, Pages
 from Rattle.x86_processor.specs.Processor use Abi, x86
@@ -47,7 +48,7 @@ from X86User.Linux.Mm.Allocator use Allocator
 from X86User.Linux.State use FutexKey, KernelTask, PageRange, ProcessState, SeccompFilter, State
 from X86User.Machine.Interface use U64
 from X86User.Machine.Kernel use Kernel
-from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], foldl
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
@@ -134,7 +135,6 @@ abbrev pub IsPlain : SeccompFilter → (stack_limit : ℕ) → State → Type 0
 IsPlain filter stack_limit kernel =
     (kernel.sharers ≡ [])
     × (kernel.otherSpaces ≡ [])
-    × (kernel.files ≡ [])
     × (kernel.seeds ≡ [])
     × (kernel.expectedFaults ≡ [])
     × (kernel.piLocks ≡ [])
@@ -151,8 +151,8 @@ pub plain_with : {filter : SeccompFilter} {limit : ℕ} (kernel : State) (tasks 
         → all_let_through kernel.tasks number args ≡ true
         → all_let_through tasks number args ≡ true)
     → IsPlain filter limit (record kernel { tasks = tasks })
-plain_with _ _ it kept = (it.0, it.1, it.2, it.3, it.4, it.5,
-    λ number args passes. kept number args (it.6 number args passes), it.7, it.8, it.9)
+plain_with _ _ it kept = (it.0, it.1, it.2, it.3, it.4,
+    λ number args passes. kept number args (it.5 number args passes), it.6, it.7, it.8)
 
 mod _ {processor : Processor} where
   abbrev pub sleeps_on : Task processor → Option ℕ
@@ -233,6 +233,10 @@ pub one_seat :
 one_seat it a b id left right = it.own_seat a id left ∙ sym (it.own_seat b id right)
 
 mod _ {setup : Setup} where
+  -- What the machine and the ghost state have of the events.
+  abbrev pub shown_by : Scene setup → Shown
+  shown_by now = record { trace = now.process.trace; opened = now.reserved.opened }
+
   abbrev pub pages_in : Scene setup → Pages
   pages_in now = pages_of setup.loading now.reserved now.process.mapped
 
@@ -247,7 +251,9 @@ mod _ {setup : Setup} where
     pub movable :
         AreMovable
           (layout_of now.kernel)
-          now.reserved now.process.mapped now.process.has_stack now.process.main_stack
+          now.reserved
+          (λ address. now.process.mapped address && not (now.process.filed address))
+          now.process.has_stack now.process.main_stack
     pub leaving :
         AreLeaving setup.loading
           (layout_of now.kernel)
@@ -257,17 +263,17 @@ mod _ {setup : Setup} where
     pub is_running : now.process.ended ≡ none
     pub set_up : now.process.is_set_up ≡ true → IgnoresPipe now.kernel.current
     pub ordinary : List.all now.events is_ordinary ≡ true
-    pub trace : now.process.trace ≡ foldl add_event [] now.events
+    pub trace : shown_by now ≡ shown_in now.events
     pub ledger : Accounts now.process.ledger now.events now.kernel.allocHistory
 
 -- Pages may come, go and move, but the model's memory still matches.
-pub record KeepsMemory (old new : Pages) (before after : Buffered)
+pub record KeepsMemory (seats : ℕ → Option ThreadId) (old new : Pages) (before after : Buffered)
     (was_stable is_stable : ThreadId → ℕ → Bool) : Type 0 where
   pub same_frames : (address : ℕ)
       → old.is_present address ≡ true
       → new.is_present address ≡ true
       → new.frame_of (address / 4096) ≡ old.frame_of (address / 4096)
-  pub matches : (seats : ℕ → Option ThreadId) (real : Memory ℕ)
+  pub matches : (real : Memory ℕ)
       → AreValid old × AreValid new
       → ((id : ThreadId) (address : ℕ)
           → is_buffered after id address ≡ true
@@ -282,7 +288,7 @@ pub record Local (setup : Setup) : Type 0 where
   pub id : ThreadId
   pub task : Task (processor_of setup)
   pub mood : Mood
-  pub reserved : Option PageRange
+  pub reserved : Option Held
   pub duty : Duty
   pub is_drained : Bool
   pub seen : Patch  -- what it sees of a buffer that the kernel is filling
@@ -295,7 +301,7 @@ mod _ {setup : Setup} where
         ⊎ ((is_some (sleeps_on local.task) ≡ true)
             × (now.process.tasks local.id ≡ woken_up local.task))
     pub mood : Feels now.world slot local.mood now.kernel.current
-    pub reserved : Reserves (layout_of now.kernel) now.reserved slot local.reserved
+    pub reserved : Reserves now.reserved slot local.reserved
     pub drained : local.is_drained ≡ true → now.process.memory.buffers local.id ≡ []
     pub seen :
         IsWithin local.seen (is_being_filled local.task)
@@ -307,7 +313,7 @@ mod _ {setup : Setup} where
     pub steps : ProcessSteps (host_of setup) now.process labels later.process
     pub is_scene : IsScene later
     pub keeps_memory :
-        KeepsMemory
+        KeepsMemory now.seats
           (pages_in now)
           (pages_in later)
           now.process.memory later.process.memory now.process.stable later.process.stable
@@ -315,6 +321,10 @@ mod _ {setup : Setup} where
         → later.process.stable id address ≡ true
         → now.process.mapped address ≡ true
         → later.process.mapped address ≡ true
+    pub keeps_opened : (other page : ℕ)
+        → other ≢ slot
+        → is_opened now.reserved other page ≡ true
+        → is_opened later.reserved other page ≡ true
     pub keeps_ending : is_some now.kernel.groupExit ≡ true → is_some later.kernel.groupExit ≡ true
     pub keeps_held : KeepsHeld now.kernel.tasks later.kernel.tasks
     pub keeps_others : (other : ℕ) (local : Local setup)

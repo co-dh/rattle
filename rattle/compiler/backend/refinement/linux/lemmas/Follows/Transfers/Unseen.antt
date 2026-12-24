@@ -184,6 +184,7 @@ mod _ (setup : Setup) (slot : ℕ) where
             keeps_memory = it.keeps_memory;
             keeps_stable = it.keeps_stable;
             keeps_ending = it.keeps_ending;
+            keeps_opened = it.keeps_opened;
             keeps_held = λ signo held. (is_group _ scene.group).1 signo (it.keeps_held signo held);
             keeps_others = λ other theirs differ knows.
                 still_knows other theirs later (it.keeps_others other theirs differ knows);
@@ -276,6 +277,7 @@ mod _ {setup : Setup} {slot : ℕ} where
             opens_alike setup.loading (layout_of now.kernel) (layout_of old) (layout_of new)
               change.unseen.same_pages it.opens;
         keeps_window = it.keeps_window;
+        keeps_opened = it.keeps_opened;
         guards = it.guards;
       }
 

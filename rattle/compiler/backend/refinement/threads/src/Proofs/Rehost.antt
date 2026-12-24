@@ -18,11 +18,12 @@ from RattleThreads.Machine use
     Host, KernelStep, Label, MayBeAlone, MayRetire, Phase, Process, ProcessStep, Task, UserStep,
     abandons, absent, acts, answered, begins, by_kernel, by_user, charged, clobbers, clobbers_early,
     copies, ends, entered, enters, executing, flushes, flushes_early, gathers, grants_pages,
-    grants_stack, grants_thread, has_advised, has_copied, has_discarded, has_set_up, has_told,
-    has_yielded, in_kernel, is_new, keeps_pages, leaves, moves_pages, ready, refuses_move,
-    refuses_pages, refuses_stack, refuses_thread, removes_pages, replies, reserves_pages, resumes,
-    retires, retries, sends, set_up, settles, skips_sleep, sleeps, sleeps_at, starts_discard,
-    stops_sleeping, takes_advice, tells_size, uses_stack, wakes_some, withdraws, woken_up, working
+    grants_stack, grants_thread, has_advised, has_copied, has_discarded, has_refused, has_set_up,
+    has_told, has_yielded, in_kernel, is_new, keeps_pages, leaves, maps_file, moves_pages, ready,
+    refuses_file, refuses_move, refuses_pages, refuses_stack, refuses_thread, removes_pages,
+    replies, reserves_pages, resumes, retires, retries, sends, set_up, settles, skips_sleep, sleeps,
+    sleeps_at, starts_discard, stops_sleeping, stores_aside, takes_advice, tells_size, uses_stack,
+    wakes_some, withdraws, woken_up, working
 from RattleThreads.Proofs.Foresight use Foresees, Foresight, KeepsProphecy, phase_of
 from RattleThreads.Proofs.Forward use Forward
 from RattleThreads.Proofs.MainStack use same_main_stack
@@ -31,6 +32,7 @@ from RattleThreads.Runs use
     is_leaving, is_pinned, is_stuck, is_unmapping, is_waiting_on, may_stay, service_of
 from RattleThreads.Start use HasSameCode, with_cache, with_pages
 from native.Bool use eqb
+from native.List use length
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use [], ◌∷◌
 from std.Logic use inl, inr
@@ -130,6 +132,7 @@ mod _ {processor : Processor} (cache : Cache processor.Tables) (pages : Range) w
     task_count = now.task_count;
     memory = now.memory;
     mapped = view.own_mapped;
+    filed = now.filed;
     leaving = λ address. not (in_range pages address) && now.leaving address;
     stable = view.own_stable;
     trace = now.trace;
@@ -267,6 +270,25 @@ mod _ {processor : Processor} (host : Host processor) (cache : Cache processor.T
           λ other address. not (in_range (whole_pages part) address) && seen.stable other address;
     }
 
+    -- The view of a process that gets pages which it didn't have.
+    abbrev adds_pages : (part : Range)
+        → ((address : ℕ)
+            → in_range (whole_pages part) address ≡ true
+            → host.is_loaded address || now.mapped address || now.leaving address ≡ false)
+        → View cache pages now.tasks
+            (λ address. in_range (whole_pages part) address || now.mapped address)
+            now.stable
+    adds_pages part free = record {
+      own_tasks = view.own_tasks;
+      own_mapped = λ address. in_range (whole_pages part) address || view.own_mapped address;
+      own_stable = view.own_stable;
+      same_tasks = view.same_tasks;
+      has_pages = λ address. grind_qf only (view.has_pages address);
+      are_apart = λ address either.
+          grind_qf only (either, free address, view.has_pages address, view.are_apart address);
+      are_stable = view.are_stable;
+    }
+
     kernel_step :
         {registers : processor.Registers} {service : Service} {phase next : Phase}
         {after : Process processor}
@@ -289,17 +311,7 @@ mod _ {processor : Processor} (host : Host processor) (cache : Cache processor.T
         → (later : ViewOf cache pages after) × KernelStep wider seen id registers service phase next
             (viewed cache pages after later)
     kernel_step (grants_pages {size} start aligned low high free) _ =
-        (record {
-          own_tasks = view.own_tasks;
-          own_mapped = λ address.
-              in_range (whole_pages (range start size)) address || view.own_mapped address;
-          own_stable = view.own_stable;
-          same_tasks = view.same_tasks;
-          has_pages = λ address. grind_qf only (view.has_pages address);
-          are_apart = λ address either.
-              grind_qf only (either, free address, view.has_pages address, view.are_apart address);
-          are_stable = view.are_stable;
-        },
+        (adds_pages (range start size) free,
           grants_pages start aligned low high
             λ address inside. grind_qf only (free address inside, view.has_pages address))
     kernel_step {registers} (removes_pages {part} result drained) spares =
@@ -414,8 +426,20 @@ mod _ {processor : Processor} (host : Host processor) (cache : Cache processor.T
     kernel_step gathers _ = (view, gathers)
     kernel_step (uses_stack piece can inside) _ = (view, uses_stack piece can inside)
     kernel_step sends _ = (view, sends)
-    kernel_step (replies row received result event same has_row allowed small fits) _ =
-        (view, replies row received result event same has_row allowed small fits)
+    kernel_step (replies row received result event same has_row allowed small fits no_maps) _ =
+        (view, replies row received result event same has_row allowed small fits no_maps)
+    kernel_step (stores_aside piece can inside) _ = (view, stores_aside piece can inside)
+    kernel_step (refuses_file row event same is_maps has_row allowed) _ =
+        (view, refuses_file row event same is_maps has_row allowed)
+    kernel_step (has_refused error is_maps) _ = (view, has_refused error is_maps)
+    kernel_step
+          (maps_file row bytes start contents event same is_maps has_bytes has_row allowed small
+            are_bytes holds drained aligned low high free)
+          _ =
+        (adds_pages (range start (length bytes)) free,
+          maps_file row bytes start contents event same is_maps has_bytes has_row allowed small
+            are_bytes holds drained aligned low high
+            λ address inside. grind_qf only (free address inside, view.has_pages address))
     kernel_step (copies piece can inside) _ = (view, copies piece can inside)
     kernel_step (has_copied copied) _ = (view, has_copied copied)
     kernel_step abandons _ = (view, abandons)
@@ -540,6 +564,8 @@ mod _ {processor : Processor} (host : Host processor) (cache : Cache processor.T
                       inr (above, is_above, grind_qf only (is_there, view.has_pages above))
                 ];
               };
+          keeps_new = λ address got. grind_qf only (view.has_pages address,
+              sound.keeps_new address ((λ i. alike.getting i address) ∙ got));
           uses_delivered = λ address does. delivered_outside address (
               sound.uses_delivered address
                 ((λ i. alike.pinning i address || alike.waiting i address) ∙ does));

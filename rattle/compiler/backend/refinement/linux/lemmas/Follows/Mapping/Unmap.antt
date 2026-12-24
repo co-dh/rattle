@@ -11,8 +11,8 @@ from Rattle.linux.specs.Lemmas.Follows.Mapping.Layouts use
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Movable use
     FixesFrom, IsOwn, in_reach_is_own, lifting_fixes, still_leaving, still_movable
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Steps use
-    Repages, after_claim, changes_space, gives, handed_over, has_claimed, new_task, no_change,
-    page_span, same_pages, wp_allocate, wp_remapping
+    Repages, after_claim, changes_space, gives, handed_over, has_claimed, loose_is_mapped, new_task,
+    no_change, page_span, same_pages, stays_hidden, wp_allocate, wp_remapping
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Updates use
     frames_rise, lifted, page_updates, unmap_rewrites
 from Rattle.linux.specs.Lemmas.Follows.Rules use
@@ -20,7 +20,8 @@ from Rattle.linux.specs.Lemmas.Follows.Rules use
     wp_pure, wp_request, wp_weaken, wp_when
 from Rattle.linux.specs.Lemmas.Follows.Scene use Scene, Sees, Setup, allocator_of, processor_of
 from Rattle.linux.specs.Lemmas.Follows.Signals.Return use wp_unless_ending
-from Rattle.linux.specs.Lemmas.Follows.Space use Growth, is_read_only, layout_of, layout_with
+from Rattle.linux.specs.Lemmas.Follows.Space use
+    Growth, is_read_only, keeps_page, layout_of, layout_with
 from Rattle.linux.specs.Lemmas.Services use by_its_number, register
 from Rattle.x86_processor.specs.Instruction use Registers
 from RattleIntegers.Integer use pos
@@ -229,7 +230,7 @@ mod _ (start size : U64) (is_aligned : toNat start % 4096 ≡ 0) (is_positive : 
                 tasks = assigned now.process.tasks id task;
                 ledger = charged now.process.ledger (unmaps region);
               })
-              task none
+              task none (λ _ it. it)
               (then_steps id sees.scene.is_running
                 (by_kernel (own_task sees refl) (keeps_pages result (sees.knows.drained refl)))
                 stays)
@@ -253,13 +254,14 @@ mod _ (start size : U64) (is_aligned : toNat start % 4096 ≡ 0) (is_positive : 
               now.reserved
               (λ address. not (within address) && now.process.mapped address)
               (λ address. not (within address) && now.process.leaving address)
+              now.process.filed
               (λ other address. not (within address) && now.process.stable other address)
               now.process.memory.ram now.process.has_stack now.process.main_stack growth
       drops_pages within is_within all_own =
           let fixes : FixesFrom mm.nextFrame (layout_of now.kernel)
               (layout_with now.kernel.vdsoMap (lifted wanted (unmap part mm))) =
             lifting_fixes now.kernel.vdsoMap wanted (unmap part mm)
-              (unfold page_updates in (refl, omega, omega)) unfold page_updates in refl in
+              (unfold page_updates in (refl, omega, omega)) unfold page_updates in (refl, refl) in
           let no_fewer : mm.nextFrame ≤ (lifted wanted (unmap part mm)).nextFrame =
             unfold page_updates in frames_rise wanted (unmap part mm) in
           record {
@@ -268,25 +270,29 @@ mod _ (start size : U64) (is_aligned : toNat start % 4096 ≡ 0) (is_positive : 
                   (let it = unmap_rewrites now.kernel.vdsoMap part mm in
                     record { same_vdso = it.same_vdso; pages = it.pages; exact = it.exact })
                   no_fewer within is_within (λ address inside. (all_own address inside).0)
-                  (λ _ never. absurd (false≢true never))
+                  (λ _ never. absurd (false≢true never)) (λ _ _. refl)
                   (has_claimed (at_phase entered true) sees refl refl);
             movable =
-                still_movable sees.scene.layout sees.scene.movable {first = mm.nextFrame}
-                  now.reserved.holder _ fixes (λ _ found. grind_qf only found) λ _ held. held;
-            leaving = still_leaving _ _ _ sees.scene.leaving fixes λ address stays.
-                (grind_qf only stays,
-                  grind_qf only (stays, is_within address,
-                    (unmap_rewrites now.kernel.vdsoMap part mm).pages (address / 4096)),
-                  λ found. grind_qf only found, λ it. it);
+                still_movable sees.scene.layout (loose_is_mapped now) sees.scene.movable
+                  {first = mm.nextFrame} now.reserved.holder _ fixes
+                  (λ _ found. grind_qf only found) λ _ held. grind_qf only held;
+            leaving =
+                still_leaving _ _ _ sees.scene.leaving fixes
+                  (λ address stays. (grind_qf only stays,
+                    grind_qf only (stays, is_within address,
+                      (unmap_rewrites now.kernel.vdsoMap part mm).pages (address / 4096)),
+                    λ found. grind_qf only found, λ it. it))
+                  λ _ held. inl (held, refl);
             keeps_memory = record {
               same_bytes = λ _ _. refl;
               same_frames = λ _ _ _. refl;
               new_pages = λ _ off on. absurd (grind_qf only (off, on));
-              fewer_spare = λ _ it. it;
+              aside = stays_hidden _;
               less_stable = λ _ _ found. grind_qf only found;
             };
             keeps_stable = λ _ _ is_stable found. grind_qf only (is_stable, found);
-            keeps_holders = λ _ _ _ it. it;
+            keeps_holders = λ page _ _ _. keeps_page now.reserved page;
+            same_opened = refl;
           }
 
       removes_them : Settles (some part) (0 # 64)
@@ -305,7 +311,7 @@ mod _ (start size : U64) (is_aligned : toNat start % 4096 ≡ 0) (is_positive : 
                 stable = λ other address.
                     not (in_range (whole_pages region) address) && now.process.stable other address;
               })
-              task none
+              task none (λ _ it. it)
               (then_steps id sees.scene.is_running
                 (by_kernel (own_task sees refl) (removes_pages (pos 0) (sees.knows.drained refl)))
                 stays)

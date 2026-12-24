@@ -178,9 +178,9 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) (room : Room U64)
           (omega (is_low (toNat room.start + left) (grind_qf only inside))) in
       wp_bind _ _ (
         wp_request (KernelReq.choose (KernelChoice.bits 8)) λ junk _. wp_bind _ _ (
-          wp_request (KernelReq.store (BitVec.add room.start (ofNat 64 left)) [ junk ]) ((guards.0,
-              λ address here. guards.1 address (grind_qf only (here, place, inside))),
-            inl storing, stores_junk finishes left (omega inside) false _)))
+          wp_request (KernelReq.store (BitVec.add room.start (ofNat 64 left)) [ junk ]) (
+            inl ((guards.0, λ address here. guards.1 address (grind_qf only (here, place, inside))),
+              inl storing, stores_junk finishes left (omega inside) false _))))
 
   leaves_junk : {Returns : SyscallReply → Stay setup → Type 0} (args : List Marshalled)
       → HasTargets args [ room ]
@@ -355,6 +355,7 @@ mod _ (place : U64) where
           table = same_table;
           opens = λ _ _ _ found. inl found;
           keeps_window = λ _ _ never. absurd (false≢true never);
+          keeps_opened = λ _ _. inl;
           guards = λ _ member. elim member [ ];
         }
 
@@ -392,9 +393,9 @@ mod _ (place : U64) where
             wp_bind _ _ (
               wp_same (request (KernelReq.store place bytes))
                 (λ i. request (KernelReq.store place (take_all (bytes_of size) bytes does_fit i)))
-                (wp_request (KernelReq.store place bytes)
-                  (guards_start (List.length bytes) (omega (does_fit, same_length bytes)), inl refl,
-                    wp_pure (wp_pure (wp_pure (rw is_zero (by_reply pins _))))))))))
+                (wp_request (KernelReq.store place bytes) (
+                  inl (guards_start (List.length bytes) (omega (does_fit, same_length bytes)),
+                    inl refl, wp_pure (wp_pure (wp_pure (rw is_zero (by_reply pins _)))))))))))
 
     asks : (pins : List Buffer)
         → AreLow [ span toNat (room size) ]
@@ -467,7 +468,7 @@ mod _ (place : U64) where
           grind_qf only (is_above_zero, is_null_word place) in
         let asks_with = λ (pins : List Buffer).
           wp_weaken
-            (with_checks size now.kernel _ sees.scene.plain.9.0 (
+            (with_checks size now.kernel _ sees.scene.plain.8.0 (
               asks pins λ address inside.
                 (pinned_is_low sees refl address
                   (rw (is_answer_room size) (grind_qf only inside))).1))
@@ -549,20 +550,21 @@ mod _ (place : U64) where
                   (λ _. wp_bind _ _ (
                     wp_get λ now sees.
                       let limit = now.kernel.stack.limit in
-                      wp_request (KernelReq.store place (Bits.toBytes limit))
-                        (guards_start stack_limit setup slot id registers _
-                            unfold Bits.toBytes in omega,
-                          inl refl,
-                          wp_pure (refl,
-                            inr (refl,
-                              λ later seeing. (_,
-                                as_last_step
-                                  ◁ moves_on stack_limit setup slot id registers _
-                                      (answered (pos 0)) _ later seeing
-                                      (has_told (
-                                        sees_word place limit seen _ seeing.knows.seen.1
-                                        ∙ sees.scene.plain.7)),
-                                (rw word_facts.4, refl)))))))
+                      wp_request (KernelReq.store place (Bits.toBytes limit)) (
+                        inl
+                          (guards_start stack_limit setup slot id registers _
+                              unfold Bits.toBytes in omega,
+                            inl refl,
+                            wp_pure (refl,
+                              inr (refl,
+                                λ later seeing. (_,
+                                  as_last_step
+                                    ◁ moves_on stack_limit setup slot id registers _
+                                        (answered (pos 0)) _ later seeing
+                                        (has_told (
+                                          sees_word place limit seen _ seeing.knows.seen.1
+                                          ∙ sees.scene.plain.6)),
+                                  (rw word_facts.4, refl))))))))
                   λ never.
                     absurd (grind_qf only (never, is_given, word_facts.1, is_null_word place)))))))
 

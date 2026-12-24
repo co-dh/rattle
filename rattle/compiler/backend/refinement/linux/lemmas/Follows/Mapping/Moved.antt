@@ -14,15 +14,16 @@ from Rattle.linux.specs.Lemmas.Follows.Mapping.Updates use page_updates, sets_on
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use Opens
 from Rattle.linux.specs.Lemmas.Follows.Space use
     AreLeaving, AreMovable, Growth, IsLayout, IsPlaced, Layout, Loading, Reservations, frame_for,
-    is_fixed, pages_of, writable_is_not_read_only
+    is_fixed, is_lost, pages_of, writable_is_not_read_only
 from Rattle.x86_processor.specs.Lemmas.User.Matches use Pages, has_right, place_of
 from Rattle.x86_processor.specs.Lemmas.User.Moving use HaveMoved, new_address
 from RattleLanguage.Bytes use Range, in_range, range
 from RattleLanguage.Options use is_some
 use X86.Base.Table
-from X86.Init use eqBits, eqNat
+from X86.Init use eqBits, eqNat, ◌∈◌
 from X86.State.Translation use AccessKind
 use X86.Std.Option
+use X86User.Linux.Mm.FileMap
 from X86User.Linux.Mm.Mremap use movePages
 use X86User.Linux.Mm.PageRange
 from X86User.Linux.Mm.Pages use setForkAdvice, setRightsExact, unmap
@@ -30,6 +31,7 @@ from X86User.Linux.State use MmState, PageMap, PageRange, PageState, UserPage, U
 from X86User.Machine.AddressSpace use Mapping-allows
 from native.Bool use leb, ltb
 from std.Bool use Bool, cond, false, not, true, true≢false, ◌&&◌, ◌||◌
+from std.Logic use inl
 from std.Option use Option, none, none-ne-some, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -63,6 +65,13 @@ moved_entry source target pages next_frame page =
       (cond (ltb index source.count) (Table.get pages (source.first + index))
         (like (Table.get pages source.first) (next_frame + index)))
       (cond (has_page source page) none (Table.get pages page))
+
+like_is_not_lost : (entry : Option UserPage) (frame : ℕ)
+    → is_lost entry ≡ false
+    → is_lost (like entry frame) ≡ false
+unfolding like
+like_is_not_lost none _ _ = refl
+like_is_not_lost (some _) _ _ = refl
 
 pub moved_page : (source target : PageRange) (mm : MmState) (page : ℕ)
     → Table.get (movePages source target mm).pages page
@@ -216,10 +225,20 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
         (grind_qf only
             (present, kept, is_mapped (source.first * 4096 + (address - target.first * 4096))),
           grind_qf only (present, kept, loaded_is_apart address));
-    was_spare = λ _ gained. grind_qf only (gained, it.spare_is_early);
+    was_spare = λ address gained. (grind_qf only (gained, it.spare_is_early),
+        it.unwritten (place_of after_pages address) (grind_qf only (gained, it.spare_is_early)));
     fewer_spare = λ frame spare. grind_qf only (spare, it.spare_is_early, may.grows,
         held_is_apart (reserved.page_of frame),
         held_is_apart (target.first + (reserved.page_of frame - source.first)));
+    same_fillers = λ frame slot.
+        (λ filled. grind_qf only (filled, it.spare_is_early, held_is_apart (reserved.page_of frame),
+            it.held (reserved.page_of frame)),
+          λ filled. grind_qf only (filled, it.spare_is_early, may.grows,
+            held_is_apart (target.first + (frame - old.next_frame)),
+            held_is_apart (reserved.page_of frame), it.held (reserved.page_of frame),
+            held_is_apart (target.first + (reserved.page_of frame - source.first)),
+            it.held (target.first + (reserved.page_of frame - source.first))));
+    same_written = refl;
   }
 
   pub leaving_is_apart : {leaving : ℕ → Bool}
@@ -227,19 +246,26 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
       → (address : ℕ) → leaving address ≡ true
       → has_page source (address / 4096) || has_page target (address / 4096) ≡ false
   leaving_is_apart was address left =
-      let (unused, _, _, plain) = was.each address left in
+      let (unused, _, _, plain, _) = was.each address left in
       grind_qf only (unused, plain.is_there, is_mapped address, may.is_free (address / 4096))
 
   mod _ (new : Layout) (fixes : FixesFrom (old.next_frame + target.count) old new) where
-    pub moved_are_movable : {stack : Range}
-        → AreMovable old reserved mapped has_stack stack
+    pub moved_are_movable : {stack : Range} {filed : ℕ → Bool}
+        → AreMovable old reserved (λ address. mapped address && not (filed address)) has_stack stack
+        → ((address : ℕ) → has_page source (address / 4096) ≡ true → filed address ≡ false)
         → has_stack ≡ true
         → ((address : ℕ) → has_page source (address / 4096) ≡ true → in_range stack address ≡ false)
-        → AreMovable new after now_mapped has_stack stack
-    moved_are_movable movable claimed off_stack =
+        → AreMovable new after
+            (λ address.
+              now_mapped address && not (not (in_range (bytes_of target) address) && filed address))
+            has_stack stack
+    moved_are_movable {filed} movable of_no_file claimed off_stack =
+        let loose = λ (address : ℕ). mapped address && not (filed address) in
+        let is_mapped_too : (address : ℕ) → loose address ≡ true → mapped address ≡ true =
+          λ _ found. grind_qf only found in
         let kept =
-          still_movable it movable reserved.holder mapped fixes (λ _ found. grind_qf only found)
-            λ _ held. held in
+          still_movable it is_mapped_too movable reserved.holder loose fixes
+            (λ _ found. grind_qf only found) λ _ held. grind_qf only held in
         let was : (page : ℕ)
             → has_page source page ≡ true
             → is_fixed new (reserved.frame_of page) ≡ false =
@@ -248,15 +274,45 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
             let within = ap (has_page source) same ∙ inside in
             ap (λ own. is_fixed new (reserved.frame_of own)) (sym same)
             ∙ kept.each (page * 4096) (
-                grind_qf only
-                  (claimed, is_mapped (page * 4096) within, off_stack (page * 4096) within)) in
+                grind_qf only (claimed, is_mapped (page * 4096) within,
+                  of_no_file (page * 4096) within, off_stack (page * 4096) within)) in
         record {
           are_early = kept.are_early;
           stack_is_fixed = kept.stack_is_fixed;
           each = λ address own.
               let index = address / 4096 - target.first in
               grind_qf only (own, kept.each address, was (source.first + index),
-                fresh_is_movable it movable (old.next_frame + index) fixes);
+                fresh_is_movable it is_mapped_too movable (old.next_frame + index) fixes);
+          held_off_stack = λ page held.
+              grind_qf only (held, held_is_apart page held, kept.held_off_stack page held);
+          files = λ one listed.
+              let is = kept.files one listed in
+              let is_early =
+                (movable.files one
+                  (subst (λ files. one ∈ files) fixes.same_files listed)).are_early in
+              record {
+                is_private = is.is_private;
+                has_pages = is.has_pages;
+                are_early = is.are_early;
+                off_stack = is.off_stack;
+                no_other = λ address own.
+                    by_cases (has_page target (address / 4096))
+                      (λ inside.
+                        let from = source.first * 4096 + (address - target.first * 4096) in
+                        by_cases (ltb (address / 4096 - target.first) source.count)
+                          (λ old_one.
+                            let page : from / 4096
+                                ≡ source.first + (address / 4096 - target.first) =
+                              grind_qf only (inside, old_one) in
+                            grind_qf only (inside, old_one, page, is.no_other from, is_mapped from,
+                              of_no_file from))
+                          λ fresh. grind_qf only (inside, fresh, is_early,
+                            contains_is (FileMap.frames one)
+                              (old.next_frame + (address / 4096 - target.first))))
+                      λ outside. grind_qf only (outside, own, is.no_other address,
+                        sym (in_bytes target address), fixes.is_between);
+              };
+          first_files = kept.first_files;
         }
 
     mod _ (same_vdso : new.vdso ≡ old.vdso)
@@ -286,9 +342,11 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
           → AreLeaving loading old reserved mapped has_stack leaving
           → AreLeaving loading new after now_mapped has_stack leaving
       moving_spares_leaving {leaving} was =
-          still_leaving after now_mapped leaving was fixes λ address left.
-            let outside = leaving_is_apart was address left in
-            (left, (is_untouched _ outside).0, λ found. grind_qf only (found, outside), λ it. it)
+          still_leaving after now_mapped leaving was fixes
+            (λ address left.
+              let outside = leaving_is_apart was address left in
+              (left, (is_untouched _ outside).0, λ found. grind_qf only (found, outside), λ it. it))
+            λ page held. inl (held, (is_untouched page (held_is_apart page held)).1)
 
       target_is_usable : (page : ℕ) → has_page target page ≡ true → IsUsable new after page
       target_is_usable page inside =
@@ -369,10 +427,18 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
         held = λ page is_held.
             let was = it.held page is_held in
             let same = is_untouched page (held_is_apart page is_held) in
-            (same.2 was.0, grind_qf only (same.0, same.1, was.1));
+            (same.2 was.0, grind_qf only (same.0, same.1, was.1), was.2);
+        unwritten = λ place unused. grind_qf only (unused, it.unwritten place, it.spare_is_early,
+            may.grows, held_is_apart (reserved.page_of (place / 4096)),
+            held_is_apart (target.first + (reserved.page_of (place / 4096) - source.first)));
         spare_is_early = fixes.is_between.1;
         unclaimed = λ never. absurd (true≢false (sym claimed ∙ never));
         is_low = λ page exists. grind_qf only (exists, entries page, may.in_bounds, it.is_low page);
+        none_lost = λ page. grind_qf only (entries page, it.none_lost page,
+            it.none_lost (source.first + (page - target.first)),
+            like_is_not_lost (Table.get old.pages source.first)
+              (old.next_frame + (page - target.first)),
+            it.none_lost source.first);
         has_vdso = record {
           has_room = rw same_vdso it.has_vdso.has_room;
           has_pages = λ page inside.

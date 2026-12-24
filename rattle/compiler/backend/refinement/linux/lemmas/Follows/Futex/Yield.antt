@@ -76,6 +76,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) where
                 table = same_table;
                 opens = λ _ _ _ found. inl found;
                 keeps_window = λ _ _ never. absurd (false≢true never);
+                keeps_opened = λ _ _. inl;
                 guards = λ _ member. elim member [ ];
               },
               (refl, refl))))

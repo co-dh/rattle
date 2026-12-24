@@ -210,6 +210,7 @@ from_mood _ it = record {
   table = it.table;
   opens = it.opens;
   keeps_window = it.keeps_window;
+  keeps_opened = it.keeps_opened;
   guards = it.guards;
 }
 
@@ -265,6 +266,7 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) {now : Scene setup}
     table = same_table;
     opens = λ _ _ _ found. inl found;
     keeps_window = λ _ _ it. it;
+    keeps_opened = λ _ _. inl;
     guards = λ _ _ it. it;
   }
 
@@ -286,9 +288,9 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) {now : Scene setup}
           labels = [];
           steps = stays;
           is_scene = record {
-            plain = (plain.0, plain.1, plain.2, plain.3, plain.4, plain.5,
-                λ number args it. kept.filter number args (plain.6 number args it), plain.7,
-                plain.8, subst IsLoose (sym kept.given) plain.9);
+            plain = (plain.0, plain.1, plain.2, plain.3, plain.4,
+                λ number args it. kept.filter number args (plain.5 number args it), plain.6,
+                plain.7, subst IsLoose (sym kept.given) plain.8);
             group = is_group;
             layout = sees.scene.layout;
             movable = sees.scene.movable;
@@ -304,6 +306,7 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) {now : Scene setup}
           keeps_memory = memory_unchanged (pages_in now) now.process.memory now.process.stable;
           keeps_stable = λ _ _ _ it. it;
           keeps_ending = kept.ending;
+          keeps_opened = λ _ _ _ it. it;
           keeps_held = kept.held;
           keeps_others = λ other theirs differ knows. knows_mood knows theirs.mood group (
               feels_kept sees.scene.group kept other differ theirs.mood
@@ -317,6 +320,7 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) {now : Scene setup}
         table = keeping kept.table;
         opens = λ _ _ _ found. inl found;
         keeps_window = λ _ _ it. it;
+        keeps_opened = λ _ _. inl;
         guards = λ _ _ it. it;
       }
 

@@ -8,7 +8,9 @@ from Rattle.linux.specs.Lemmas.AnyWorld use
     DoesItsPart, EventuallyPromises, IsPassive, grants_freely, in_any_world, seen
 from Rattle.linux.specs.Lemmas.Follows.Transfers.Ask use with_reply
 from Rattle.linux.specs.Observe use
-    LinuxEvent, add_event, block_call, name_of, request_of, sizes_stack, takes_list, waits_after
+    LinuxEvent, Opening, Openings, Shown, add_event, add_mapped, block_call, is_mapped_at, name_of,
+    not_mapped, open_files, opening_of, reads, request_of, show_event, shown_in, sizes_stack,
+    takes_list, waits_after, with_opening
 from Rattle.linux.specs.Settings use launched
 from Rattle.linux_tests.specs.Lemmas.Run use
     Machine, advance, advance_steps, elf_with, host, host_exists, launch, loaded, main_thread,
@@ -21,12 +23,12 @@ from RattleDenotation.Platform use Event, Exchange, replied, requested
 from RattleDenotation.Program use Program
 from RattleGuarantees.Calls use is_named
 from RattleGuarantees.Guarantee use Claim
-from RattleIntegers.Integer use pos, ℤ
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use FunctionId, i64
 from RattleLanguage.Value use from_bits
 from RattleLinux.Proofs use call_table
-from X86.Base.Bits use ofNat, toNat
+from X86.Base.Bits use Byte, ofNat, toNat
 use X86.Base.Lts
 from X86.Init use eqNat, ◌==◌
 from X86.Isa use x86Isa
@@ -39,12 +41,13 @@ use X86User.Exec.Interp
 from X86User.Linux.Execve.Loaded use Launch
 from X86User.Linux.Host use Host, boot
 from X86User.Linux.Interface use
-    Arg, Notice, Request, Request-Reply, SyscallReply, eqKernelChoice, eqRequest, interface, syscall
+    Arg, Notice, Request, Request-Reply, SyscallReply, eqKernelChoice, eqRequest, interface,
+    openMapping, readMapping, syscall
 from X86User.Linux.Kernel use linux
 from X86User.Linux.State use State
 use X86User.Machine.Closed
 from X86User.Machine.Closed use Closed, Label, ofMachine, ofWorld, sync
-from X86User.Machine.Interface use U64, notice, random, reply, request, tsc
+from X86User.Machine.Interface use OrError, U64, notice, random, reply, request, tsc
 from X86User.Machine.Properties use Defined, Reachable, Run
 from X86User.Machine.Step use Step, StepLabel
 from X86User.Machine.UserConfig use UserConfig
@@ -168,6 +171,7 @@ with_result call result = record { request = request_of call []; received = []; 
 record IsOfBuffers (bytes : Exchange → List ℕ) : Type 0 where
   none_moved : (call : Sysno) (result : ℤ) → bytes (with_result call result) ≡ []
   none_by_blocking : (set : U64) → bytes (block_call set) ≡ []
+  none_by_mapping : (it : Exchange) → it.request.name ≡ "mmap" → bytes it ≡ []
 
 moves_nothing : (name : String) (descriptor : ℕ) (call : Sysno) (result : ℤ)
     → moved name descriptor [] (with_result call result) ≡ []
@@ -175,8 +179,19 @@ moves_nothing _ _ _ (pos zero) = grind_qf
 moves_nothing _ _ _ (pos (suc _)) = grind_qf
 moves_nothing _ _ _ _ = refl
 
+-- What shows a file isn't a read of it.
+maps_only : (name : String) (descriptor : ℕ) (buffers : List (List ℕ)) (it : Exchange)
+    → is_named name it.request.name ≡ false
+    → moved name descriptor buffers it ≡ []
+maps_only _ _ _ (record { result = pos _; .. }) other = rw other
+maps_only _ _ _ (record { result = negsuc _; .. }) _ = refl
+
 instance reads_buffers : IsOfBuffers bytes_read
-reads_buffers = record { none_moved = moves_nothing "read" 0; none_by_blocking = λ _. refl }
+reads_buffers = record {
+  none_moved = moves_nothing "read" 0;
+  none_by_blocking = λ _. refl;
+  none_by_mapping = λ it maps. maps_only "read" 0 it.received it (ap (is_named "read") maps);
+}
 
 instance writes_buffers : IsOfBuffers bytes_written
 writes_buffers = record {
@@ -186,6 +201,8 @@ writes_buffers = record {
       ap (λ sent. moved "write" 1 sent (with_result call result)) none_sent
       ∙ moves_nothing "write" 1 call result;
   none_by_blocking = λ _. refl;
+  none_by_mapping = λ it maps.
+      maps_only "write" 1 it.request.sent it (ap (is_named "write") maps);
 }
 
 adds_reply :
@@ -199,33 +216,91 @@ adds_reply _ _ true _ _ _ = simp append-nil
 adds_reply _ _ false true _ _ = simp (all_of-append, append-nil)
 adds_reply _ _ false false _ _ = simp (all_of-append, append-nil)
 
+abbrev IsNamedMap : Option Opening → Type 0
+IsNamedMap none = Unit
+IsNamedMap (some it) = it.request.name ≡ "mmap"
+
+abbrev AreNamedMaps : Openings → Type 0
+AreNamedMaps opened = (thread : ℕ) → IsNamedMap (opened thread)
+
+with_one : (opened : Openings) → AreNamedMaps opened → (thread : ℕ) (it : Option Opening)
+    → IsNamedMap it
+    → AreNamedMaps (with_opening opened thread it)
+with_one _ each thread _ is_named_map other =
+    by_cases (eqb other thread) (λ it. rw it is_named_map) λ it. rw it (each other)
+
+reads_the_same :
+    (it : Option Opening) (bytes : List Byte) → IsNamedMap it → IsNamedMap (reads it bytes)
+reads_the_same none _ _ = tt
+reads_the_same (some _) _ is_named_map = is_named_map
+
+still_named_maps :
+    (opened : Openings) (event : LinuxEvent) → AreNamedMaps opened
+    → AreNamedMaps (open_files opened event)
+still_named_maps opened (request thread (openMapping _ _ _ _ _)) each =
+    with_one opened each thread _ refl
+still_named_maps opened (request thread (readMapping _ _ _)) each =
+    with_one opened each thread _ (reads_the_same (opened thread) [] (each thread))
+still_named_maps opened (reply thread (readMapping _ _ _) bytes) each =
+    with_one opened each thread _ (reads_the_same (opened thread) bytes (each thread))
+still_named_maps _ _ each = each
+
+adds_mapped :
+    (bytes : Exchange → List ℕ) ⦃plain : IsOfBuffers bytes⦄ (trace : List Event) (thread : ℕ)
+    (it : Option Opening) (address : Option ℕ)
+    → IsNamedMap it
+    → all_of bytes (add_mapped trace thread it address) ≡ all_of bytes trace ++ []
+adds_mapped _ _ _ none _ _ = sym (append-nil _)
+adds_mapped bytes ⦃plain⦄ trace _ (some it) (some address) maps =
+    all_of-append bytes trace _
+    ∙ ap (λ own. all_of bytes trace ++ (own ++ []))
+      (plain.none_by_mapping (is_mapped_at it address) maps)
+adds_mapped bytes ⦃plain⦄ trace _ (some it) none maps =
+    by_cases (is_some it.read) (λ found. rw found (sym (append-nil _))) λ found.
+      rw found (
+        all_of-append bytes trace _
+        ∙ ap (λ own. all_of bytes trace ++ (own ++ []))
+          (plain.none_by_mapping (not_mapped it.request) maps))
+
 adds :
-    (bytes : Exchange → List ℕ) ⦃plain : IsOfBuffers bytes⦄ (trace : List Event)
-    (event : LinuxEvent)
-    → all_of bytes (add_event trace event) ≡ all_of bytes trace ++ in_event bytes event
-adds bytes trace (request thread (syscall call args is_cut)) =
+    (bytes : Exchange → List ℕ) ⦃plain : IsOfBuffers bytes⦄ (opened : Openings)
+    (trace : List Event) (event : LinuxEvent)
+    → AreNamedMaps opened
+    → all_of bytes (add_event opened trace event) ≡ all_of bytes trace ++ in_event bytes event
+adds bytes _ trace (request thread (syscall call args is_cut)) _ =
     by_cases (sizes_stack call args || is_cut && foldl (waits_after thread) false trace)
       (λ it. simp (it, append-nil)) λ it. simp (it, all_of-append)
-adds bytes trace (reply thread (syscall call args _) answer) =
+adds bytes _ trace (reply thread (syscall call args _) answer) _ =
     adds_reply bytes trace (sizes_stack call args) (foldl (waits_after thread) false trace) thread
       (with_reply answer (request_of call args))
-adds bytes ⦃plain⦄ trace (notice _ (Notice.answered call result)) =
+adds bytes ⦃plain⦄ _ trace (notice _ (Notice.answered call result)) _ =
     let nothing = plain.none_moved call (from_bits i64 (toNat result)) in
     by_cases (is_some (name_of call []))
       (λ it. rw (it, all_of-append) (ap (λ own. all_of bytes trace ++ (own ++ [])) nothing))
       λ it. simp (it, append-nil)
-adds bytes ⦃plain⦄ trace (notice _ (Notice.sigprocmask _ set)) =
+adds bytes ⦃plain⦄ _ trace (notice _ (Notice.sigprocmask _ set)) _ =
     all_of-append bytes trace _
     ∙ ap (λ own. all_of bytes trace ++ (own ++ [])) (plain.none_by_blocking set)
-adds _ _ _ = sym (append-nil _)
+adds bytes _ trace (request _ (openMapping _ _ _ _ _)) _ = all_of-append bytes trace _
+adds bytes ⦃plain⦄ _ trace (reply _ (openMapping size _ _ file _) (OrError.error _, _)) _ =
+    all_of-append bytes trace _
+    ∙ ap (λ own. all_of bytes trace ++ (own ++ []))
+      (plain.none_by_mapping (not_mapped (opening_of size file).request) refl)
+adds bytes opened trace (notice thread (Notice.mapped (some (_, address)))) each =
+    adds_mapped bytes trace thread (opened thread) (some (toNat address)) (each thread)
+adds bytes opened trace (notice thread (Notice.mapped none)) each =
+    adds_mapped bytes trace thread (opened thread) none (each thread)
+adds _ _ _ _ _ = sym (append-nil _)
 
 with_event :
-    (bytes : Exchange → List ℕ) ⦃plain : IsOfBuffers bytes⦄ (trace : List Event)
+    (bytes : Exchange → List ℕ) ⦃plain : IsOfBuffers bytes⦄ (shown : Shown)
     (events : List LinuxEvent) (last : LinuxEvent)
-    → all_of bytes (foldl add_event trace (events ++ [ last ]))
-      ≡ all_of bytes (foldl add_event trace events) ++ in_event bytes last
-with_event bytes trace [] last = adds bytes trace last
-with_event bytes trace (first ∷ rest) last = with_event bytes (add_event trace first) rest last
+    → AreNamedMaps shown.opened
+    → all_of bytes (foldl show_event shown (events ++ [ last ])).trace
+      ≡ all_of bytes (foldl show_event shown events).trace ++ in_event bytes last
+with_event bytes shown [] last each = adds bytes shown.opened shown.trace last each
+with_event bytes shown (first ∷ rest) last each =
+    with_event bytes (show_event shown first) rest last (still_named_maps shown.opened first each)
 
 mod _ (input : List ℕ) (will_reply : Bool) where
   abbrev Accounts : Piped → Type 0
@@ -249,8 +324,8 @@ mod _ (input : List ℕ) (will_reply : Bool) where
   step_accounts (ofWorld _ (World.Step.internal never)) _ = absurd never
   step_accounts {before} (sync {e = event} _ heard) so_far =
       let flow = flows heard in
-      (rw (with_event bytes_read [] before.trace event, append_assoc, flow.0) so_far.0,
-        rw (with_event bytes_written [] before.trace event) (cc only (flow.1, so_far.1)))
+      (rw (with_event bytes_read (shown_in []) before.trace event λ _. tt, append_assoc, flow.0) so_far.0,
+        rw (with_event bytes_written (shown_in []) before.trace event λ _. tt) (cc only (flow.1, so_far.1)))
 
   accounts : {host : Host} {file : File} {launch : Launch} {start now : Piped}
       → Start host (pipes input will_reply) file launch start

@@ -1,7 +1,7 @@
 -- Whichever events Linux makes of a system call, it shows as one request and at most one reply.
 
 from Prim.Native.Nat use ℕ
-from Rattle.linux.specs.Observe use LinuxEvent, add_event, is_ordinary, is_ordinary_request
+from Rattle.linux.specs.Observe use LinuxEvent, is_ordinary, is_ordinary_request, shown_in
 from RattleDenotation.Platform use Event, SystemRequest, replied, requested
 from RattleIntegers.Integer use pos
 from RattleLinux.Proofs use call_table
@@ -37,7 +37,7 @@ abbrev hears : (thread : ℕ) → Event
 hears thread = replied thread (record { request = the_write; received = []; result = pos 1 })
 
 abbrev ShowsAs : List LinuxEvent → List Event → Type 0
-ShowsAs events trace = foldl add_event [] events ≡ trace
+ShowsAs events trace = (shown_in events).trace ≡ trace
 
 a_usual_call : ShowsAs [ sent 0 false, answered 0 false ] [ asks 0, hears 0 ]
 unfolding x86_user-specs-Proofs-Unfold-all call_table

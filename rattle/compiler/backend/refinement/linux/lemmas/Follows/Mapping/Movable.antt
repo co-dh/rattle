@@ -8,19 +8,27 @@ from Rattle.linux.specs.Lemmas.Follows.Mapping.Layouts use
     by_cases, contains_is, has_entry, mapped_is_writable, with_reserved
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Updates use lifted
 from Rattle.linux.specs.Lemmas.Follows.Space use
-    AreLeaving, AreMovable, Growth, IsLayout, IsPlainPage, Layout, Loading, Reservations,
-    StackIsFixed, is_fixed, is_read_only, layout_with
+    AreLeaving, AreMovable, Growth, IsCopy, IsLayout, IsPlainPage, Layout, Loading, Reservations,
+    StackIsFixed, any_weakens, is_fixed, is_of_stack, is_read_only, is_unfiled, layout_with,
+    stack_frame_is_fixed
 from RattleLanguage.Bytes use Range, in_range
 from RattleLanguage.Options use is_some
+from RattleLists.Cases use unless_true
 use X86.Base.Table
-from X86.Init use eqBits, eqNat
+from X86.Init use eqBits, eqNat, ◌∈◌
+use X86.Std.List
+use X86User.Linux.Mm.FileMap
 use X86User.Linux.Mm.PageRange
 from X86User.Linux.Mm.Stack use liftStack, setAsideFrames
-from X86User.Linux.State use AllocRequest, MmState, PageRange, VdsoMap
-from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
-from std.List use ◌∷◌
+from X86User.Linux.State use AllocRequest, FileMap, MmState, PageRange, VdsoMap
+from std.Bool use Bool, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option
-from std.Path use ◌∙◌, ◌≡◌
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+pub is_unlisted : {files : List FileMap} {it : FileMap} → files ≡ [] → it ∈ files → ⊥
+is_unlisted {it} none_there listed = elim (subst (λ files. it ∈ files) none_there listed) [ ]
 
 -- Any frame that has become immovable is a new one, from `first` up.
 pub record FixesFrom (first : ℕ) (old new : Layout) : Type 0 where
@@ -30,39 +38,70 @@ pub record FixesFrom (first : ℕ) (old new : Layout) : Type 0 where
       → is_fixed old frame ≡ false
       → first ≤ frame × frame < new.next_frame
   pub stack : StackIsFixed old → StackIsFixed new
+  pub each_of_stack :
+      (frame : ℕ) → is_of_stack new frame ≡ true → is_of_stack old frame ≡ false → first ≤ frame
+  pub keeps : (test : PageRange → Bool)
+      → List.any old.immovable test ≡ true
+      → List.any new.immovable test ≡ true
+  pub same_files : new.files ≡ old.files
 
 pub fixes_none : {old new : Layout}
-    → (new.immovable ≡ old.immovable) × (new.stack_frames ≡ old.stack_frames)
+    → (new.immovable ≡ old.immovable)
+      × (new.stack_frames ≡ old.stack_frames)
+      × (new.files ≡ old.files)
     → old.next_frame ≤ new.next_frame
     → FixesFrom old.next_frame old new
 fixes_none same no_fewer = record {
   is_between = (omega, no_fewer);
   each = λ _ on off. absurd (grind_qf only (on, off, same.0));
   stack = λ was. rw (same.0, same.1) was;
+  each_of_stack = λ _ on off. absurd (grind_qf only (on, off, same.1));
+  keeps = λ _ found. grind_qf only (found, same.0);
+  same_files = same.2;
 }
 
 pub lifting_fixes :
     {old : Layout} {first : ℕ} (vdso : VdsoMap) (wanted : AllocRequest) (mm : MmState)
     → (mm.immovable ≡ old.immovable) × old.next_frame ≤ first × first ≤ mm.nextFrame
-    → mm.initialFrames ∷ mm.stack.frames ≡ old.stack_frames
+    → (mm.initialFrames ∷ mm.stack.frames ≡ old.stack_frames) × (mm.files ≡ old.files)
     → FixesFrom first old (layout_with vdso (lifted wanted mm))
 unfolding liftStack setAsideFrames PageRange.contains
-lifting_fixes _ _ _ facts same = record {
+lifting_fixes {old} vdso wanted mm facts same = record {
   is_between = grind_qf only facts;
   each = λ _ on off. grind_qf only (on, off, facts);
-  stack = λ was frame found. grind_qf only (found, facts.0, rw (← same) at (was frame));
+  stack = λ was frame found.
+      let of_stack : (it : ℕ)
+          → is_of_stack old it ≡ true
+          → is_of_stack (layout_with vdso (lifted wanted mm)) it ≡ true =
+        λ it had. grind_qf only (rw (← same.0) at had) in
+      let kept = λ (had : is_of_stack old frame ≡ true).
+        any_weakens
+          {other = λ frames.
+            PageRange.contains frames frame
+            && is_of_stack (layout_with vdso (lifted wanted mm)) frames.first}
+          old.immovable (λ frames both. grind_qf only (both, of_stack frames.first))
+          (was frame had) in
+      by_cases (is_of_stack old frame) (λ had. grind_qf only (kept had, facts.0))
+        λ off. grind_qf only (found, rw (← same.0) at off);
+  each_of_stack = λ _ on off. grind_qf only (on, rw (← same.0) at off, facts);
+  keeps = λ _ found. grind_qf only (rw (← facts.0) at found);
+  same_files = grind_qf only same.1;
 }
 
-mod _ {loading : Loading} {old new : Layout} {reserved : Reservations} {mapped : ℕ → Bool}
+mod _ {loading : Loading} {old new : Layout} {reserved : Reservations} {mapped loose : ℕ → Bool}
     {has_stack : Bool} {growth : Growth} {stack : Range}
     (layout : IsLayout loading old reserved mapped has_stack growth)
-    (it : AreMovable old reserved mapped has_stack stack) where
+    (loose_is_mapped : (address : ℕ) → loose address ≡ true → mapped address ≡ true)
+    (it : AreMovable old reserved loose has_stack stack) where
   -- It has no page that it neither had nor held.
   pub still_movable : {first : ℕ} (holder : ℕ → Option ℕ) (remaining : ℕ → Bool)
       → FixesFrom first old new
       → ((address : ℕ)
           → remaining address ≡ true
-          → mapped address || is_some (reserved.holder (address / 4096)) ≡ true)
+          → loose address
+              || is_some (reserved.holder (address / 4096))
+                && not (reserved.is_ready (address / 4096))
+            ≡ true)
       → ((page : ℕ) → is_some (holder page) ≡ true → is_some (reserved.holder page) ≡ true)
       → AreMovable new (record reserved { holder = holder }) remaining has_stack stack
   still_movable _ _ fixes fewer_mapped fewer_held = record {
@@ -70,14 +109,36 @@ mod _ {loading : Loading} {old new : Layout} {reserved : Reservations} {mapped :
         λ frame fixed. grind_qf only (fixes.is_between, fixes.each frame fixed, it.are_early frame);
     stack_is_fixed = fixes.stack it.stack_is_fixed;
     each = λ address own.
-        let was : has_stack && mapped address && not (in_range stack address)
+        let was : has_stack && loose address && not (in_range stack address)
               || is_some (reserved.holder (address / 4096))
+                && not (reserved.is_ready (address / 4096))
             ≡ true =
           grind_qf only (own, fewer_mapped address, fewer_held (address / 4096)) in
         let is_old : reserved.frame_of (address / 4096) < reserved.first_spare =
-          grind_qf only (was, layout.present address, layout.held (address / 4096)) in
+          grind_qf only
+            (was, loose_is_mapped address, layout.present address, layout.held (address / 4096)) in
         grind_qf only (it.each address was, is_old, layout.spare_is_early, fixes.is_between,
           fixes.each (reserved.frame_of (address / 4096)));
+    held_off_stack = λ page held.
+        let had = fewer_held page held in
+        let is_old : reserved.frame_of page < reserved.first_spare = (layout.held page had).0.2 in
+        unless_true _ λ on. absurd (
+          grind_qf only (on, it.held_off_stack page had, is_old, layout.spare_is_early,
+            fixes.is_between, fixes.each_of_stack (reserved.frame_of page)));
+    files = λ one listed.
+        let was = it.files one (subst (λ files. one ∈ files) fixes.same_files listed) in
+        record {
+          is_private = was.is_private;
+          has_pages = was.has_pages;
+          are_early = omega (was.are_early, fixes.is_between);
+          off_stack = unless_true _ λ on. absurd (
+              grind_qf only (on, was.off_stack, was.has_pages, was.are_early, fixes.is_between,
+                fixes.each_of_stack one.frame));
+          no_other = λ address own.
+              was.no_other address
+                (grind_qf only (own, fewer_mapped address, fewer_held (address / 4096)));
+        };
+    first_files = λ first. fixes.same_files ∙ it.first_files first;
   }
 
   pub fresh_is_movable : {first : ℕ} (frame : ℕ)
@@ -86,19 +147,47 @@ mod _ {loading : Loading} {old new : Layout} {reserved : Reservations} {mapped :
       → is_fixed new frame ≡ false
   fresh_is_movable frame fixes bounds = grind_qf only (bounds, fixes.each frame, it.are_early frame)
 
+  stack_is_early : (frame : ℕ) → is_of_stack old frame ≡ true → frame < old.next_frame
+  stack_is_early frame found =
+      it.are_early frame (stack_frame_is_fixed old it.stack_is_fixed frame found)
+
   pub reserved_are_movable : (slot : ℕ) (part : PageRange)
       → FixesFrom (old.next_frame + part.count) old new
-      → AreMovable new (with_reserved reserved slot old.next_frame part) mapped has_stack stack
+      → AreMovable new (with_reserved reserved slot old.next_frame part) loose has_stack stack
   reserved_are_movable _ part fixes =
       let kept =
-        still_movable reserved.holder mapped fixes (λ _ found. grind_qf only found)
-          λ _ held. held in
+        still_movable reserved.holder loose fixes (λ _ found. grind_qf only found)
+          λ _ held. grind_qf only held in
       record {
         are_early = kept.are_early;
         stack_is_fixed = kept.stack_is_fixed;
         each = λ address own. grind_qf only (own, kept.each address,
             contains_is part (address / 4096),
             fresh_is_movable (old.next_frame + address / 4096 - part.first) fixes);
+        held_off_stack = λ page held.
+            by_cases (PageRange.contains part page)
+              (λ inside. unless_true _ λ on. absurd (
+                grind_qf only (inside, contains_is part page, on, fixes.is_between,
+                  stack_is_early (old.next_frame + page - part.first),
+                  fixes.each_of_stack (old.next_frame + page - part.first))))
+              λ outside. grind_qf only (outside, kept.held_off_stack page, held);
+        files = λ one listed.
+            let was = kept.files one listed in
+            let is_old =
+              (it.files one (subst (λ files. one ∈ files) fixes.same_files listed)).are_early in
+            record {
+              is_private = was.is_private;
+              has_pages = was.has_pages;
+              are_early = was.are_early;
+              off_stack = was.off_stack;
+              no_other = λ address own.
+                  by_cases (PageRange.contains part (address / 4096))
+                    (λ inside. grind_qf only (inside, contains_is part (address / 4096), is_old,
+                      contains_is (FileMap.frames one)
+                        (old.next_frame + address / 4096 - part.first)))
+                    λ outside. grind_qf only (outside, was.no_other address, own);
+            };
+        first_files = kept.first_files;
       }
 
 pub still_plain : {first : ℕ} {old new : Layout} (page : ℕ)
@@ -111,7 +200,10 @@ still_plain _ fixes same was = record {
   is_there = same ∙ was.is_there;
   is_writable = was.is_writable;
   has_no_guard = was.has_no_guard;
+  is_kept = was.is_kept;
   is_loose = grind_qf only (was.is_loose, fixes.is_between, fixes.each was.entry.frame);
+  shows_no_file =
+      λ it listed. was.shows_no_file it (subst (λ files. it ∈ files) fixes.same_files listed);
 }
 
 -- The change is elsewhere.
@@ -128,13 +220,22 @@ pub still_leaving :
           × (remaining address ≡ true → mapped address ≡ true)
           × (is_some (after.holder (address / 4096)) ≡ true
               → is_some (reserved.holder (address / 4096)) ≡ true))
+    → ((page : ℕ)
+        → is_some (after.holder page) ≡ true
+        → ((is_some (reserved.holder page) ≡ true) × (after.frame_of page ≡ reserved.frame_of page))
+          ⊎ (old.next_frame ≤ after.frame_of page))
     → AreLeaving loading new after remaining has_stack staying
-still_leaving _ _ _ was fixes apart = record {
+unfolding still_plain
+still_leaving _ _ _ was fixes apart holds_new = record {
   each = λ address stays.
       let (left, same, fewer, held) = apart address stays in
-      let (unused, free, claimed, plain) = was.each address left in
+      let (unused, free, claimed, plain, differs) = was.each address left in
       (grind_qf only (unused, fewer), grind_qf only (free, held), claimed,
-        still_plain _ fixes same plain);
+        still_plain _ fixes same plain,
+        λ page is_held. elim (holds_new page is_held) [
+          | inl it ↦ rw it.1 (differs page it.0)
+          | inr is_new ↦ grind_qf only (is_new, plain.is_loose.1)
+        ]);
 }
 
 -- No other mapping, and no call under way, has the page.
@@ -158,5 +259,5 @@ in_reach_is_own {mapped} it gone address found =
           (it.present address (grind_qf only on)).1),
         has_entry it address (grind_qf only on)))
       λ off.
-        let (unused, free, _, plain) = gone.each address (grind_qf only (found, off)) in
+        let (unused, free, _, plain, _) = gone.each address (grind_qf only (found, off)) in
         ((grind_qf only unused, rw (plain.is_there, plain.is_writable), free), rw plain.is_there)

@@ -14,9 +14,10 @@ from RattleInstances.Machine use
     Step, StepBy, calls_platform, cleans_up, moves, pauses, performs, schedules, spawn_fails,
     spawns, wakes_up
 from RattleInstances.Program use Program
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use from_list, overwrite, range, read_number
 from RattleLanguage.Layout.Scalars use is_byte
-from RattleLanguage.MemoryOp use MemoryOp, load, map_pages, store, unmap_pages
+from RattleLanguage.MemoryOp use MemoryOp, expose, load, map_pages, store, unmap_pages
 from RattleLanguage.Options use all, is_some
 from RattleLanguage.Syntax use acquire_release, seq_cst
 from RattleLanguage.Target use Target, signed_word
@@ -27,10 +28,11 @@ from RattleMachine.History use
 from RattleMachine.Machine use State, halted, running, stopped
 from RattleMachine.Thread use Thread
 from RattleMachine.World use
-    RequestChoice, World, access_at, before_seq_cst, fill_buffers, may_write, needs_a_number,
-    perform, perform_atomic, perform_plain, plain_access, reads, send_buffers, skips_nothing_fenced,
-    start_call, written
-from RattleMemory.Memory use MemoryChoice, ThreadId, load_bytes, store_bytes
+    RequestChoice, World, access_at, before_seq_cst, fill_buffers, map_file, may_write,
+    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, send_buffers,
+    skips_nothing_fenced, start_call, written
+from RattleMemory.Memory use
+    MemoryChoice, ThreadId, block_id, load_bytes, maps_file, mark_file, store_bytes
 from RattleMemory.Proofs.Memory use IfDone
 from RattleMemory.Result use
     Result, assume, assumed, done, impossible, require, required, undefined, ◌>>=◌
@@ -78,6 +80,13 @@ either_way :
     → Ensures (elim found as (λ _. Result B) [ none ↦ if_none | some a ↦ if_some a ]) P
 either_way none _ _ holds _ = holds
 either_way (some a) _ _ _ holds = holds a
+
+if_either : {A : Type 0} {P : A → Type 0} (test : Bool) {one other : Result A}
+    → Ensures one P
+    → Ensures other P
+    → Ensures (cond test one other) P
+if_either true holds _ = holds
+if_either false _ holds = holds
 
 if_done : {A : Type 0} (P : A → Type 0) (result : Result A) (a : A)
     → result ≡ done a
@@ -180,6 +189,25 @@ mod _ (n : ℕ) (target : Target) (me : ThreadId) where
               tt world long)
             λ stored still. fill_grows rest (drop 1 received) stored.1 still
 
+  map_grows : (received : List (List ℕ)) (result : ℤ) (world : World)
+      → IsLongIn world
+      → Ensures (map_file target me received result world) IsLongIn
+  map_grows [] _ _ long = record { holds = long }
+  map_grows [ numbers ] (pos address) world long =
+      let bytes = map (λ it. byte it no_provenance) numbers in
+      let size = length bytes in
+      past (assume (all is_byte bytes)) _ λ _.
+        chain _ (plain_grows (map_pages size) (some address) world long) λ mapped once.
+          past (assumed mapped.0) _ λ start.
+            chain _ (plain_grows (store start size 1 (from_list bytes)) tt mapped.1 once)
+              λ stored twice.
+                let marked = λ (it : Unit {0} × World).
+                  done (record it.1 { memory = mark_file (block_id start) it.1.memory }) in
+                chain marked (plain_grows (expose start) tt stored.1 twice)
+                  λ _ it. record { holds = it }
+  map_grows [ _ ] (negsuc _) _ _ = record { holds = tt }
+  map_grows (_ ∷ _ ∷ _) _ _ _ = record { holds = tt }
+
   perform_grows : (request : Request) (choice : RequestChoice request) (world : World)
       → IsLong n world.history
       → Ensures (perform target me request choice world) (Keeps n)
@@ -191,12 +219,13 @@ mod _ (n : ℕ) (target : Target) (me : ThreadId) where
         λ after it. record { holds = it }
   perform_grows (remap_pages _ _ _) none _ long = record { holds = long }
   perform_grows (remap_pages pointer size new_size) (some address) world long =
-      chain _ (plain_grows (load pointer size 1) tt world long) λ loaded once.
-        chain _ (plain_grows (unmap_pages pointer size) tt loaded.1 once) λ freed twice.
-          chain _ (plain_grows (map_pages new_size) (some address) freed.1 twice) λ mapped thrice.
-            past (assumed mapped.0) _ λ moved.
-              chain _ (plain_grows (store moved new_size 1 loaded.0) tt mapped.1 thrice)
-                λ _ it. record { holds = it }
+      past (require (not (maps_file world.memory pointer))) _ λ _.
+        chain _ (plain_grows (load pointer size 1) tt world long) λ loaded once.
+          chain _ (plain_grows (unmap_pages pointer size) tt loaded.1 once) λ freed twice.
+            chain _ (plain_grows (map_pages new_size) (some address) freed.1 twice) λ mapped thrice.
+              past (assumed mapped.0) _ λ moved.
+                chain _ (plain_grows (store moved new_size 1 loaded.0) tt mapped.1 thrice)
+                  λ _ it. record { holds = it }
   perform_grows (find_thread_local id size align) address world long =
       past (own_copy target me id size align address world.memory) _ λ a. record { holds = long }
   perform_grows fence _ _ long = record { holds = long }
@@ -210,13 +239,16 @@ mod _ (n : ℕ) (target : Target) (me : ThreadId) where
                 chain _ (record_grows new world.history long) λ after it. record { holds = it }
   perform_grows (wake _ _) _ _ long = record { holds = long }
   perform_grows (await_reply it) (received, result) world long =
-      chain _ (fill_grows it.filled received world long) λ _ still.
-        past
-          (assume (
-            fits (signed_word target) result
-            && it.row.allows world.trace
-                (record { request = it.request; received = received; result = result })))
-          _ λ _. record { holds = still }
+      chain _
+        (if_either (it.row.maps && eqb (length it.filled) 0) (map_grows received result world long)
+          (fill_grows it.filled received world long))
+        λ _ still.
+          past
+            (assume (
+              fits (signed_word target) result
+              && it.row.allows world.trace
+                  (record { request = it.request; received = received; result = result })))
+            _ λ _. record { holds = still }
 
   call_grows :
       (found : Option SystemCall) (name : String) (operands : List Value) (junk : ℕ → ℕ)

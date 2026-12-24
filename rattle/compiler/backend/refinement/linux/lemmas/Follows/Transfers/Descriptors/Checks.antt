@@ -18,7 +18,7 @@ from Rattle.linux.specs.Lemmas.Follows.Transfers.Usual use
     IsSilent, chooses, drains, is_abandoned, modifies, notifies, stores
 from Rattle.linux.specs.Lemmas.Follows.Waiters use
     ShowsWaiters, awaits_reply, is_waiting, still_shows_waiters
-from Rattle.linux.specs.Observe use LinuxEvent, add_event
+from Rattle.linux.specs.Observe use LinuxEvent, add_event, show_event, shown_in
 from Rattle.x86_processor.specs.Instruction use Registers
 from RattleDenotation.Platform use Event
 from RattleLanguage.Options use is_some
@@ -40,11 +40,11 @@ from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
 mod Checks (setup : Setup) (slot : ℕ) where
 
 abbrev pub trace_of : List LinuxEvent → List Event
-trace_of = foldl add_event []
+trace_of events = (shown_in events).trace
 
 pub with_last : (events : List LinuxEvent) (last : LinuxEvent)
-    → add_event (trace_of events) last ≡ trace_of (events ++ [ last ])
-with_last events last = sym (foldl-append add_event [] events [ last ])
+    → add_event (shown_in events).opened (trace_of events) last ≡ trace_of (events ++ [ last ])
+with_last events last = ap (λ it. it.trace) (sym (foldl-append show_event _ events [ last ]))
 
 -- ## One step
 
@@ -89,7 +89,7 @@ shows_if_idle {local} {now} scene waiters knows =
         | in_kernel _ (waits _ _ _) (asleep _) ↦ λ _. refl
         | _ ↦ λ never. absurd (false≢true never)
       ] in
-    (λ i. is_waiting (scene.seating.own_seat slot local.id knows.seat i) (sym scene.trace i))
+    (λ i. is_waiting (scene.seating.own_seat slot local.id knows.seat i) (sym scene.trace i).trace)
     ∙ waiters.each local.id
     ∙ elim knows.task [
       | inl same ↦ ap (awaits_reply {processor = processor_of setup}) same
@@ -129,13 +129,14 @@ recount {now} {old} {new} {events} it before after scene unseen counts =
       table =
           transport
             (λ i.
-              Counts setup.inherited slot now.kernel.current new.current (sym scene.trace i)
-                (sym it.moves.is_scene.trace i) before after)
+              Counts setup.inherited slot now.kernel.current new.current (sym scene.trace i).trace
+                (sym it.moves.is_scene.trace i).trace before after)
             counts;
       opens =
           opens_alike setup.loading (layout_of now.kernel) (layout_of old) (layout_of new)
             unseen.same_pages it.opens;
       keeps_window = it.keeps_window;
+      keeps_opened = it.keeps_opened;
       guards = it.guards;
     }
 
@@ -213,7 +214,19 @@ mod _ (duty : Duty) (is_fine : is_checked duty ≡ true) (stay : Stay setup)
   checks_silent chooses _ _ next h = λ it ok. next it stay is_unchecked (λ was. was) (h it ok)
   checks_silent modifies First Second next h = λ now sees.
       checks_quietly (First now.kernel) (Second now.kernel) sees refl (next now.kernel) (h now)
-  checks_silent stores _ _ next h = (h.0, h.1, next tt _ is_unchecked (λ was. was) h.2)
+  checks_silent stores _ _ next h = elim h [
+    | inl it ↦ inl (it.0, it.1, next tt _ is_unchecked (λ was. was) it.2)
+    | inr it ↦ inr (record {
+      pages = it.pages;
+      filling = it.filling;
+      opening = it.opening;
+      is_held = it.is_held;
+      no_pins = it.no_pins;
+      is_asking = it.is_asking;
+      inside = it.inside;
+      next = next tt _ is_unchecked (λ was. was) it.next;
+    })
+  ]
   checks_silent drains _ _ next h = next tt _ is_unchecked (λ was. was) h
   checks_silent notifies First Second next h = λ now sees.
       checks_quietly (First tt) (Second tt) sees

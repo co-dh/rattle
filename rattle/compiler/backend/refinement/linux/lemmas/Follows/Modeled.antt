@@ -3,16 +3,18 @@
 
 -- The model describes every state that is tied, and both machines look the same there.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.x86_processor.specs.Lemmas.User.Memory use none_is_filled_at
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.linux.specs.Executable use Subscription, hear, outside, will_reply
 from Rattle.linux.specs.Lemmas.Follows.Buffers use
     guards_for_write, thread_fills, waits_on_present, waits_on_word
 from Rattle.linux.specs.Lemmas.Follows.Calls use Never
+from Rattle.linux.specs.Lemmas.Follows.Filling use IsHidden, filled_is_hidden
 from Rattle.linux.specs.Lemmas.Follows.Follows use
     Folds, Guards, IsPending, Stay, asked_by, is_steady
 from Rattle.linux.specs.Lemmas.Follows.Frame use
-    all_sound, all_unfiltered, all_waiters, being_filled, has_bytes, reach_has_pages, real_of,
-    sees_itself
+    all_sound, all_unfiltered, all_waiters, being_filled, has_bytes, hidden_is_at, reach_has_pages,
+    real_of, sees_itself
 from Rattle.linux.specs.Lemmas.Follows.Promises use may_come
 from Rattle.linux.specs.Lemmas.Follows.Relation use
     AllSound, InKernel, IsInside, IsThread, IsUser, Purpose, RealThread, Returning, StaysSound,
@@ -116,7 +118,9 @@ mod _ {setup : Setup} where
         → (it.loc ≡ places (pages_in now) (toNat it.buffer.start) it.buffer.size)
           × Guards setup (now.process.tasks id) it.buffer
           × UsesSoundly now id it.buffer
-    pub ranges : (buffer : Buffer) → buffer ∈ KernelProg.ranges rest → UsesSoundly now id buffer
+    pub ranges : (buffer : Buffer)
+        → buffer ∈ KernelProg.ranges rest
+        → UsesSoundly now id buffer ⊎ IsHidden now slot buffer
     pub waits : Waits now id rest
 
 pending_is_awake : {processor : Processor} (task : Task processor)
@@ -141,35 +145,39 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) {now : Scene setup}
               (in_range_of _ _ _ low high)));
   }
 
-  only_range : (buffer : Buffer)
-      → UsesSoundly now stay.local.id buffer
-      → (other : Buffer) → other ∈ [ buffer ]
-      → UsesSoundly now stay.local.id other
-  only_range _ holds _ member =
-      subst (UsesSoundly now stay.local.id) (sym (mem_singleton member)) holds
+  abbrev MayUse : Buffer → Type 0
+  MayUse buffer = UsesSoundly now stay.local.id buffer ⊎ IsHidden now slot buffer
+
+  only_range :
+      (buffer : Buffer) → MayUse buffer → (other : Buffer) → other ∈ [ buffer ] → MayUse other
+  only_range _ holds _ member = subst MayUse (sym (mem_singleton member)) holds
 
   ranges_are_sound : (Returns : UserRegs → Stay setup → Type 0) (rest : M UserRegs)
       → Folds slot Returns Never rest stay
       → (buffer : Buffer) → buffer ∈ KernelProg.ranges rest
-      → UsesSoundly now stay.local.id buffer
+      → MayUse buffer
   unfolding KernelProg.ranges KernelReq-ranges
   ranges_are_sound _ (ask (KernelReq.pinRead buffer) _) follows =
-      only_range buffer (guarded_is_sound buffer follows.0)
+      only_range buffer (inl (guarded_is_sound buffer follows.0))
   ranges_are_sound _ (ask (KernelReq.pin buffer) _) follows =
-      only_range buffer (guarded_is_sound buffer follows.0)
+      only_range buffer (inl (guarded_is_sound buffer follows.0))
   ranges_are_sound _ (ask (KernelReq.pinLoose buffer) _) follows =
-      only_range buffer (guarded_is_sound buffer follows.0)
+      only_range buffer (inl (guarded_is_sound buffer follows.0))
   ranges_are_sound _ (ask (KernelReq.store start bytes) _) follows =
-      only_range _ (guarded_is_sound (Buffer-forStore start bytes) follows.0)
+      only_range (Buffer-forStore start bytes) (elim follows [
+        | inl it ↦ inl (guarded_is_sound (Buffer-forStore start bytes) it.0)
+        | inr it ↦ inr (filled_is_hidden sees.scene sees.knows it)
+      ])
   ranges_are_sound _ (ask (KernelReq.load start _) _) follows =
-      only_range (Buffer-word32 start AccessKind.read) (record {
-        rights = waits_on_present sees (toNat start) follows.1;
-        each = λ address low high.
-            ((sees.sound stay.local.id).futex address
-                (waits_on_word sees (toNat start) follows.1 address low high),
-              λ never.
-                absurd (false≢true (ap (λ (kind : AccessKind). kind == AccessKind.write) never)));
-      })
+      only_range (Buffer-word32 start AccessKind.read) (
+        inl (record {
+          rights = waits_on_present sees (toNat start) follows.1;
+          each = λ address low high.
+              ((sees.sound stay.local.id).futex address
+                  (waits_on_word sees (toNat start) follows.1 address low high),
+                λ never.
+                  absurd (false≢true (ap (λ (kind : AccessKind). kind == AccessKind.write) never)));
+        }))
   ranges_are_sound _ (ask (KernelReq.rmw _ _) _) never = absurd never
   ranges_are_sound _ _ _ = λ _ member. elim member [ ]
 
@@ -206,7 +214,7 @@ mod _ {setup : Setup} {now : Scene setup} (scene : IsScene now) (safe : StaysSou
       → (Sees slot stay.local now
           → ((buffer : Buffer)
               → buffer ∈ KernelProg.ranges rest
-              → UsesSoundly now stay.local.id buffer)
+              → UsesSoundly now stay.local.id buffer ⊎ IsHidden now slot buffer)
             × Waits now stay.local.id rest)
       → IsWorking now slot pins rest
   from_inside {stay} inside _ more =
@@ -380,9 +388,10 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
     all_accessible rest it =
         let first =
           all_of_forall (λ buffer. Buffer-accessible buffer the_space) (KernelProg.ranges rest)
-            λ buffer member.
-              (buffer_is_placed (reach_has_pages tied.scene) buffer
-                (it.ranges buffer member).rights).1 in
+            λ buffer member. elim (it.ranges buffer member) [
+              | inl uses ↦ (buffer_is_placed (reach_has_pages tied.scene) buffer uses.rights).1
+              | inr hidden ↦ (hidden_is_at hidden).1
+            ] in
         λ i. first i && pins_are_intact it i
 
     kernel_is_modeled : (rest : M UserRegs)
@@ -414,15 +423,16 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
     abbrev IsCalm : Contents → AccessKind → ℕ → Type 0
     IsCalm seen kind it =
         (id : ThreadId) × (now.seats slot ≡ some id)
-        × (address : ℕ) × (place_of (pages_in now) address ≡ it)
-        × (((pages_in now).is_present address ≡ true)
-            × ((other : ThreadId)
-                → is_being_filled (now.process.tasks other) address ≡ true
-                → (pages_in now).is_writable address ≡ true
-                → other ≡ id)
-            × (kind ≡ AccessKind.write
-                → seen ≡ Memory.view memory (Agent.processor slot)
-                → MayWrite (host_of setup) now.process id address))
+        × (((address : ℕ) × (place_of (pages_in now) address ≡ it)
+              × (((pages_in now).is_present address ≡ true)
+                  × ((other : ThreadId)
+                      → is_being_filled (now.process.tasks other) address ≡ true
+                      → (pages_in now).is_writable address ≡ true
+                      → other ≡ id)
+                  × (kind ≡ AccessKind.write
+                      → seen ≡ Memory.view memory (Agent.processor slot)
+                      → MayWrite (host_of setup) now.process id address)))
+            ⊎ ((pages_in now).aside.filler (it / 4096) ≡ some slot))
 
     user_is_calm : (thread : RealThread)
         → IsUser now slot thread has_retired
@@ -432,7 +442,7 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
         let found =
           uses_soundly (user_is_tied tied safe slot id knows.seat) thread
             (in_user_now tied safe slot id task knows mode) the_space seen kind it member in
-        (id, knows.seat, found.0, found.1, found.2)
+        (id, knows.seat, inl (found.0, found.1, found.2))
 
     updates_nothing : (pins : Pins) (rest : M UserRegs)
         → IsWorking now slot pins rest
@@ -460,24 +470,36 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
         let (listed, same_kind) = mem_filter (λ (x : Pin). x.buffer.kind == kind) all chosen in
         let IsPlaced = λ (x : Pin).
           (x.loc ≡ places (pages_in now) (toNat x.buffer.start) x.buffer.size)
-          × UsesSoundly now work.id x.buffer in
+          × (UsesSoundly now work.id x.buffer ⊎ IsHidden now slot x.buffer) in
         let placed : IsPlaced one = elim (mem_append next _ listed) [
           | inl soon ↦
               let (buffer, used, same) =
                 mem_map (λ buffer. Buffer-pin buffer the_space) (KernelProg-uses rest) soon in
               let uses = work.ranges buffer (used_is_ranged rest buffer used) in
-              subst IsPlaced same
-                ((buffer_is_placed (reach_has_pages tied.scene) buffer uses.rights).0, uses)
+              subst IsPlaced same (elim uses [
+                | inl sound ↦
+                    ((buffer_is_placed (reach_has_pages tied.scene) buffer sound.rights).0,
+                      inl sound)
+                | inr hidden ↦ ((hidden_is_at hidden).0, inr hidden)
+              ])
           | inr counted ↦
-              let held = work.held one (mem_filter counts pins.held counted).0 in (held.0, held.2)
+              let held = work.held one (mem_filter counts pins.held counted).0 in
+              (held.0, inl held.2)
         ] in
         let (address, same, low, high) =
           place_is_listed (pages_in now) (toNat one.buffer.start) one.buffer.size it
             (subst (λ items. it ∈ items) placed.0 inside) in
-        let (reads, writes) = placed.1.each address low high in
-        (work.id, work.seat, address, same, (reads.is_mapped,
-          λ other filled _. reads.no_race other filled,
-          λ is_write _. writes (eqAccessKind.eq_of_beq _ _ same_kind ∙ is_write)))
+        elim placed.1 [
+          | inl sound ↦
+              let (reads, writes) = sound.each address low high in
+              (work.id, work.seat,
+                inl (address, same, (reads.is_mapped, λ other filled _. reads.no_race other filled,
+                  λ is_write _. writes (eqAccessKind.eq_of_beq _ _ same_kind ∙ is_write))))
+          | inr hidden ↦
+              let frame : it / 4096 ≡ (pages_in now).frame_of (address / 4096) = omega same in
+              (work.id, work.seat,
+                inr (ap (pages_in now).aside.filler frame ∙ hidden.filler address low high))
+        ]
 
     each_is_calm : (thread : RealThread)
         → IsThread now slot thread has_retired
@@ -501,8 +523,9 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
         let reads =
           (sound local.id).pins address
             (filled_is_pinned (now.process.tasks local.id) address really) in
-        (local.id, knows.seat, address, same, (reads.is_mapped,
-          λ other fills _. reads.no_race other fills, λ _ _. (sound local.id).fills address really))
+        (local.id, knows.seat,
+          inl (address, same, (reads.is_mapped, λ other fills _. reads.no_race other fills,
+            λ _ _. (sound local.id).fills address really)))
 
     -- A thread that can't run isn't there, or may stay as it is in a process that isn't ending.
     pub when_blocked : (may_hang : HangingCalls) (thread : RealThread)
@@ -604,7 +627,11 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
             ⊎ ((kind ≡ AccessKind.write) × (seen ≡ their_view))
           → (it : ℕ) → it ∈ one.loc
           → ¬ (IsCalm other (retired other) seen kind it)
-      misses _ _ why it mine (id, seated, used, there, calmly) =
+      misses _ _ _ it mine (_, _, inr hidden) =
+          let (address, here, low, high) = listed it mine in
+          none_is_filled_at (scene_has_pages tied.scene).are_valid address it
+            (present address low high) here hidden
+      misses _ _ why it mine (id, seated, inl (used, there, calmly)) =
           let (address, here, low, high) = listed it mine in
           let same =
             (scene_has_pages tied.scene).are_valid.has_no_aliases address used
@@ -702,7 +729,7 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
   pub tied_is_loose : (slot : ℕ) → IsLoose (switchTo slot now.kernel)
   unfolding seenBy
   tied_is_loose slot =
-      let it = tied.scene.plain.9 in
+      let it = tied.scene.plain.8 in
       subst IsLoose (sym λ i. (sees_itself threads memory tied.scene slot i).kernel) (record {
         gives_any_fd = it.0;
         has_no_fd_limit = λ i. (tied.table.has_table i).1;
@@ -779,7 +806,7 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
             cond test (status_of none (List.all threads (Real.is_stuck now.kernel)))
               Status.crashed))
           (sym λ i. tied.scene.ordinary i && tied.scene.ledger.are_plain i) (has_status _ refl);
-    trace = tied.scene.trace;
+    trace = ap (λ it. it.trace) tied.scene.trace;
     asked = elim [
       | mapped_bytes ↦ tied.scene.ledger.bytes
       | unmappings ↦ tied.scene.ledger.unmaps

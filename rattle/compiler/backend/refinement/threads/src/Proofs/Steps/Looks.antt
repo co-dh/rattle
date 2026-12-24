@@ -138,7 +138,8 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
   living_is_awake (executing _ _) it _ _ _ = it.awake
   living_is_awake (in_kernel _ _ entered) it _ _ _ = it.awake
   living_is_awake (in_kernel _ _ working) (inl it) _ _ _ = it.2.awake
-  living_is_awake (in_kernel _ _ working) (inr it) _ _ _ = it.4
+  living_is_awake (in_kernel _ _ working) (inr (inl it)) _ _ _ = it.4
+  living_is_awake (in_kernel _ _ working) (inr (inr it)) _ _ _ = it.awake
   living_is_awake (in_kernel _ _ (holding _)) it _ _ _ = it.2.awake
   living_is_awake (in_kernel _ _ (asking _)) it _ _ _ = it.awake
   living_is_awake (in_kernel _ _ (copying _ _)) it _ _ _ = it.awake

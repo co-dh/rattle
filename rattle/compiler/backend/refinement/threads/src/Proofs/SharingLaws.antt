@@ -18,6 +18,7 @@ from RattleFunction.Operations use
 from RattleFunction.Processor use
     Access, Processor, Rights, atomic, in_cache, plain, reads, updates, writes
 from RattleFunction.Simulation use HoldsTables, TablesGrow, is_cache_word
+from RattleIntegers.Integer use pos
 from RattleLanguage.Bytes use Bytes, Range, end_of, in_range, range
 from RattleLanguage.MemoryOp use
     MemoryAnswer, MemoryOp, find_exposed, free_thread_local, load, map_pages, unmap_pages
@@ -30,8 +31,10 @@ use RattleMachine.History
 from RattleMachine.History use Message, after_wake, learn
 from RattleMachine.Thread use Caller, Computation
 from RattleMachine.World use
-    RequestChoice, Sleeper, World, fill_buffers, perform, perform_plain, plain_access, send_buffers
-from RattleMemory.Memory use Memory, MemoryChoice, ThreadId, new_block, pages, pointer_into
+    RequestChoice, Sleeper, World, fill_buffers, map_file, perform, perform_plain, plain_access,
+    send_buffers
+from RattleMemory.Memory use
+    BlockKind, Memory, MemoryChoice, ThreadId, is_pages, new_block, pages, pointer_into
 from RattleMemory.Result use done, impossible, undefined
 from RattleMemory.ThreadLocals use cleanup
 from RattleThreads.Buffers use
@@ -41,7 +44,7 @@ from RattleThreads.Build use
     ArePages, Build, IsSlotValue, Region, in_slots, kept_at, pages_under, region_in, setting_of,
     slot_at, slot_value
 from RattleThreads.Kernel use bytes_in, filled_with, fits_buffers, in_ranges, whole_pages
-from RattleThreads.Machine use word_at
+from RattleThreads.Machine use with_bytes, word_at
 from RattleThreads.Proofs.Foresight use IsFirstDue, Retags, Tag, Tags
 from RattleThreads.Proofs.Forward use IsRecent
 from RattleThreads.Proofs.Protocol use
@@ -71,6 +74,7 @@ pub record Whole (processor : Processor) : Type 0 where
   pub real : Buffered
   pub tags : Tags
   pub mapped : (address : ℕ) → Bool
+  pub filed : (address : ℕ) → Bool  -- in pages of a file, if it is mapped
   pub tables : processor.Tables
   pub kept : (index : ℕ) → Bool  -- whether a region waits in that slot
 
@@ -88,11 +92,13 @@ HasTouched memory touched address =
 -- The thread has written all of this mapping, and hasn't synchronized since.
 pub record HoldsMapping {processor : Processor} (own : Local processor) (block : BlockId)
     (part : Range) : Type 0 where
+  pub kind : BlockKind
+  pub is_kind : is_pages kind ≡ true
   pub contents : ℕ → Byte
   pub is_exposed : Bool
   pub has_block :
       get_elem? own.memory block
-      ≡ some (record (new_block pages part contents) { exposed = is_exposed })
+      ≡ some (record (new_block kind part contents) { exposed = is_exposed })
   pub is_low : 0 < part.start × part.start < 2 ^ 63
   pub is_aligned : part.start % 4096 ≡ 0
   pub has_written : (address : ℕ)
@@ -167,6 +173,7 @@ mod _ {processor : Processor} (build : Build processor) where
   abbrev pub with_pages : Whole processor → Range → Whole processor
   with_pages whole part = record whole {
     mapped = λ address. in_range (whole_pages part) address || whole.mapped address;
+    filed = λ address. not (in_range (whole_pages part) address) && whole.filed address;
     real.ram = λ address. cond (in_range (whole_pages part) address) 0 (whole.real.ram address);
   }
 
@@ -174,7 +181,16 @@ mod _ {processor : Processor} (build : Build processor) where
   with_moved_pages whole old new = record whole {
     mapped = λ address.
         in_range (whole_pages new) address || without_pages true old whole.mapped address;
+    filed = λ address. not (in_range (whole_pages new) address) && whole.filed address;
     real = moved_memory (whole_pages old) (whole_pages new) whole.real;
+  }
+
+  -- The pages show with these bytes in them.
+  abbrev pub with_file : Whole processor → Range → (contents : ℕ → ℕ) → Whole processor
+  with_file whole part contents = record whole {
+    mapped = λ address. in_range (whole_pages part) address || whole.mapped address;
+    filed = λ address. in_range (whole_pages part) address || whole.filed address;
+    real.ram = with_bytes (whole_pages part) contents whole.real.ram;
   }
 
   abbrev pub AreFreePages : Whole processor → Range → Type 0
@@ -302,6 +318,7 @@ mod _ {processor : Processor} (build : Build processor) (Shared : Whole processo
     pub rights_are_delivered : (address : ℕ)
         → lets_read (rights_of build id own) address ≡ true
         → NoOtherGot build whole id address
+    pub got_is_mapped : (address : ℕ) → HasGot own address → whole.mapped address ≡ true
     pub spare_is_delivered : (part : Reserve) (address : ℕ)
         → own.spare ≡ some part
         → in_range (whole_pages part.pages) address ≡ true
@@ -556,6 +573,24 @@ mod _ {processor : Processor} (build : Build processor) (Shared : Whole processo
               (record (with_pages build whole (range start (max 1 size))) { world = world })
               id own block
               (range start size)
+    pub on_file : (bytes : List ℕ) (start : ℕ) (contents : ℕ → ℕ)
+        → 0 < length bytes
+        → ((address : ℕ) → contents address < 256)
+        → bytes_in contents start (length bytes) ≡ bytes
+        → ¬ (map_file x86_64 id [ bytes ] (pos start) whole.world ≡ undefined)
+        → AreFreePages build whole (range start (length bytes))
+        → (block : BlockId) × (world : World) × (map_file x86_64 id
+              [ bytes ]
+              (pos start)
+              whole.world
+            ≡ done world)
+          × (world.sleepers ≡ whole.world.sleepers)
+          × OnceMapped
+              (record (with_file build whole (range start (length bytes)) contents) {
+                world = world;
+              })
+              id own block
+              (range start (length bytes))
     pub unmaps_pages : (pointer : Pointer) (size : ℕ)
         → IsDefined build whole id (plain (unmap_pages pointer size))
         → pointer.address % 4096 ≡ 0
@@ -563,7 +598,7 @@ mod _ {processor : Processor} (build : Build processor) (Shared : Whole processo
         → IsDefined build whole id (plain (unmap_pages pointer size))
         → ((address : ℕ)
             → in_range (whole_pages (range pointer.address size)) address ≡ true
-            → whole.mapped address ≡ true)
+            → (whole.mapped address ≡ true) × (262144 ≤ size → whole.filed address ≡ false))
           × ((removes : Bool)
               → (0 < size → whole.real.buffers id ≡ [])
               → (world : World) × Performs build whole id
@@ -582,7 +617,9 @@ mod _ {processor : Processor} (build : Build processor) (Shared : Whole processo
         → let old = whole_pages (range pointer.address size) in
           ((address : ℕ)
             → in_range old address ≡ true
-            → (whole.mapped address ≡ true) × WritesAlone build whole id address)
+            → (whole.mapped address ≡ true)
+              × (whole.filed address ≡ false)
+              × WritesAlone build whole id address)
           × (pointer.address < end_of own.region.stack
               → (above : ℕ) × end_of old ≤ above
                 × (build.host.is_loaded above || whole.mapped above ≡ true))

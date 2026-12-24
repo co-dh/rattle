@@ -123,6 +123,7 @@ mod _ {processor : Processor} (build : Build processor) (g : Global processor) (
               ∙ waiting);
       real_bytes = it.real_bytes;
       held_writable = core.held_writable;
+      files = core.files;
       unborn = core.unborn;
     }
       where

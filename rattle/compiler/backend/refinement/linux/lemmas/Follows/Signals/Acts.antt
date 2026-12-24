@@ -148,7 +148,7 @@ mod _ {old new : Subscription} (earlier : IsEarlier old new) (group : ProcessSta
 mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : Scene setup}
     {retired : ℕ → Bool} (tied : Tied threads memory now retired) (safe : StaysSound now) where
   no_shift : (slot : ℕ) → Shifts slot now now
-  no_shift = memory_shifts tied.scene safe now.process.memory stays
+  no_shift = memory_shifts tied.scene safe now.process.memory tied.scene stays
 
   pub hears_first : (event : LinuxEvent)
       → Tied threads memory (record now { world = hear now.world event }) retired
