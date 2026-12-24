@@ -268,7 +268,7 @@ by_its_number registers _ service = subst λ own.
     ≡ some service
 
 abbrev pub IsCallOf : (args : List U64) → Service → Sysno → Type 0
-IsCallOf _ (maps _) call = call ≡ Sysno.mmap
+IsCallOf args (maps _) call = (call ≡ Sysno.mmap) × (are_map_flags (argNat args 3) ≡ true)
 IsCallOf _ (unmaps _) call = call ≡ Sysno.munmap
 IsCallOf _ (remaps _ _) call = call ≡ Sysno.mremap
 IsCallOf args (advises _) call = (call ≡ Sysno.madvise) × (is_page_advice (argNat args 2) ≡ true)

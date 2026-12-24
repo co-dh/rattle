@@ -272,7 +272,10 @@ names_mapping {registers} {context} service is_context found seen =
           subst (λ it. IsCallOf (syscallArgs context) (found_in seen it) Sysno.mmap) same
             (rw kind refl, grind_qf only (file, fit))
       | inr it ↦
-          subst (λ it. IsCallOf (syscallArgs context) (found_in seen it) Sysno.mmap) it.1 refl
+          let kind : toNat (Table.get context.gpr r10) ≡ register registers r10 =
+            ap (toNat {n = 64}) (is_context.same_gpr r10 cc cc) in
+          subst (λ it. IsCallOf (syscallArgs context) (found_in seen it) Sysno.mmap) it.1
+            (refl, rw kind (grind_qf only it.0))
     ]
 
 mod _ (context : UserRegs) where
