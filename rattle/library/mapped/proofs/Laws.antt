@@ -1,0 +1,111 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What owning or sharing a `Mapping` gives.
+mod Laws {𝓁} where
+from Prim.Native.Nat use ◌*◌
+from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use
+    Means, look_at, owned_in, owned_out, without_parameters
+from Rattle.mapped.specs.Mapping {𝓁} use IsMapped, definition, start_of, words_at
+use Rattle.mapped.types {𝓁} as types
+from RattleAssertions.Assertion {𝓁} use Assertion, Resources, ◌∗◌, ◌⊢◌
+from RattleDescriptions.DataType {𝓁} use fixed_in
+from RattleDescriptions.Derived {𝓁} use arguments_of
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Pointer, Value
+from RattleMemory.Memory use file_pages
+from RattleOwnership.Alive {𝓁} use alive
+from RattleOwnership.Atom {𝓁} use has_allocation
+from RattleOwnership.Formula {𝓁} use fatom, fown, fpoints, ◌⋆◌
+from RattleOwnership.Formula.Forms {𝓁} use flent_place
+from RattleOwnership.Lifetime use Lifetime, ◌⊑◌
+from RattleOwnership.Meaning {𝓁} use mean, own, shared
+from RattleOwnership.Model use Model
+from RattleOwnership.Name {𝓁} use Name, concrete_of, item
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Stored.Setting {𝓁} use Defines
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Tokens use Token
+from RattleOwnership.Values use slice_length
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Laws {𝓁} use points_place
+from RattleSep.Script {𝓁} use both_twice
+from RattleSpecs.Proofs.SepAssertion {𝓁} use
+    assoc, assoc', comm, forget, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, for_each_beside, give
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleTypes.Builtin.Shared {𝓁} use
+    both_included, freeze_bytes, lent_place, place_lent, read_close, read_open
+from RattleTypes.Rules.Borrows {𝓁} use
+    borrow_close, borrow_iff, borrow_open, borrow_split, fractured_included, fractured_twice
+from RattleTypes.Rules.Ownership {𝓁} use share, shared_included, shared_twice
+from RattleAssertions.Shares use whole
+from std.List use [], ◌∷◌
+
+abbrev pub Mapping : Name
+Mapping = types.Mapping-name
+
+abbrev pub self : Concrete
+self = concrete_of Mapping
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  abbrev pub mapping_at : Model → Value → Assertion
+  mapping_at m v = mean ((definition self).owned m v)
+
+  abbrev pub mapping_lent : Lifetime → Model → Pointer → Assertion
+  mapping_lent κ m p = mean ((definition self).lent κ m p)
+
+  mod _ (defined : Defines types.Mapping-head.id λ a. definition (fixed_in a).self) where
+    abbrev means : Means types.Mapping-head.id (arguments_of Mapping) (definition self)
+    means = without_parameters types.Mapping-head definition defined
+
+    pub mapping_out : (m : Model) (v : Value) → own Mapping m v ⊢ mapping_at m v
+    mapping_out = owned_out means self
+
+    -- Neither half has a definition that is stored.
+    pub mapping_in : (m : Model) (v : Value) → mapping_at m v ⊢ own Mapping m v
+    mapping_in = owned_in means self
+
+    pub look_mapping : {κ : Lifetime} (τ : Token) (m : Model) (p : Pointer)
+        → τ.lifetime ⊑ κ
+        → shared Mapping κ m p ∗ alive τ ⇛ mapping_lent κ m p ∗ alive τ
+    look_mapping {κ} τ m p lasts = look_at means self τ m p _ lasts λ b β below. record {
+      begins = λ r W σ lasts _. by do
+        let It = item self types.Mapping-head.id b
+        begin [ "both" ]
+        update [ "both" ] [ "all" ] (freeze_bytes W σ It r m p lasts)
+        v ← obtain "all" itself
+        typed ← obtain "all" itself
+        have [ "all" ] [ "bytes", "copy", "borrow", "alive" ]
+            (mono (fractured_twice _ _) itself ⨾ assoc _ _ _)
+        update [ "copy", "alive" ] [ "copy" ] (read_open W σ self p v lasts)
+        q ← obtain "copy" itself
+        is_place ← learn [ "copy" ] (second _ ⨾ points_place self q p v)
+        update [ "copy" ] [ "alive" ] (read_close W β σ (fpoints self q p v))
+        let out = owned_out below self m v
+        let Words = flent_place (words_at v) whole m (start_of v)
+        let Right = fatom (has_allocation file_pages (start_of v) (8 * slice_length v))
+        update [ "borrow", "alive" ] [ "opened", "value" ] (borrow_open W σ (fown It m v) lasts)
+        is_mapped ← learn [ "value" ] (out ⨾ for_each λ h. forget ⨾ give h)
+        update [ "opened", "value" ] [ "borrow" ] (borrow_close W β σ (fown It m v))
+        update [ "borrow" ] [ "borrow" ] (
+            borrow_iff W σ (fown It m v) (Words ⋆ Right) lasts
+              (out ⨾ for_each λ _. mono (place_lent m (start_of v) (words_at v)) itself)
+              (mono (lent_place m (start_of v) (words_at v)) itself
+                ⨾ give is_mapped
+                ⨾ owned_in below self m v))
+        update [ "borrow" ] [ "words", "_", "alive" ] (borrow_split W σ Words Right lasts)
+        update [ "words" ] [ "words" ] (share W β (words_at v) whole m (start_of v))
+        finish [ "bytes", "words", "alive" ]
+            (assoc' _ _ _ ⨾ mono (choosing _ (v, typed, is_place, is_mapped) itself) itself);
+      begins_pinned = tt;
+      twice = for_each λ z.
+          both_twice (fractured_twice _ _) (shared_twice (words_at z.0) β m (start_of z.0))
+          ⨾ mono (choosing _ z itself) (choosing _ z itself);
+      shortens = comm _ _ ⨾ for_each_beside _ _ λ z. choosing _ z (
+          comm _ _
+          ⨾ both_included κ β _ _ (fractured_included κ β _)
+              (shared_included (words_at z.0) κ β m (start_of z.0)));
+    }

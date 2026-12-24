@@ -1,0 +1,51 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a mapping of a file owns.
+mod Mapping {𝓁} where
+from Prim.Native.Nat use ◌%◌, ◌*◌, ◌<◌
+from RattleLanguage.Syntax use Ty, u64
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Pointer, Value
+from RattleMemory.Memory use file_pages
+from RattleOwnership.Atom {𝓁} use has_allocation
+from RattleOwnership.Builtin {𝓁} use Scalar, freadable
+from RattleOwnership.Formula {𝓁} use Definition, Formula, fatom, fshared, ◌⋆◌
+from RattleOwnership.Formula.Binders use fgiven, fsome
+from RattleOwnership.Formula.Forms {𝓁} use fplace
+from RattleOwnership.Name {𝓁} use Name
+from RattleOwnership.Slice {𝓁} use Array
+from RattleOwnership.Values use HasType, IsPlace, pointer_of, slice_length, slice_start
+from std.Option use none
+from std.Path use ◌≡◌
+
+abbrev pub Word : Name
+Word = Scalar (Ty.int u64)
+
+-- Its two fields are laid out as a slice's.
+abbrev pub start_of : Value → Pointer
+start_of v = pointer_of (slice_start v)
+
+mod _ ⦃D : Declarations⦄ where
+  -- The host unmaps from the start of a page, and maps something. `drop` counts in pages of 4 KiB.
+  abbrev pub IsMapped : Value → Type 0
+  IsMapped v =
+      (D.target.page_size ≡ 4096)
+      × (0 < (start_of v).address)
+      × ((start_of v).address % D.target.page_size ≡ 0)
+      × (0 < slice_length v)
+
+  abbrev pub words_at : Value → Name
+  words_at v = Array Word (slice_length v)
+
+  abbrev pub definition : (self : Concrete) → Definition
+  definition self = record {
+    owned = λ m v.
+        fgiven (IsMapped v)
+          (fplace (words_at v) m (start_of v)
+            ⋆ fatom (has_allocation file_pages (start_of v) (8 * slice_length v)));
+    lent = λ κ m p.
+        fsome ((v : Value) × HasType self v × IsPlace self p × IsMapped v) λ z.
+          freadable self κ p z.0 ⋆ fshared (words_at z.0) κ m (start_of z.0);
+    pinned = none;
+  }
