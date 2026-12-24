@@ -104,6 +104,7 @@ impl Mapping {
 }
 
 impl Drop for Mapping {
+    #[total]
     fn drop(&mut self) {
         let mut start = self.start as *mut u8;
         let mut left = WORD * self.len;
