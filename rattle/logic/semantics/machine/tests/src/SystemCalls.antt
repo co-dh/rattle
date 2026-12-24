@@ -15,7 +15,7 @@ from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use int, unit
 from RattleMachine.Machine use faulted, returned, stopped
 from RattleMachineTests.Build use Ends, at, fn, program, runs, word, ◌≔◌
-from RattleMachineTests.Run use heap_is_full
+from RattleMachineTests.Run use is_refused
 from RattleMachineTests.Threads use Scheduled, scheduled
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use refl
@@ -73,7 +73,7 @@ a_refused_map_is_in_the_trace :
             λ page. page ≔ intrinsic map_pages [ word 8 ] ⨾ return (constant unit 0) ⨾ skip ])
       (returned unit)
       [ map_refused 8 ]
-a_refused_map_is_in_the_trace = scheduled [ (0, heap_is_full) ] refl
+a_refused_map_is_in_the_trace = scheduled [ (0, is_refused) ] refl
 
 too_small_a_buffer_faults :
     Scheduled

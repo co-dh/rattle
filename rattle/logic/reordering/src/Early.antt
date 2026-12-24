@@ -60,6 +60,7 @@ pub record MayBeEarly (row : SystemCall) : Type 0 where
   pub fills_nothing : (header list : Bytes) (operands : List Value) (it : Footprint)
       → row.footprint header list operands ≡ some it
       → it.filled ≡ []
+  pub maps_nothing : row.maps ≡ false
   pub may_fail : (request : SystemRequest) → row.allows [] (bare request (negsuc 0)) ≡ true
 
 pub record CanReorder (program : Program) (is_early : String → Bool) : Type 0 where

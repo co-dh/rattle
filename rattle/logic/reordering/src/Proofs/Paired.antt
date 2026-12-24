@@ -26,7 +26,7 @@ from RattleMemory.Memory use Memory
 from RattleMemory.Result use Result, assume, done, impossible, undefined
 from RattleReordering.Early use IsPaired, RepliesOnce, next_reply
 from RattleReordering.Proofs.Actions use IsOrdinary
-from RattleReordering.Proofs.Basics use Gives, anyway, in_turn, its_trace, no_more
+from RattleReordering.Proofs.Basics use Gives, adds_reply, anyway, in_turn, its_trace, no_more
 from RattleReordering.Proofs.Retraced use IsNoReply, exchange, performing, requesting, trace_after
 from RattleTrees.Node use Node, choose, fault, op, ret, ◌⊕◌
 from RattleTrees.Tree use pure, root
@@ -283,13 +283,7 @@ mod _ (program : Program) (is_own : no_foreign_code ≡ program.foreign) (last :
         let event = replied me (exchange it reply) in
         let later = rest (sound_with threads me new ready.0 all) in
         let grows : world.trace ++ [ event ] ≡ after.trace =
-          subst (Gives λ (now : ℤ × World). world.trace ++ [ event ] ≡ (now.1).trace) is (
-            anyway _ _ (fill_buffers target me it.filled reply.0 world) λ _.
-              anyway _ _
-                (assume (
-                  fits (signed_word target) reply.1
-                  && it.row.allows world.trace (exchange it reply)))
-                λ _. refl) in
+          adds_reply target me it reply world is in
         after_one later event grows
           (its_own (next_reply later.events) threads me new found later.expected ready.1,
             later.once)

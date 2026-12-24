@@ -25,7 +25,7 @@ from RattleLinux.SystemCalls use linux_calls
 from RattleMachine.Machine use
     MayEnd, Outcome, aborted, faulted, no_steps, returned, stopped, trace_of
 from RattleMachineTests.Build use at, fn, usual_limits, word, ◌≔◌
-from RattleMachineTests.Run use by_running, ending_from, first_memory, heap_is_full
+from RattleMachineTests.Run use by_running, ending_from, first_memory, is_refused
 from RattleMachineTests.Script use no_scripts
 from native.Bool use eqb
 from native.List use get_or, length, take
@@ -139,7 +139,7 @@ maps_and_gives_up = on_linux [
 the_mapping_failed :
     MayEnd maps_and_gives_up (main_call 0) (aborted heap_overflow) [ map_refused 4096 ]
 the_mapping_failed =
-    by_running maps_and_gives_up (no_scripts maps_and_gives_up) (main_call 0) [ (0, heap_is_full) ]
+    by_running maps_and_gives_up (no_scripts maps_and_gives_up) (main_call 0) [ (0, is_refused) ]
       (aborted heap_overflow, [ map_refused 4096 ]) refl
 
 abbrev limited_to : (Builtin → Bool) → Claim {0, 0}

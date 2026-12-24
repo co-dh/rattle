@@ -1,0 +1,169 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What every plain access keeps true of the world, a remapping and a reply keep too.
+
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Operations use RequestAnswer, remap_pages
+from RattleDenotation.Platform use Buffer
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Bytes use from_list, overwrite, range
+from RattleLanguage.Layout.Scalars use is_byte
+from RattleLanguage.MemoryOp use
+    MemoryAnswer, MemoryOp, expose, load, map_pages, store, unmap_pages
+from RattleLanguage.Options use all
+from RattleLanguage.Target use Target
+from RattleLanguage.Value use BlockId, Pointer, byte, no_provenance
+from RattleMachine.History use History, record_access
+from RattleMachine.World use
+    World, fill_buffers, map_file, perform, perform_plain, plain_access, refusals
+from RattleMemory.Memory use
+    MemoryChoice, ThreadId, block_id, load_bytes, maps_file, mark_file, perform_memory
+from RattleMemory.Proofs.Memory use
+    IfDone, IsMapped, PagesAt, if_done-bind, mapped_pages, stays_mapped
+from RattleMemory.Result use Result, assume, assumed, done, require, ◌>>=◌
+from native.Bool use eqb, leb
+from native.List use drop, get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use subst, sym, ◌≡◌
+
+pub when_done : {A : Type 0} {P : A → Type 0} {result : Result A} {a : A}
+    → IfDone result P
+    → result ≡ done a
+    → P a
+when_done {P} holds is_done = subst (λ r. IfDone r P) is_done holds
+
+was_assumed : {A : Type 0} (found : Option A) {a : A} → assumed found ≡ done a → found ≡ some a
+was_assumed (some _) is = cc only is
+was_assumed none is = absurd (cc only is)
+
+mod _ (target : Target) (me : ThreadId) (o : MemoryOp) (choice : MemoryChoice o) (world : World)
+    (after : MemoryAnswer o × World) (is : perform_plain target me o choice world ≡ done after)
+    where
+  on_memory : perform_memory target o choice world.memory ≡ done (after.0, after.1.memory)
+  on_memory =
+      let first = perform_memory target o choice world.memory in
+      let Q = λ (it : MemoryAnswer o × World). first ≡ done (it.0, it.1.memory) in
+      when_done {P = Q}
+        (if_done-bind Q first _ λ result performed.
+          let recorded : Result History = elim (plain_access o result.0) [
+            | some new ↦ record_access me new world.history
+            | none ↦ done world.history
+          ] in
+          if_done-bind Q recorded
+            (λ history. done (result.0, record world {
+              memory = result.1;
+              history = history;
+              trace = refusals o result.0 world.trace;
+            }))
+            λ _ _. performed)
+        is
+
+  still_mapped : (start : Option Pointer)
+      → IsMapped start world.memory
+      → IsMapped start after.1.memory
+  still_mapped = stays_mapped target o choice world.memory after.1.memory after.0 on_memory
+
+mod _ (target : Target) (me : ThreadId) (P : World → Type 0)
+    (by_plain : (o : MemoryOp) (choice : MemoryChoice o) (world : World)
+      (after : MemoryAnswer o × World)
+      → perform_plain target me o choice world ≡ done after
+      → P world
+      → P after.1) where
+  then_plain :
+      {B : Type 0} {Q : B → Type 0} (o : MemoryOp) (choice : MemoryChoice o) (world : World)
+      (next : MemoryAnswer o × World → Result B)
+      → P world
+      → ((after : MemoryAnswer o × World)
+          → perform_plain target me o choice world ≡ done after
+          → P after.1
+          → IfDone (next after) Q)
+      → IfDone (perform_plain target me o choice world >>= next) Q
+  then_plain {Q} o choice world next held rest =
+      if_done-bind Q (perform_plain target me o choice world) next
+        λ after is. rest after is (by_plain o choice world after is held)
+
+  pub remapping : (pointer : Pointer) (size new_size : ℕ) (choice : Option ℕ) (world : World)
+      → P world
+      → IfDone
+          (perform target me (remap_pages pointer size new_size) choice world)
+          λ after. P after.1
+  remapping _ _ _ none _ held = held
+  remapping pointer size new_size (some address) world held =
+      let Q : RequestAnswer (remap_pages pointer size new_size) × World → Type 0 =
+        λ after. P after.1 in
+      if_done-bind Q (require (not (maps_file world.memory pointer))) _ λ _ _.
+        then_plain {Q = Q} (load pointer size 1) tt world _ held λ loaded _ once.
+          then_plain {Q = Q} (unmap_pages pointer size) tt loaded.1 _ once λ freed _ twice.
+            then_plain {Q = Q} (map_pages new_size) (some address) freed.1 _ twice
+              λ mapped _ thrice. if_done-bind Q (assumed mapped.0) _ λ moved _.
+                then_plain {Q = Q} (store moved new_size 1 loaded.0) tt mapped.1 _ thrice
+                  λ _ _ still. still
+
+  filling : (buffers : List Buffer) (received : List (List ℕ)) (world : World)
+      → P world
+      → IfDone (fill_buffers target me buffers received world) P
+  filling [] received world held =
+      if_done-bind P (assume (eqb (length received) 0)) (λ _. done world) λ _ _. held
+  filling (buffer ∷ rest) received world held =
+      let new = map (λ n. byte n no_provenance) (get_or received 0 []) in
+      if_done-bind P (assume (leb (length new) buffer.size && all is_byte new)) _ λ _ _.
+        if_done-bind P (load_bytes world.memory buffer.start buffer.size 1) _ λ old _.
+          then_plain {Q = P}
+            (store buffer.start buffer.size 1
+              (overwrite (range 0 (length new)) (from_list new) old))
+            tt world _ held
+            λ stored _ still. filling rest (drop 1 received) stored.1 still
+
+  mod _
+      (by_marking : (id : BlockId) (world : World)
+        → PagesAt id world.memory
+        → P world
+        → P (record world { memory = mark_file (some id) world.memory })) where
+    mapping : (received : List (List ℕ)) (result : ℤ) (world : World)
+        → P world
+        → IfDone (map_file target me received result world) P
+    mapping [] _ _ held = held
+    mapping [ numbers ] (pos address) world held =
+        let bytes = map (λ n. byte n no_provenance) numbers in
+        let size = length bytes in
+        if_done-bind P (assume (all is_byte bytes)) _ λ _ _.
+          then_plain {Q = P} (map_pages size) (some address) world _ held λ mapped made once.
+            if_done-bind P (assumed mapped.0) _ λ start is_start.
+              let first = store start size 1 (from_list bytes) in
+              then_plain {Q = P} first tt mapped.1 _ once λ stored is_stored twice.
+                let last = expose start in
+                then_plain {Q = P} last tt stored.1
+                  (λ exposed.
+                    done (record exposed.1 {
+                      memory = mark_file (block_id start) exposed.1.memory;
+                    }))
+                  twice λ exposed is_exposed still.
+                    let new : IsMapped (some start) mapped.1.memory =
+                      subst (λ found. IsMapped found mapped.1.memory)
+                        (was_assumed mapped.0 is_start)
+                        (when_done (mapped_pages target size address world.memory)
+                          (on_memory target me (map_pages size) (some address) world mapped
+                            made)) in
+                    let (id, is, at) =
+                      still_mapped target me last tt stored.1 exposed is_exposed (some start)
+                        (still_mapped target me first tt mapped.1 stored is_stored (some start)
+                          new) in
+                    subst (λ id. P (record exposed.1 { memory = mark_file id exposed.1.memory }))
+                      (sym is) (by_marking id exposed.1 at still)
+    mapping [ _ ] (negsuc _) _ _ = tt
+    mapping (_ ∷ _ ∷ _) _ _ _ = tt
+
+    -- What a reply does to memory: it shows a file, or it fills the buffers.
+    pub replying :
+        (maps : Bool) (buffers : List Buffer) (received : List (List ℕ)) (result : ℤ)
+        (world : World)
+        → P world
+        → IfDone
+            (cond maps (map_file target me received result world)
+              (fill_buffers target me buffers received world))
+            P
+    replying true _ received result = mapping received result
+    replying false buffers received _ = filling buffers received

@@ -13,7 +13,7 @@ from RattleLanguage.Value use Value, uninit
 from RattleLinux.Proofs use
     Indirect, Row, as_computed, by_list, call_of, computed, indirect_call, indirect_calls,
     indirect_row, last_calls, rows
-from RattleLinux.SystemCalls use exit_group, linux_calls, report, same_name
+from RattleLinux.SystemCalls use exit_group, linux_calls, map_file, report, same_name
 from RattleLinux.Translation use Kind, call_with
 from RattleReordering.Early use CanReorder, MayBeEarly
 from RattleReordering.Proofs.Claims use named
@@ -49,6 +49,7 @@ close_may_be_early : MayBeEarly closing
 close_may_be_early = record {
   goes_on = refl;
   fills_nothing = λ _ _ operands _ is. subst Unfilled is (fills_nothing operands);
+  maps_nothing = refl;
   may_fail = λ _. refl;
 }
 
@@ -93,9 +94,9 @@ any_row (first ∷ rest) name =
 pub on_linux : (limits : _) (crates : List CrateCode)
     → CanReorder (link x86_64 limits linux_calls crates) (is_named "close")
 on_linux _ _ = record {
-  ignores_the_trace = λ name _ found.
-      subst (IfAny Forgets) (as_computed name ∙ found)
-        (one_more name ("report", report) (table_of rows) (λ _ _. refl) (any_row rows name));
+  ignores_the_trace = λ name _ found. subst (IfAny Forgets) (as_computed name ∙ found) (
+      one_more name ("report", report) (("mmap", map_file) ∷ table_of rows) (λ _ _. refl)
+        (one_more name ("mmap", map_file) (table_of rows) (λ _ _. refl) (any_row rows name)));
   early_rows = λ name _ found is_it. subst (IfAny MayBeEarly) (as_computed name ∙ found) (
       subst (λ it. Finds MayBeEarly (entry_in computed it)) (named "close" name is_it)
         close_may_be_early);

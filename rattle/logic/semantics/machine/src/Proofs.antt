@@ -6,4 +6,5 @@
 pub mod History
 pub mod Progress
 pub mod Fairness
+pub mod Invariants
 pub mod Messages

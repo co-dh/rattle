@@ -28,15 +28,15 @@ from RattleMachineTests.Build use fn, ◌≔◌
 from RattleMachineTests.Run use
     ScriptCaller, ScriptThread, at_root, callers_of, move, placement, thread_of
 from RattleMachineTests.Script use Script, no_scripts, op_script, ret_script, tree_of
-from RattleMemory.Result use Result, assume, done, ◌>>◌
+from RattleMemory.Result use Result, assume, done, ◌>>=◌, ◌>>◌
 from RattleTrees.Node use op
 from RattleTrees.Proofs.Tree use root-node
 from native.Bool use leb
-from std.Bool use Bool, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst, ◌≡◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 
 -- Linux's EINTR.
 abbrev interrupted : ℤ
@@ -50,6 +50,7 @@ with_no_operands = record {
   footprint = λ _ _ _. some (record { arguments = []; sent = []; filled = [] });
   accepts = λ _. true;
   exits = false;
+  maps = false;
   allows = λ _ _. true;
   can_answer = λ _ _. (pos 0, refl, refl);
 }
@@ -85,6 +86,11 @@ Leads it next = StepBy retrying [ thread_of it.0 ] (world_at it) 0 (thread_of it
 abbrev Next : Point → Type 0
 Next it = Option ((next : Point) × (Unit {0} → Leads it next))
 
+-- With no bytes received, a reply changes no memory, whether or not the call maps a file.
+same_either_way : (maps : Bool) (world : World) → cond maps (done world) (done world) ≡ done world
+same_either_way true _ = refl
+same_either_way false _ = refl
+
 mod _ (row : SystemCall) (request : SystemRequest) (next : ℤ → Script Value)
     (callers : List ScriptCaller) (trace : List Event) where
   abbrev reply : Exchange
@@ -112,8 +118,13 @@ mod _ (row : SystemCall) (request : SystemRequest) (next : ℤ → Script Value)
             (callers_of callers)
             (performs (Operations.await_reply (awaiting [])) (λ a. tree_of (next a)) _
               ([], interrupted) interrupted (world_at later)
-              (ap {B = Result (ℤ × World)} (λ b. assume b >> done (interrupted, world_at later))
-                allowed)))
+              (ap {B = Result (ℤ × World)}
+                  (λ filled. filled >>= λ (it : World).
+                    assume (row.allows trace reply)
+                    >> done (interrupted, record it { trace = trace ++ [ replied 0 reply ] }))
+                  (same_either_way (row.maps && true) (world_at it))
+                ∙ ap {B = Result (ℤ × World)}
+                    (λ b. assume b >> done (interrupted, world_at later)) allowed)))
   interrupting _ _ _ = none
 
 -- Every call is interrupted.

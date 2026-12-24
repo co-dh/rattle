@@ -15,9 +15,9 @@ from RattleLanguage.Target use Target, address_space
 from RattleLanguage.Value use BlockId, Pointer, byte, no_provenance, uninit
 from RattleMemory.Memory use
     Block, BlockKind, Memory, MemoryChoice, access, allocate, block_id, deallocate, find_block,
-    has_address, holds_static, is_clear_of, is_pages, is_stack, is_thread_local, load_bytes,
-    mark_exposed, new_block, pages, perform_memory, pointer_into, stack, store_bytes, unmap,
-    write_block
+    has_address, holds_static, is_clear_of, is_file, is_pages, is_stack, is_thread_local,
+    load_bytes, mark_exposed, new_block, pages, perform_memory, pointer_into, stack, store_bytes,
+    unmap, write_block
 from RattleMemory.Result use Result, assume, done, require, required, undefined, ◌>>=◌, ◌>>◌
 from native.Bool use all_below, eqb, ltb
 from native.List use get_elem?, length, set
@@ -36,11 +36,23 @@ pub if_done-bind : {A B : Type 0} (P : B → Type 0) (first : Result A) (next : 
 if_done-bind _ (done a) _ rest = rest a refl
 if_done-bind _ _ _ _ = tt
 
--- A block never grows or comes back to life.
+-- What unmapping asks of the block, as proofs that go through it name it.
+abbrev pub may_unmap : Block → Pointer → (page_size size : ℕ) → Bool
+may_unmap block pointer page_size size =
+    let ends_a_page =
+      eqb (size % page_size) 0
+      || eqb (end_of (range pointer.address size)) (end_of block.addresses) in
+    is_pages block.kind
+    && eqb (pointer.address % page_size) 0
+    && ends_a_page
+    && (not (is_file block.kind) || ltb size 0x4_0000)
+
+-- A block never grows, comes back to life, or changes its kind.
 abbrev Succeeds : (new old : Block) → Type 0
 Succeeds new old =
     ((a : ℕ) → has_address new a ≡ true → has_address old a ≡ true)
     × (new.live ≡ true → old.live ≡ true)
+    × (new.kind ≡ old.kind)
 
 -- The only ways in which an operation changes memory.
 data Change (before : Memory) : Memory → Type 0 where
@@ -90,7 +102,7 @@ mod _ (memory : Memory) where
                     after_access pointer size (write_block memory pointer size bytes)
                       λ id block found.
                         guarded block.writable _
-                          (updated id block _ found (λ _ has. has, λ live. live))
+                          (updated id block _ found (λ _ has. has, λ live. live, refl))
               ]
 
   free_changes : (pointer : Pointer) (size : ℕ) (may_free : BlockKind → Bool)
@@ -98,7 +110,7 @@ mod _ (memory : Memory) where
   free_changes pointer size may_free = after_access pointer size _ λ id block found.
       guarded (eqb size block.addresses.size && may_free block.kind) _ (
         updated id block (record block { live = false }) found
-          (λ _ has. absurd (false≢true has), λ live. absurd (false≢true live)))
+          (λ _ has. absurd (false≢true has), λ live. absurd (false≢true live), refl))
 
   allocate_changes : (target : Target) (new : Block) (align : ℕ)
       → IfDone (allocate target new align memory) λ result. Change memory result.1
@@ -129,7 +141,8 @@ mod _ (memory : Memory) where
             | some block ↦ set memory id (record block { exposed = true })
             | none ↦ memory
           ])
-      by_block (some block) is_found = updated id block _ is_found (λ _ has. has, λ live. live)
+      by_block (some block) is_found =
+          updated id block _ is_found (λ _ has. has, λ live. live, refl)
       by_block none _ = unchanged
 
   answering : {A B : Type 0} (first : Result A) (memory_of : A → Memory) (answer : A → B)
@@ -168,14 +181,15 @@ mod _ (memory : Memory) where
             (is_pages block.kind
               && eqb (pointer.address % target.page_size) 0
               && (eqb (size % target.page_size) 0
-                  || eqb (pointer.address + size) (end_of block.addresses)))
+                  || eqb (pointer.address + size) (end_of block.addresses))
+              && (not (is_file block.kind) || ltb size 0x4_0000))
             _
             (updated id block
               (record block {
                 holes = range pointer.address size ∷ block.holes;
                 live = block.live && ltb size block.addresses.size;
               })
-              found (λ a still. grind_qf only still, λ live. grind_qf only live)))
+              found (λ a still. grind_qf only still, λ live. grind_qf only live, refl)))
   operation_changes _ (expose pointer) _ = expose_changes (block_id pointer)
   operation_changes _ (find_exposed _) _ = unchanged
   operation_changes _ (find_static id) _ =
@@ -269,7 +283,7 @@ Freed id memory = (block : Block) × (get_elem? memory id ≡ some block) × (bl
 change_keeps_disjoint :
     {before after : Memory} → Change before after → Disjoint before → Disjoint after
 change_keeps_disjoint unchanged disjoint = disjoint
-change_keeps_disjoint {before} (updated id old new found (fewer, _)) disjoint =
+change_keeps_disjoint {before} (updated id old new found (fewer, _, _)) disjoint =
     put_disjoint before _ id new (λ other. get_after_set before id other old new found)
       (λ other a has also. disjoint other id a also (ap (λ o. found_has o a) found ∙ fewer a has))
       disjoint
@@ -294,11 +308,55 @@ change_keeps_freed : {before after : Memory} (freed_id : BlockId)
     → Freed freed_id before
     → Freed freed_id after
 change_keeps_freed _ unchanged freed = freed
-change_keeps_freed {before} k (updated id old new found (_, lived)) (block, has, dead) =
+change_keeps_freed {before} k (updated id old new found (_, lived, _)) (block, has, dead) =
     let now = get_after_set before id k old new found in
     (cond (eqb k id) new block, grind_qf, grind_qf)
 change_keeps_freed {before} k (added new _) (block, has, dead) =
     (block, grind_qf (get_after_add before k new, index_in_bounds before k block has), dead)
+
+abbrev pub PagesAt : BlockId → Memory → Type 0
+PagesAt id memory = (block : Block) × (get_elem? memory id ≡ some block) × (block.kind ≡ pages)
+
+change_keeps_pages : {before after : Memory} (id : BlockId)
+    → Change before after
+    → PagesAt id before
+    → PagesAt id after
+change_keeps_pages _ unchanged at = at
+change_keeps_pages {before} k (updated id old new found (_, _, same)) (block, has, are_pages) =
+    let now = get_after_set before id k old new found in
+    (cond (eqb k id) new block, grind_qf, grind_qf)
+change_keeps_pages {before} k (added new _) (block, has, are_pages) =
+    (block, grind_qf (get_after_add before k new, index_in_bounds before k block has), are_pages)
+
+-- The block that a mapping made, until something else changes its kind.
+abbrev pub IsMapped : Option Pointer → Memory → Type 0
+IsMapped (some start) memory = (id : BlockId) × (block_id start ≡ some id) × PagesAt id memory
+IsMapped none _ = Unit
+
+pub mapped_pages : (target : Target) (size address : ℕ) (memory : Memory)
+    → IfDone
+        (perform_memory target (map_pages size) (some address) memory)
+        λ result. IsMapped result.0 result.1
+mapped_pages target size address memory =
+    by_tests (ltb 0 new.addresses.start && eqb (new.addresses.start % target.page_size) 0)
+      (ltb (end_of new.addresses) (address_space target)) (all (is_clear_of new.addresses) memory)
+  where
+    new : Block
+    new = new_block pages (range address size) λ _. byte 0 no_provenance
+
+    by_tests : (a b clear : Bool)
+        → IfDone {A = Option Pointer × Memory}
+            ((assume a
+                >> (assume b
+                    >> (assume clear
+                        >> done
+                            (pointer_into (length memory) new.addresses.start, memory ++ [ new ]))))
+              >>= λ (it : Pointer × Memory). done (some it.0, it.1))
+            λ result. IsMapped result.0 result.1
+    by_tests true true true =
+        (length memory, refl,
+          (new, grind_qf only (get_after_add memory (length memory) new), refl))
+    by_tests _ _ _ = tt
 
 mod _ (target : Target) (o : MemoryOp) (choice : MemoryChoice o) (before after : Memory)
     (answer : MemoryAnswer o)
@@ -313,6 +371,10 @@ mod _ (target : Target) (o : MemoryOp) (choice : MemoryChoice o) (before after :
 
   pub stays_freed : (id : BlockId) → Freed id before → Freed id after
   stays_freed id = change_keeps_freed id change
+
+  pub stays_mapped : (start : Option Pointer) → IsMapped start before → IsMapped start after
+  stays_mapped none _ = tt
+  stays_mapped (some _) (id, is, at) = (id, is, change_keeps_pages id change at)
 
 pub freed_is_undefined : (memory : Memory) (id : BlockId) (address size : ℕ)
     → Freed id memory

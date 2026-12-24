@@ -9,7 +9,7 @@ from RattleLanguage.MemoryOp use
     MemoryOp, allocate_stack, expose, find_exposed, free_stack, load, map_pages, store, unmap_pages
 from RattleLanguage.Target use little_endian, x86_64
 from RattleLanguage.Value use Pointer, Provenance, no_provenance, to_block
-from RattleMemory.Memory use Memory, MemoryChoice, perform_memory, pointer_into
+from RattleMemory.Memory use Memory, MemoryChoice, mark_file, perform_memory, pointer_into
 from RattleMemory.Result use Result, done, impossible, undefined, ◌>>=◌
 from std.List use []
 from std.Option use Option, none, some
@@ -71,6 +71,17 @@ a_new_block_may_go_there = refl
 
 half_a_page_cannot_go : after (unmap_pages (page 0) 2048) tt with_a_hole ≡ undefined
 half_a_page_cannot_go = refl
+
+abbrev with_a_file : Result Memory
+with_a_file =
+    after (map_pages 0x4_1000) (some 4096) (done []) >>= λ memory. done (mark_file (some 0) memory)
+
+a_file_goes_in_short_runs :
+    read (page 0) 8 (after (unmap_pages (page 1) 0x3_f000) tt with_a_file) ≡ done (some 0)
+a_file_goes_in_short_runs = refl
+
+a_long_run_of_a_file_cannot_go : after (unmap_pages (page 1) 0x4_0000) tt with_a_file ≡ undefined
+a_long_run_of_a_file_cannot_go = refl
 
 -- This is the machine's mistake, and not the program's.
 blocks_cannot_overlap : after (allocate_stack 8 4) 68 two_locals ≡ impossible

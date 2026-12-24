@@ -1,0 +1,58 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A call that only fills its buffer says nothing of the block that the buffer is in. So its routine
+-- may not put a mapping of a file there: MIR lets the program go on as with any other block.
+
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use
+    Place, array, constant, copy, int, intrinsic, isize, load, map_pages, non_null, raw_pointer,
+    remap_pages, return, skip, store, u8, with_storage, ◌⨾◌
+from RattleLanguage.Target use x86_64
+use RattleLanguage.Value
+from RattleMachine.Machine use returned
+from RattleMachineTests.Build use at, fn, long, number, program, word, ◌≔◌
+from RattleMachineTests.SystemCalls use asking, sys, whole_call
+from RattleMachineTests.Threads use Scheduled, scheduled
+from std.List use [], ◌∷◌
+from std.Path use refl
+
+-- The buffer is on the stack.
+abbrev fills_the_stack : Program
+fills_the_stack =
+    program x86_64 []
+      [ fn [] (int u8) [ non_null, isize, int u8 ] λ buffer count result.
+          with_storage buffer (int u8) (
+            count ≔ sys "read" [ word 0, copy buffer, word 1 ]
+            ⨾ result ≔ load (at buffer (int u8))
+            ⨾ return (copy result)
+            ⨾ skip)
+          ⨾ skip ]
+
+the_stack_may_be_filled :
+    Scheduled fills_the_stack
+      (returned (Value.int u8 (pos 65)))
+      (whole_call (asking "read" [ 0, 1 ] []) [ [ 65 ] ] 1)
+the_stack_may_be_filled = scheduled [ (0, 0), (0, 65) ] refl
+
+-- The mapping grows after the call, and the program writes to what it gained. In Linux, those bytes
+-- of a mapped file can lie past its end, where a write raises SIGBUS.
+abbrev grows_what_was_filled : Program
+grows_what_was_filled =
+    program x86_64 []
+      [ fn [] long [ raw_pointer, raw_pointer, isize, long ] λ old new count result.
+          let gained = Place.element_of (at new (array long 2)) (word 1) in
+          old ≔ intrinsic map_pages [ word 8 ]
+          ⨾ count ≔ sys "read" [ word 0, copy old, word 1 ]
+          ⨾ new ≔ intrinsic remap_pages [ copy old, word 8, word 16 ]
+          ⨾ store gained (constant long 7)
+          ⨾ result ≔ load gained
+          ⨾ return (copy result)
+          ⨾ skip ]
+
+what_was_filled_may_grow :
+    Scheduled grows_what_was_filled
+      (returned (number 7))
+      (whole_call (asking "read" [ 0, 1 ] []) [ [ 65 ] ] 1)
+what_was_filled_may_grow = scheduled [ (0, 0), (0, 65) ] refl
