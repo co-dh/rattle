@@ -1,0 +1,50 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What Linux's `mmap` of a file shows, from the row that the calls' table gives it.
+
+mod Files {𝓁} where
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Linking.FileMaps {𝓁} use AnswersMapping, HasFileMap
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Limits use CompilationConfig
+from RattleLinux.SystemCalls use map_file, may_map
+from RattleLinuxHost.Host {𝓁} use linux_host
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+only_one :
+    (received : List (List ℕ)) → length received ≡ 1 → (first : List ℕ) × (received ≡ [ first ])
+only_one [ first ] _ = (first, refl)
+only_one [] never = absurd omega
+only_one (_ ∷ _ ∷ _) never = absurd omega
+
+shows_nothing : (received : List (List ℕ)) → length received ≡ 0 → received ≡ []
+shows_nothing [] _ = refl
+shows_nothing (_ ∷ _) never = absurd omega
+
+its_answer : (call : Exchange) → may_map call ≡ true → AnswersMapping call call.result
+its_answer (record { request = request; received = received; result = pos start }) may =
+    let (numbers, shows) = only_one received (grind_qf only may) in
+    record {
+      numbers = numbers;
+      shows = shows;
+      size = grind_qf only (rw shows at may);
+      on_a_page = grind_qf only may;
+      not_low = grind_qf only may;
+      fits = grind_qf only (rw shows at may);
+    }
+its_answer (record { received = received; result = negsuc _; .. }) may =
+    shows_nothing received (grind_qf only may)
+
+pub has_file_map : (limits : CompilationConfig) → HasFileMap "mmap" (linux_host limits)
+has_file_map _ = record {
+  page = refl;
+  row = map_file;
+  listed = refl;
+  maps = refl;
+  answers = λ _. its_answer;
+}

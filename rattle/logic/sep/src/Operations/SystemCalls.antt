@@ -31,6 +31,7 @@ pub from RattleSep.State.Calls {𝓁} use
     Callable, HasFootprint, HoldsList, Logs, MayGive, buffers_after, buffers_before, call_made,
     includes_by, includes_first, includes_within, no_loads, request_made, setback_bound,
     setback_bound_after
+from RattleSep.State.Files {𝓁} use brought
 from RattleSep.State.Trace {𝓁} use log_freely, log_reply, log_request, logged_objective, trace_is
 from RattleSep.Triple {𝓁} use trigger_rule
 from RattleSpecs.Proofs.SepAssertion {𝓁} use
@@ -255,8 +256,21 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
         (old : ℕ → Bytes) (T' : Exchange → Assertion) (bound : Option ℕ) (code : ℤ) → Assertion
     call_post = post_with (outgoing it.sent sent)
 
+    -- The reply also brings a block, if the call maps a file.
+    abbrev pub post_bringing :
+        (Kept : Assertion) (old : ℕ → Bytes) (T' : Exchange → Assertion) (bound : Option ℕ)
+        (code : ℤ)
+        → Assertion
+    post_bringing Kept old T' bound code =
+        exists
+          λ (z : (received : List (List ℕ)) × (earlier : List Event) × MayGive callable sent earlier
+                received code).
+            ((Kept ∗ filled_in it.filled old z.0) ∗ brought (open_call callable sent) z.0 code)
+            ∗ T' (call_made callable sent z.0 code)
+            ∗ setback_bound_after bound (M.outside.sets_back (call_made callable sent z.0 code))
+
     -- The request reads what is loaded and sent, so the reply may fill the same bytes.
-    pub by_any_call :
+    pub by_bringing_call :
         (old : ℕ → Bytes) (c : Claim)
         (allowed : Allows c.fold (counts_as (system_call name operands))) {T U : Assertion}
         {T' : Exchange → Assertion} (Unsent Kept : Assertion)
@@ -269,9 +283,10 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
             (request_made callable sent)
             ((outgoing it.sent sent ∗ Unsent) ∗ T ∗ setback_bound bound)
             U
-            (post_with Kept old T' bound)
+            (post_bringing Kept old T' bound)
     unfolding performs
-    by_any_call old c allowed {T} {U} {T'} Unsent Kept holds regroups may bound spelled accepted =
+    by_bringing_call old c allowed {T} {U} {T'} Unsent Kept holds regroups may bound spelled
+        accepted =
         record {
           beside = λ F rests.
               let call = open_call callable sent in
@@ -281,7 +296,7 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
                 includes_by _ _ (setback_bound bound ∗ F)
                   (rotate _ _ _ ⨾ mono itself (assoc' _ _ _) ⨾ assoc' _ _ _)
                   (assoc _ _ _ ⨾ mono itself (assoc _ _ _) ⨾ rotate _ _ _) in
-              let Φ = λ (code : ℤ). post_with Kept old T' bound code ∗ F in
+              let Φ = λ (code : ℤ). post_bringing Kept old T' bound code ∗ F in
               let replies : O ∗ U ∗ Rest ⊢ acts c (await_reply call) Φ = by do
                 from [ "sent", "right", "unsent", "bound", "frame" ]
                 have [ "sent", "unsent" ] [ "kept", "filled" ] regroups
@@ -295,7 +310,8 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
                         λ _. for_each λ z. by do
                           from [ "after", "bound" ]
                           have [ "after" ] [ "filled", "right", "kept", "frame" ] itself
-                          have [ "kept", "filled" ] [ "buffers" ] itself
+                          have [ "filled" ] [ "filled", "brought" ] itself
+                          have [ "kept", "filled", "brought" ] [ "buffers" ] (assoc' _ _ _)
                           have [ "buffers", "right", "bound" ] [ "post" ] itself
                           exact [ "post", "frame" ] (mono (choosing _ z itself) itself))
               in let waits : O ∗ U ∗ Rest ⊢ performs c (await_reply call) Φ = for_all (elim [
@@ -321,6 +337,25 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
                                     (performs c (await_reply call) Φ))
                                 (sym may.returns)));
         }
+
+    pub by_any_call :
+        (old : ℕ → Bytes) (c : Claim)
+        (allowed : Allows c.fold (counts_as (system_call name operands))) {T U : Assertion}
+        {T' : Exchange → Assertion} (Unsent Kept : Assertion)
+        → HoldsList (T ∗ outgoing it.sent sent ∗ Unsent) callable.list
+        → outgoing it.sent sent ∗ Unsent ⊢ Kept ∗ incoming it.filled old
+        → MayRecord c.thread T U T'
+        → (bound : Option ℕ) → AllSpelled it.sent sent
+        → callable.row.accepts (all_sent it.sent sent) ≡ true
+        → Answers c name operands
+            (request_made callable sent)
+            ((outgoing it.sent sent ∗ Unsent) ∗ T ∗ setback_bound bound)
+            U
+            (post_with Kept old T' bound)
+    by_any_call old c allowed Unsent Kept holds regroups may bound spelled accepted =
+        answered_then
+          (by_bringing_call old c allowed Unsent Kept holds regroups may bound spelled accepted)
+          itself λ _. for_each λ z. choosing _ z (mono (first _) itself)
 
     -- Every reply has to be permitted beforehand.
     pub record MayMake (why : Permit) : Type 𝓁 where

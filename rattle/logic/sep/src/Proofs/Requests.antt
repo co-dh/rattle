@@ -29,10 +29,11 @@ from RattleMachine.Machine use
 from RattleMachine.Statics use initial_memory
 from RattleMachine.Thread use at_node
 from RattleMachine.World use
-    RequestChoice, World, access_at, before_seq_cst, fill_buffers, may_write, needs_a_number,
-    perform, perform_atomic, perform_plain, plain_access, reads, refusals, send_buffers,
-    skips_nothing_fenced, start_call, written
-from RattleMemory.Memory use Memory, MemoryChoice, load_bytes, perform_memory, store_bytes
+    RequestChoice, World, access_at, before_seq_cst, fill_buffers, map_file, may_write,
+    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, refusals,
+    send_buffers, skips_nothing_fenced, start_call, written
+from RattleMemory.Memory use
+    Memory, MemoryChoice, load_bytes, maps_file, perform_memory, store_bytes
 from RattleMemory.Result use
     Result, assume, assumed, done, impossible, require, required, undefined, ◌>>=◌
 from RattleMemory.ThreadLocals use own_copy
@@ -150,12 +151,13 @@ mod _ (table : String → Option SystemCall) (fold : Fold) where
       after_request (plain o) choice = after_plain w old o choice
       after_request (remap_pages _ _ _) none = old
       after_request (remap_pages p size new_size) (some address) =
-          beyond_plain w old (load p size 1) tt _ λ loaded once.
-            beyond_plain loaded.1 once (unmap_pages p size) tt _ λ freed twice.
-              beyond_plain freed.1 twice (map_pages new_size) (some address) _ λ mapped thrice.
-                past (assumed mapped.0) _ StillAsks λ moved.
-                  beyond_plain mapped.1 thrice (store moved new_size 1 loaded.0) tt _
-                    λ _ still. still
+          past (require (not (maps_file w.memory p))) _ StillAsks λ _.
+            beyond_plain w old (load p size 1) tt _ λ loaded once.
+              beyond_plain loaded.1 once (unmap_pages p size) tt _ λ freed twice.
+                beyond_plain freed.1 twice (map_pages new_size) (some address) _ λ mapped thrice.
+                  past (assumed mapped.0) _ StillAsks λ moved.
+                    beyond_plain mapped.1 thrice (store moved new_size 1 loaded.0) tt _
+                      λ _ still. still
       after_request (atomic acquire_release o p size) age =
           beyond (perform_atomic target me o p size age w) _ StillAsks StillAsks
             (after_atomic o p size age w old) λ _ still. still
@@ -183,7 +185,11 @@ mod _ (table : String → Option SystemCall) (fold : Fold) where
             received = received;
             result = result;
           } in
-          past (fill_buffers target me call.filled received w) _ StillAsks λ _.
+          past
+            (cond (call.row.maps && eqb (length call.filled) 0)
+              (map_file target me received result w)
+              (fill_buffers target me call.filled received w))
+            _ StillAsks λ _.
             past (assume (fits (signed_word target) result && call.row.allows w.trace it)) _
               StillAsks λ _. with_last w.trace (replied me it) old tt
       after_request _ _ = old

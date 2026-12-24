@@ -18,21 +18,24 @@ from RattleLanguage.Value use BlockId, Byte, Pointer, byte, no_provenance, unini
 from RattleMachine.World use World, perform, perform_plain
 from RattleMemory.Memory use
     BlockKind, Memory, ThreadId, allocate, block_id, is_stack, new_block, pages, stack
-from RattleMemory.Result use Result, assumed, done, impossible, undefined, ◌>>=◌ as and_with
+from RattleMemory.Result use
+    Result, assumed, done, impossible, require, undefined, ◌>>=◌ as and_with
+from RattleSep.Obtaining use learn
 from RattleSep.Operations.Requests {𝓁} use by_state, requesting
 from RattleSep.Script {𝓁} use ◌▸◌
 from RattleSep.State.Accessing {𝓁} use trimmed
-from RattleSep.State.Allocating {𝓁} use heap_allocate, heap_free, heap_unmap, heap_unmap_part
+from RattleSep.State.Allocating {𝓁} use
+    heap_allocate, heap_free, heap_unmap, heap_unmap_part, maps_no_file
 pub from RattleSep.State.Allocating {𝓁} use ArePages, Placed
 from RattleSep.State.Interpretation {𝓁} use state_ignores
 from RattleSep.State.Steps {𝓁} use
     Runs, beside, by_heap, defined_by_heap, ends_with, goes_on, heap_load, heap_step, heap_store,
     reply_by_heap, runs_from_each
 from RattleSpecs.Proofs.SepAssertion {𝓁} use
-    along, at_mono, at_split, comm, first, forget, from_view, itself, mono, ◌⨾◌
+    along, at_mono, at_split, comm, first, forget, from_view, itself, mono, second, ◌⨾◌
 from RattleSpecs.Proofs.SepGhost {𝓁} use variable_objective
 from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each_beside, give, there_is
-from RattleSpecs.Proofs.SepScript {𝓁} use entailed
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, entailed, finish, update, ◌>>=◌, ◌>>◌
 from RattleSpecs.Proofs.SepTriple {𝓁} use strengthen, weaken
 from RattleSpecs.Proofs.SepTripleStarting use from_each
 from RattleTriples.Fold use Allows
@@ -40,9 +43,10 @@ from RattleTriples.Memory {𝓁} use Machine, allocation, bytes_at, freed, in_us
 from RattleTriples.Rule {𝓁} use Claim, Logic
 from RattleTriples.State {𝓁} use heap_state, machine_state
 from RattleTriples.Triple {𝓁} use Triple
+from std.Bool use not
 from std.List use [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use refl, ◌∙◌, ◌≡◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
 
 as_it_is : (r : Result (Pointer × Memory)) → r ≡ and_with r λ made. done (made.0, made.1)
 as_it_is (done _) = refl
@@ -65,7 +69,7 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
           refl
           (as_it_is
             (allocate D.target (new_block stack (range address size) λ _. uninit) align w.memory))
-          (λ _. refl) (λ _. refl) λ p placed. give placed
+          (λ _. refl) (λ _. refl) λ p _ placed. give placed
 
   -- The operating system may refuse.
   abbrev pub mapped : (size : ℕ) → Option Pointer → Assertion
@@ -81,7 +85,7 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
       entailed (first _)
       ▸ heap_allocate me w (map_pages size) (some address) (mapped size) some pages
           (range address size) D.target.page_size (byte 0 no_provenance) refl refl (λ _. refl)
-          (λ _. refl) λ p placed. give placed
+          (λ _. refl) λ p _ placed. give placed
 
   pub map_pages_rule : {c : Claim} (size : ℕ) ⦃allowed : Allows c.fold (on_memory (map_pages size))⦄
       → Triple c emp (requesting (plain (map_pages size))) (mapped size)
@@ -161,7 +165,7 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
                 entailed (
                   mono itself
                     (at_split _ _ _ ⨾ mono itself (from_view _ (variable_objective _ _ _ _))))
-                ▸ heap_unmap c.thread w z.0 p size xs z.1 aligned)
+                ▸ heap_unmap c.thread w pages z.0 p size xs z.1 refl aligned)
             λ _. forget)
 
   -- The owner keeps the right to unmap the other pages, by this rule again.
@@ -184,8 +188,8 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
                 entailed (
                   mono itself
                     (at_split _ _ _ ⨾ mono itself (from_view _ (variable_objective _ _ _ _))))
-                ▸ heap_unmap_part c.thread w z.0 (range base.address total) p size xs
-                    (same_block ∙ z.1) part)
+                ▸ heap_unmap_part c.thread w pages z.0 (range base.address total) p size xs
+                    (same_block ∙ z.1) refl part)
             λ _. choosing _ z itself)
 
   -- A refusal changes nothing. Otherwise the bytes past `size` are uninitialized.
@@ -238,13 +242,13 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
             (perform_plain D.target me (map_pages new_size) (some address) w)
             (storing (trimmed size xs)) then_stores
 
-    remaps : (z : (b : BlockId) × (block_id p ≡ some b)) (w : World)
+    remaps_pages : (z : (b : BlockId) × (block_id p ≡ some b)) (w : World)
         → p.address % D.target.page_size ≡ 0
         → Runs me w
             (bytes_at whole p size xs ∗ described_as pages p size z)
             Post
-            (perform D.target me (remap_pages p size new_size) (some address) w)
-    remaps z w aligned =
+            (and_with (perform_plain D.target me (load p size 1) tt w) unmapping)
+    remaps_pages z w aligned =
         let bytes = bytes_at whole p size xs in
         let token = described_as pages p size z in
         let Loaded = λ (ys : Bytes). given (trimmed size xs ≡ ys) bytes in
@@ -258,11 +262,32 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
                   entailed (
                     mono itself
                       (at_split _ _ _ ⨾ mono itself (from_view _ (variable_objective _ _ _ _))))
-                  ▸ heap_unmap me it.1 z.0 p size xs z.1 aligned
+                  ▸ heap_unmap me it.1 pages z.0 p size xs z.1 refl aligned
                   ▸ goes_on me it.1 (λ _. freed_as pages p size z) Post
                       (perform_plain D.target me (unmap_pages p size) tt it.1)
                       (mapping (trimmed size xs)) (then_maps (freed_as pages p size z))
                   ▸ entailed (along (λ ys. heap_step me it.1 Post (unmapping (ys, it.1))) same)
+
+    remaps : (z : (b : BlockId) × (block_id p ≡ some b)) (w : World)
+        → p.address % D.target.page_size ≡ 0
+        → Runs me w
+            (bytes_at whole p size xs ∗ described_as pages p size z)
+            Post
+            (perform D.target me (remap_pages p size new_size) (some address) w)
+    remaps z w aligned = by do
+      begin [ "heap", "owned" ]
+      ordinary ← learn [ "heap", "owned" ] (
+          mono itself
+            (at_split _ _ _ ⨾ second _ ⨾ from_view _ (variable_objective _ _ _ _))
+          ⨾ maps_no_file w.memory w.history z.0 p (range p.address size) z.1)
+      update [ "heap", "owned" ] [ "after" ] (remaps_pages z w aligned)
+      finish [ "after" ] (
+          along
+            (λ is.
+              heap_step me w Post
+                (and_with (require (not is)) λ _.
+                  and_with (perform_plain D.target me (load p size 1) tt w) unmapping))
+            (sym ordinary))
 
   pub remap_pages_rule :
       {c : Claim} (p : Pointer) (size new_size : ℕ)

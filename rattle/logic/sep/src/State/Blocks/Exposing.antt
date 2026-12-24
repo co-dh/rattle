@@ -132,12 +132,12 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ where
         ⨾ state_contains _ _ q (located z.0 p.address 1) λ _. x)
     exact [] (give (z.0, z.1, find_bytes memory q z.0 p.address 1 (λ _. x) omega has))
 
-  abbrev exposed_if_there : Memory → Option BlockId → Assertion
+  abbrev pub exposed_if_there : Memory → Option BlockId → Assertion
   exposed_if_there memory o =
       for_any λ (z : (b : BlockId) × (it : Block) × (o ≡ some b) × (get_elem? memory b ≡ some it)).
         exists λ q. variable M.exposures z.0 q true
 
-  marks_exposed : (memory : Memory) (h : History) (o : Option BlockId)
+  pub marks_exposed : (memory : Memory) (h : History) (o : Option BlockId)
       → Update emp
           (heap_state memory h)
           (heap_state (mark_exposed o memory) h ∗ exposed_if_there memory o)

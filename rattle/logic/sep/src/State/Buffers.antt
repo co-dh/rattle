@@ -21,7 +21,7 @@ from RattleLanguage.Target use signed_word
 from RattleLanguage.Types use Declarations
 from RattleLanguage.Value use Byte, Value, byte, fits as value_fits, no_provenance, uninit
 from RattleMachine.World use
-    World, fill_buffers, perform, perform_plain, send_buffers, sent_numbers, start_call
+    World, fill_buffers, map_file, perform, perform_plain, send_buffers, sent_numbers, start_call
 from RattleMemory.Memory use ThreadId, load_bytes
 from RattleMemory.Result use
     Result, assume, done, impossible, require, required, undefined, ◌>>=◌ as and_with,
@@ -43,7 +43,7 @@ from RattleTriples.Memory {𝓁} use Machine, bytes_at
 from RattleTriples.State {𝓁} use heap_state
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_or, length
-from std.Bool use Bool, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -120,10 +120,10 @@ both_true a b h = grind only h
 at_most : (a b : ℕ) → leb a b ≡ true → a ≤ b
 at_most a b h = grind_qf only h
 
-abbrev as_bytes : List ℕ → List Byte
+abbrev pub as_bytes : List ℕ → List Byte
 as_bytes = map λ n. byte n no_provenance
 
-are_small : (numbers : List ℕ)
+pub are_small : (numbers : List ℕ)
     → all is_byte (as_bytes numbers) ≡ true
     → (all (λ n. ltb n 256) numbers ≡ true)
       × (length (as_bytes numbers) ≡ length numbers)
@@ -246,12 +246,12 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ ⦃D : Declarations⦄ (me : ThreadI
                   (sym (loaded_in s b.size own_junk h.0 h.1)
                     ∙ ap (λ xs. sent_numbers b.size xs own_junk) e))
 
-  abbrev world_step : World → Assertion → Result World → Assertion
+  abbrev pub world_step : World → Assertion → Result World → Assertion
   world_step w P undefined = never
   world_step w P impossible = emp
   world_step w P (done after) = heap_step me w (λ (_ : Unit {0}). P) (done (tt, after))
 
-  ends_in :
+  pub ends_in :
       {A : Type 0} (w : World) (Φ : A → Assertion) (P : Assertion) (r : Result (A × World))
       (next : A × World → Result World)
       → ((it : A × World) → Update emp (holding_in me it.1 (Φ it.0)) (world_step it.1 P (next it)))
@@ -267,19 +267,19 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ ⦃D : Declarations⦄ (me : ThreadI
     ])
   ends_in _ _ _ _ _ _ = entailed itself
 
-  afterwards : {P Q : Assertion} (w : World)
+  pub afterwards : {P Q : Assertion} (w : World)
       → P ⊢ Q
       → (r : Result World) → world_step w P r ⊢ world_step w Q r
   afterwards w e (done _) = for_each λ kept. choosing _ kept (mono itself (at_mono _ e))
   afterwards _ _ _ = itself
 
-  if_assumed : (w : World) (P Q : Assertion) (r : Result World) (b : Bool)
+  pub if_assumed : (w : World) (P Q : Assertion) (r : Result World) (b : Bool)
       → (b ≡ true → Update emp P (world_step w Q r))
       → Update emp P (world_step w Q (and_next (assume b) r))
   if_assumed w P Q r true step = step refl
   if_assumed w P Q r false _ = entailed forget
 
-  fills :
+  pub fills :
       (buffers : List Buffer) (old : ℕ → Bytes) (received : List (List ℕ)) (F : Assertion)
       (w : World)
       → Update emp (holding_in me w (incoming buffers old ∗ F)) (
@@ -459,7 +459,7 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ ⦃D : Declarations⦄ (me : ThreadI
         call_step me w (replied me (completed call received result))
           λ (answer : ℤ). (result ≡ answer) × MayAnswer call w.trace received result
 
-    then_logged : (B : Assertion) (r : Result World) (passes : Bool)
+    pub then_logged : (B : Assertion) (r : Result World) (passes : Bool)
         → (value_fits (signed_word D.target) result
             && call.row.allows w.trace (completed call received result))
           ≡ passes
@@ -479,17 +479,3 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ ⦃D : Declarations⦄ (me : ThreadI
       exact [ "heap", "buffers" ] (give (kept.0, kept.1, refl, (refl, (holds, tests.0, tests.1))))
     then_logged _ (done _) false _ = forget
     then_logged _ _ _ _ = itself
-
-    pub heap_reply : (old : ℕ → Bytes) (F : Assertion)
-        → Update emp
-            (heap_state w.memory w.history ∗ (incoming call.filled old ∗ F) at w.history.views me)
-            (reply_step
-              (filled_in call.filled old received ∗ F)
-              (perform D.target me (await_reply call) (received, result) w))
-    heap_reply old F =
-        fills call.filled old received F w
-        ▸ entailed (
-            then_logged _ (fill_buffers D.target me call.filled received w)
-              (value_fits (signed_word D.target) result
-                && call.row.allows w.trace (completed call received result))
-              refl)

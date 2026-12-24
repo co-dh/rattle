@@ -11,7 +11,7 @@ from RattleAssertions.Shares use half, whole
 from RattleAssertions.Views use no_accesses
 from RattleLanguage.Bytes use Bytes, Range, end_of, in_range, is_inside, range
 from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, unmap_pages
-from RattleLanguage.Options use all, any
+from RattleLanguage.Options use all, any, bind
 from RattleLanguage.Target use address_space
 from RattleLanguage.Types use Declarations
 from RattleLanguage.Value use BlockId, Byte, Pointer
@@ -19,7 +19,8 @@ from RattleMachine.History use History, record_access
 from RattleMachine.World use World, access_at, perform_plain, plain_access, refusals
 from RattleMemory.Memory use
     Block, BlockKind, Memory, MemoryChoice, ThreadId, access, allocate, block_id, deallocate,
-    has_address, is_clear_of, is_pages, new_block, pages, perform_memory, pointer_into
+    has_address, is_clear_of, is_file, is_pages, maps_file, new_block, pages, perform_memory,
+    pointer_into
 from RattleMemory.Proofs.Memory use is_clear
 from RattleMemory.Result use
     Result, assume, done, impossible, require, ◌>>=◌ as and_with, ◌>>◌ as and_next
@@ -197,6 +198,10 @@ block_of {kind} {r} d = record (fresh_block kind r d.contents d.writable) {
   exposed = d.exposed;
 }
 
+-- The machine unmaps less than 256 KiB of a file at once.
+abbrev pub MayUnmap : BlockKind → (size : ℕ) → Type 0
+MayUnmap kind size = (is_pages kind && (not (is_file kind) || ltb size 0x4_0000)) ≡ true
+
 mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ where
   -- The heap, less what it knows of statics and thread locals.
   abbrev pub heap_core : Memory → History → Assertion
@@ -306,6 +311,19 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ where
           let is : shape it ≡ seen_as = cc only e in
           by_life it got it.live refl (ap description is ∙ d)
 
+  pub maps_no_file : (memory : Memory) (h : History) (b : BlockId) (p : Pointer) (r : Range)
+      → block_id p ≡ some b
+      → heap_state memory h ∗ described b (in_use (pages, r)) ⊢ truth (maps_file memory p ≡ false)
+  maps_no_file memory h b p r in_block =
+      mono (heap_apart memory h ⨾ first _) itself
+      ⨾ core_knows memory h b pages r
+      ⨾ for_each λ d. give (
+          let shows = λ (o : Option Block). elim o as (λ _. Bool) [
+            | some block ↦ is_file block.kind
+            | none ↦ false
+          ] in
+          ap (λ o. shows (bind o (get_elem? memory))) in_block ∙ ap shows d.got)
+
   mod _ ⦃D : Declarations⦄ (me : ThreadId) (w : World) where
     -- An operation that allocates a block of like bytes, which counts as writing them.
     pub heap_allocate :
@@ -319,6 +337,7 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ where
         → ((p : Pointer) → plain_access o (answer p) ≡ access_at p r.size true false)
         → ((p : Pointer) → refusals o (answer p) w.trace ≡ w.trace)
         → ((p : Pointer)
+            → p.address ≡ r.start
             → Placed p r.size align
             → bytes_at whole p r.size (λ _. x) ∗ allocation kind p r.size ⊢ Φ (answer p))
         → Update emp
@@ -363,7 +382,7 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ where
                     (ap (λ y. label_of (shape_of y)) (unborn w.memory) ∙ sym unlabeled)))
             have [ "state", "layout", "lasting" ] [ "heap" ] (assoc' _ _ _ ⨾ heap_together later h)
             finish [ "heap", "bytes", "token" ] (
-                mono itself (at_join _ _ _ ⨾ at_mono _ (post p made.1))
+                mono itself (at_join _ _ _ ⨾ at_mono _ (post p refl made.1))
                 ⨾ stepped me w Φ (answer p) later h
                     (plain_done me o choice w _ _ (some new) _ (on_memory ∙ ap answered made.0)
                         (is_access p) recorded
@@ -560,28 +579,30 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ where
                   ∙ ap (freeing (b, block_of d)) allowed))
           λ _. is_access
 
-    unmaps : (b : BlockId) (p : Pointer) (size : ℕ) (r : Range) (lives : Bool)
+    unmaps : (kind : BlockKind) (b : BlockId) (p : Pointer) (size : ℕ) (r : Range) (lives : Bool)
+        → MayUnmap kind size
         → p.address % D.target.page_size ≡ 0
         → (size % D.target.page_size ≡ 0) ⊎ (p.address + size ≡ end_of r)
         → ltb size r.size ≡ lives
-        → (d : Described w.memory b pages r) → access w.memory p size ≡ done (b, block_of d)
+        → (d : Described w.memory b kind r) → access w.memory p size ≡ done (b, block_of d)
         → perform_memory D.target (unmap_pages p size) tt w.memory
           ≡ done (tt,
               set w.memory b
                 (record (block_of d) { holes = range p.address size ∷ d.holes; live = lives }))
-    unmaps b p size r lives starts ends is_part d found =
+    unmaps kind b p size r lives can starts ends is_part d found =
         let page = D.target.page_size in
         let test = λ (it : Block).
           is_pages it.kind
           && eqb (p.address % page) 0
-          && (eqb (size % page) 0 || eqb (p.address + size) (end_of it.addresses)) in
+          && (eqb (size % page) 0 || eqb (p.address + size) (end_of it.addresses))
+          && (not (is_file it.kind) || ltb size 0x4_0000) in
         let unmapping = λ (y : BlockId × Block) (t live : Bool). and_next (require t) (
           succeeds (
             set w.memory y.0
               (record y.1 { holes = range p.address size ∷ y.1.holes; live = live }))) in
         let allowed : test (block_of d) ≡ true = elim ends [
-          | inl e ↦ grind_qf only (starts, e)
-          | inr e ↦ grind_qf only (starts, e)
+          | inl e ↦ grind_qf only (can, starts, e)
+          | inr e ↦ grind_qf only (can, starts, e)
         ] in
         ap (λ y. and_with y λ m. succeeds {A = Unit {0} × Memory} (tt, m))
           (ap
@@ -591,35 +612,40 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ where
             ∙ λ i. unmapping (b, block_of d) (allowed i) (is_part i))
 
     -- Unmapping the whole of a mapping.
-    pub heap_unmap : (b : BlockId) (p : Pointer) (size : ℕ) (xs : Bytes)
+    pub heap_unmap : (kind : BlockKind) (b : BlockId) (p : Pointer) (size : ℕ) (xs : Bytes)
         → block_id p ≡ some b
+        → MayUnmap kind size
         → p.address % D.target.page_size ≡ 0
-        → Frees (unmap_pages p size) tt pages b p size xs
-    heap_unmap b p size xs in_block aligned =
+        → Frees (unmap_pages p size) tt kind b p size xs
+    heap_unmap kind b p size xs in_block can aligned =
         let dies : ltb size size ≡ false = grind_qf in
-        heap_end (unmap_pages p size) tt tt pages (λ holes. range p.address size ∷ holes) b p size
-          xs in_block (unmaps b p size (range p.address size) false aligned (inr refl) dies)
+        heap_end (unmap_pages p size) tt tt kind (λ holes. range p.address size ∷ holes) b p size
+          xs in_block
+          (unmaps kind b p size (range p.address size) false can aligned (inr refl) dies)
           (λ _. refl) refl
 
-    pub heap_unmap_part : (b : BlockId) (mapping : Range) (p : Pointer) (size : ℕ) (xs : Bytes)
+    pub heap_unmap_part : (kind : BlockKind) (b : BlockId) (mapping : Range) (p : Pointer)
+        (size : ℕ) (xs : Bytes)
         → block_id p ≡ some b
+        → MayUnmap kind size
         → ArePages (range p.address size) mapping
         → Update emp
             (heap_state w.memory w.history
               ∗ bytes_at whole p size xs at w.history.views me
-              ∗ described b (in_use (pages, mapping)))
+              ∗ described b (in_use (kind, mapping)))
             (heap_step me w
-              (λ _. described b (in_use (pages, mapping)))
+              (λ _. described b (in_use (kind, mapping)))
               (perform_plain D.target me (unmap_pages p size) tt w))
-    heap_unmap_part b mapping p size xs in_block part =
+    heap_unmap_part kind b mapping p size xs in_block can part =
         let hole = range p.address size in
         let smaller = part.not_all in
         let lives : ltb size mapping.size ≡ true = grind_qf only smaller in
-        heap_remove (unmap_pages p size) tt tt pages mapping (λ holes. hole ∷ holes) true b p size
+        heap_remove (unmap_pages p size) tt tt kind mapping (λ holes. hole ∷ holes) true b p size
           xs in_block part.inside
           (λ d a.
             one_more (in_range mapping a) (in_range hole a) (any (λ old. in_range old a) d.holes))
-          (unmaps b p size mapping true part.starts_a_page part.ends_a_page lives) (λ _. refl) refl
+          (unmaps kind b p size mapping true can part.starts_a_page part.ends_a_page lives)
+          (λ _. refl) refl
       where
         one_more : (inside new old : Bool)
             → (inside && not (new || old)) ≡ ((inside && not old) && not new)
