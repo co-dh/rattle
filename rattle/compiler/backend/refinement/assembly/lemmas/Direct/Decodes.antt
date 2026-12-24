@@ -238,6 +238,12 @@ mod _ (c : CpuModel) (apx : Bool) where
         (λ _. holds refl, λ _. holds refl)
   is_read (W.add_byte_products to a b) _ =
       from0 (W.add_byte_products to a) b (λ _. holds refl, λ _. holds refl)
+  is_read (W.multiply_halves to a b) _ =
+      from0 (W.multiply_halves to a) b (λ _. holds refl, λ _. holds refl)
+  is_read (W.to_doubles true w to b) _ =
+      from1 (λ i. W.to_doubles true i to) w b (λ _. holds refl, λ _. holds refl)
+  is_read (W.to_doubles false w to b) _ =
+      from1 (λ i. W.to_doubles false i to) w b (λ _. holds refl, λ _. holds refl)
   is_read (W.ternary w to a b table) _ =
       from1 (λ i x. W.ternary i to a x table) w b (λ _. holds refl, λ _. holds refl)
   is_read (W.slide w to a b count) _ =

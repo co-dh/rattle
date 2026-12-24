@@ -59,15 +59,18 @@ shifted_far right_signed size n count small is_far =
     rw ((shifted_out _ n count is_far).1 small, (shifted_out _ _ count is_far).1 other,
       div-eq_of_lt small, div-eq_of_lt other)
 
+pub shifted_min : (o : Shift) (size : Size) (n count : ℕ)
+    → Fits size n
+    → shifted o size n count ≡ shifted o size n (min count (bits size))
+shifted_min o size n count small =
+    by_cases (ltb count (bits size)) (λ near. ap (shifted o size n) (omega (is_less near))) λ far.
+      let is_far : bits size ≤ count = grind_qf only far in
+      shifted_far o size n count small is_far ∙ ap (shifted o size n) omega
+
 pub shift_lane-eq : (o : Shift) (size : Size) (n count : ℕ)
     → Fits size n
     → shift_by (to_shift o) (to_w size) n count ≡ shifted o size n (min count (bits size))
-shift_lane-eq o size n count small =
-    by_law o
-    ∙ by_cases (ltb count (bits size)) (λ near. ap (shifted o size n) (omega (is_less near)))
-        λ far.
-          let is_far : bits size ≤ count = grind_qf only far in
-          shifted_far o size n count small is_far ∙ ap (shifted o size n) omega
+shift_lane-eq o size n count small = by_law o ∙ shifted_min o size n count small
   where
     by_law : (it : Shift) → shift_by (to_shift it) (to_w size) n count ≡ shifted it size n count
     by_law left = shl_by_law _ n count (fits_theirs size small) ∙ rw (bits-eq size)

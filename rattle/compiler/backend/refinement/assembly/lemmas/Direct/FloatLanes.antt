@@ -5,10 +5,10 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌^◌
 from Rattle.assembly_theory.specs.Direct use
-    conversion, float_op, float_predicate, fma_op, fma_order, round_mode
+    conversion, float_op, float_predicate, from_integers, fma_op, fma_order, round_mode
 from Rattle.assembly_theory.specs.Lemmas.Direct.Lengths use wraps
 from Rattle.assembly_theory.specs.Lemmas.Floats use
-    arithmetic-eq, converted-eq, from_integer-eq, fusing-eq, truncated-eq, unary-eq
+    arithmetic-eq, converted-eq, from_signed-eq, fusing-eq, truncated-eq, unary-eq
 from Rattle.assembly_theory.specs.Lemmas.Numbers use Fits
 from Rattle.x64.specs.Floats use to_whole
 use RattleAssembly.Floats as F
@@ -16,12 +16,13 @@ from RattleAssembly.Forms use has_unary_form
 from RattleAssembly.Operands use Width, invert, size_of, width32, width64
 use RattleIeee.Arithmetic
 use RattleIeee.Compare
-from RattleIeee.Float use Float, Format
-from RattleLemmas.Widths use w32
+from RattleIeee.Float use Float, Format, binary64
+from RattleLemmas.Widths use w32, w64
 from RattleX86Floats.Formats use default_controls, layout_of, precision_of
 from RattleX86Floats.Proofs.Comparisons use IsOutcome-compared
 from RattleX86Floats.Proofs.Conversions use
-    toNat-converted_float, toNat-converted_fromInt, toNat-converted_toInt
+    toNat-converted_float, toNat-converted_fromInt, toNat-converted_toInt,
+    toNat-converted_unsigned
 from RattleX86Floats.Proofs.Exact use Denotes-negate, nearest-mulAdd
 from RattleX86Floats.Proofs.Operations use
     rounds_once, toNat-FloatOp-apply, toNat-round_whole, toNat-sqrt
@@ -166,7 +167,8 @@ pub converts-eq : (o : F.OfFloat) (w : Width)
 unfolding Conversion-source Conversion-target
 converts-eq F.from_integer width32 _ control x =
     wraps _
-      (toNat-converted_fromInt control (F.format_of width32) _ w32 x ∙ from_integer-eq width32 _)
+      (toNat-converted_fromInt control (F.format_of width32) _ w32 x
+        ∙ from_signed-eq width32 width32 _)
 converts-eq F.to_integer width32 _ control x =
     toNat-converted_toInt control (F.format_of width32) _ w32 x
     ∙ truncated-eq (F.value width32 (toNat x))
@@ -174,10 +176,23 @@ converts-eq F.to_other_width width32 _ control x =
     wraps _ (toNat-converted_float control (F.format_of width64) x ∙ converted-eq width32 _)
 converts-eq F.from_integer width64 _ control x =
     wraps _
-      (toNat-converted_fromInt control (F.format_of width64) _ w32 x ∙ from_integer-eq width64 _)
+      (toNat-converted_fromInt control (F.format_of width64) _ w32 x
+        ∙ from_signed-eq width32 width64 _)
 converts-eq F.to_integer width64 _ control x =
     toNat-converted_toInt control (F.format_of width64) _ w32 x
     ∙ truncated-eq (F.value width64 (toNat x))
 converts-eq F.to_other_width width64 _ control x =
     wraps _ (toNat-converted_float control (F.format_of width32) x ∙ converted-eq width64 _)
 converts-eq _ _ never _ _ = absurd (cc only never)
+
+pub integers-eq : (is_signed : Bool) (w : Width) (control : Mxcsr)
+    (x : Bits (Z.bits (Conversion-source (from_integers is_signed w))))
+    → toNat (Conversion-apply (default_controls control) 64 x (from_integers is_signed w)).value
+      ≡ F.of_integer is_signed (size_of w) width64 (toNat x) % 2 ^ 64
+unfolding Conversion-source Conversion-target
+integers-eq true width32 control x =
+    wraps _ (toNat-converted_fromInt control binary64 _ w32 x ∙ from_signed-eq width32 width64 _)
+integers-eq true width64 control x =
+    wraps _ (toNat-converted_fromInt control binary64 _ w64 x ∙ from_signed-eq width64 width64 _)
+integers-eq false width32 control x = wraps _ (toNat-converted_unsigned control binary64 _ x)
+integers-eq false width64 control x = wraps _ (toNat-converted_unsigned control binary64 _ x)

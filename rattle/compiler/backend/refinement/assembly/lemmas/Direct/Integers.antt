@@ -3,8 +3,9 @@
 
 -- Arithmetic and logic on 512 bits.
 
-from Prim.Native.Nat use min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
 from Rattle.assembly_theory.specs.Direct use binary, of_size, source, wide_instr, zmm
+from Rattle.assembly_theory.specs.Lemmas.Bits use shifted_min
 from Rattle.assembly_theory.specs.Lemmas.Direct.Performs use
     IsRight, Wide, by_operands, toNat-lane, toNat-ofLanes
 from Rattle.assembly_theory.specs.Lemmas.Lanes use IsLanewise, integers-eq, lane-div, on_both_halves
@@ -19,18 +20,19 @@ from Rattle.x64_performs.specs.Lemmas.Vectors.Forms use xm_lanes
 from Rattle.x64_performs.specs.Lemmas.Vectors.LaneValues use same_pairs, same_shift_by
 from RattleAssembly.Forms use are_far, integer_opcode, wide_opcode
 from RattleAssembly.Operands use
-    Shift, Width, invert, left, right_signed, shifted, sign_extended, width32
+    Shift, Width, left, right_signed, shifted, sign_extended, width32
 from RattleAssembly.Proofs.Lanes use joined-add, joined-cong
 from RattleAssembly.State use Size, bits, bytes, joined, lane, size16, size32, size64, size8
 use RattleAssembly.Vector as V
 use RattleAssembly.Wide as W
 from RattleLemmas.Lanes use join_lanes, lanes as Digits-lanes, lanewise
-from RattleLemmas.Proofs.Tests use by_order
-from RattleLemmas.Widths use w128, w32, w8
+from RattleLemmas.Widths use w128, w32, w64, w8
+from RattleLemmas.Words use sign_extend, truncate
 from RattleX86Arithmetic.Blocks use IsBlockwise
 from RattleX86Arithmetic.Proofs.Lanes use as_truncated
 from RattleX86Arithmetic.Proofs.Packed use
-    Computes-pmaxs, Computes-pmaxu, Computes-pmins, Computes-pminu, Computes-pmull
+    Computes-pmaxs, Computes-pmaxu, Computes-pmins, Computes-pminu, Computes-pmuldq,
+    Computes-pmull
 from RattleX86Arithmetic.Proofs.Ternary use toNat-vpternlog
 from RattleX86Instructions.Vectors use unmasked_operands
 from RattleX86Words.Conversions use from_Size
@@ -53,16 +55,14 @@ use X86.Machine.Prog
 use X86.Sem.Sem
 from X86.Std.BitVec use add, toNat_lt, toNat_ofNat
 use X86.Std.Int as I
-from X86.Syntax.General use ShiftOp, Sign
+from X86.Syntax.General use Sign
 from X86.Syntax.Instr use Instr
 from X86.Syntax.LaneSize use PmaddOp-lane
 from X86.Syntax.Operand use Encoding, Length
 from X86.Syntax.Simd use PackedOp, PmaddOp
 from X86.Syntax.VecShape use
     Packed-operands, Shape, Shape-whole, Shifted-embed, Unary-operands, Unmasked-operands
-from native.Bits use two-pow-le-two-pow
 from native.Bool use ltb
-from native.Nat use div-eq_of_lt
 from std.Bool use false, true
 from std.List use [], ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -180,21 +180,13 @@ shift_lanes o size to from count is_valid =
         as_truncated _ _
           (rw (toNat-ofNat_of_lt 8 count (grind_qf only is_valid)) (shifts size o count z))
 
-shifted_out : (n count : ℕ) → n < 2 ^ 64 → n / 2 ^ count ≡ n / 2 ^ min count 64
-shifted_out n count small =
-    by_order count 64 (λ _few. ap (λ it. n / 2 ^ it) omega)
-      λ many.
-        div-eq_of_lt (omega (two-pow-le-two-pow 64 count many))
-        ∙ sym (div-eq_of_lt (omega (two-pow-le-two-pow 64 (min count 64) omega)))
-
-shifts_signed : (x y : Bits 64)
-    → toNat (PackedOp-apply x y (PackedOp.shiftv ShiftOp.sar))
-      ≡ V.on_integers (V.shifted_by right_signed) size64 (toNat x) (toNat y) % 2 ^ 64
+shifts_by : (size : Size) (o : Shift) (x y : Bits (bits size))
+    → toNat (PackedOp-apply x y (PackedOp.shiftv (lane_shift (to_shift o))))
+      ≡ V.on_integers (V.shifted_by o) size (toNat x) (toNat y) % 2 ^ bits size
 unfolding PackedOp-apply
-shifts_signed x y = as_truncated _ _ (
-    shifts size64 right_signed (toNat y) x
-    ∙ rw (shifted_out (toNat x) (toNat y) (toNat_lt x),
-        shifted_out (invert size64 (toNat x)) (toNat y) omega))
+shifts_by size o x y =
+    as_truncated _ _
+      (shifts size o (toNat y) x ∙ shifted_min o size (toNat x) (toNat y) (toNat_lt x))
 
 -- For the operations on lanes of 64 bits that VEX lacks.
 on_words : (o : V.OnIntegers) (theirs : PackedOp) (to a : ℕ) (b : V.Source)
@@ -206,6 +198,14 @@ unfolding runs zipLanes
 on_words o theirs to a b is_it same is_valid =
     by_lanes size64 to a b (λ _ x y. PackedOp-apply x y theirs) (λ _. V.on_integers o size64)
       (grind_qf only is_valid) (ap Model.exec is_it) λ _. same
+
+shift_words : (o : Shift) (to a : ℕ) (b : V.Source)
+    → IsRight (W.integers (V.shifted_by o) size16 to a b)
+unfolding runs zipLanes
+shift_words o to a b is_valid =
+    by_lanes size16 to a b (λ _ x y. PackedOp-apply x y (PackedOp.shiftv (lane_shift (to_shift o))))
+      (λ _. V.on_integers (V.shifted_by o) size16) (grind_qf only is_valid) refl
+      λ _. shifts_by size16 o
 
 pub integers :
     (o : V.OnIntegers) (size : Size) (to a : ℕ) (b : V.Source) → IsRight (W.integers o size to a b)
@@ -236,7 +236,8 @@ integers (V.greatest true) size64 to a b = on_words (V.greatest true) _ to a b r
     rw (signed_less-eq size64 _ _ (toNat_lt y) (toNat_lt x)) at
       (Computes-pmaxs (from_Size Z.b64) x y)
 integers (V.shifted_by right_signed) size64 to a b =
-    on_words (V.shifted_by right_signed) _ to a b refl shifts_signed
+    on_words (V.shifted_by right_signed) _ to a b refl (shifts_by size64 right_signed)
+integers (V.shifted_by o) size16 to a b = shift_words o to a b
 integers (V.shifted_by o) size8 to a b =
     by_blocks (V.shifted_by o) size8 to a b Z.b8 _ _ id refl refl (same_shift_by (to_shift o) Z.b8)
 integers (V.shifted_by o) size to a b =
@@ -257,6 +258,18 @@ integers V.byte_products size to a b =
 integers o size8 to a b = by_blocks o size8 to a b Z.b8 _ _ id refl refl (same_pairs Z.b8 _)
 integers o size to a b =
     by_blocks o size to a b (of_size size) _ _ id refl refl (same_pairs (of_size size) _)
+
+pub multiply_halves : (to a : ℕ) (b : V.Source) → IsRight (W.multiply_halves to a b)
+unfolding runs zipLanes
+multiply_halves to a b is_valid =
+    by_lanes size64 to a b (λ _ x y. PackedOp-apply x y (PackedOp.pmuldq Sign.signed))
+      (λ _ x y. low x * low y) is_valid refl
+      λ _ x y. Computes-pmuldq x y ∙ rw (extends x, extends y) refl
+  where
+    low : ℕ → ℕ
+    low n = sign_extended size32 size64 (n % 2 ^ 32)
+    extends : (x : Bits 64) → sign_extend w32 w64 (truncate w32 (toNat x)) ≡ low (toNat x)
+    extends x = extend-eq size32 size64 (toNat x % 2 ^ 32) omega omega
 
 adds_product : (sum : I.Int) (n : ℕ) (x y : Bits 32) (k : ℕ)
     → toNat (ofInt 32 sum) ≡ n % 2 ^ 32

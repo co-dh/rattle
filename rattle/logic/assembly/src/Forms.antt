@@ -512,6 +512,8 @@ wide_opcode V.product size64 = 0x240
 wide_opcode (V.least is_signed) size64 = integer_opcode (V.least is_signed) size32
 wide_opcode (V.greatest is_signed) size64 = integer_opcode (V.greatest is_signed) size32
 wide_opcode (V.shifted_by right_signed) size64 = 0x246
+wide_opcode (V.shifted_by left) size16 = 0x212
+wide_opcode (V.shifted_by right) size16 = 0x210
 wide_opcode o size = integer_opcode o size
 
 abbrev pub names_64 : V.OnIntegers → Size → Bool
@@ -520,6 +522,7 @@ names_64 V.only_second_bits _ = false
 names_64 V.any_bits _ = false
 names_64 V.differing_bits _ = false
 names_64 V.byte_distances _ = false
+names_64 (V.shifted_by _) size = is_larger size
 names_64 _ size = is_64 size
 
 abbrev pub wide_shift_opcode : Shift → Size → ℕ
@@ -577,7 +580,10 @@ wide_form (W.floats o w to a b) = wide_floats o w to a b
 wide_form (W.of_floats o w to from) =
     evex (unary_opcode o w).0 (is_64 (F.size_taken o w)) (unary_opcode o w).1 to 0 0
       (source_place from) (unary_constant o)
+wide_form (W.to_doubles is_signed w to from) =
+    evex prefix_f3 (is_wide w) (cond is_signed 0x1e6 0x17a) to 0 0 (source_place from) []
 wide_form (W.shuffle to from order) = evex prefix_66 false 0x170 to 0 0 (direct from) [ order ]
+wide_form (W.multiply_halves to a b) = evex prefix_66 true 0x228 to a 0 (source_place b) []
 wide_form (W.add_byte_products to a b) = evex prefix_66 false 0x250 to a 0 (source_place b) []
 wide_form (W.ternary w to a b table) =
     evex prefix_66 (is_wide w) 0x325 to a 0 (source_place b) [ table ]
@@ -640,7 +646,9 @@ wide_exists (W.shift_lanes _ size to from count) =
     ltb 8 (bits size) && is_far to && is_far from && ltb count (bits size)
 wide_exists (W.floats o _ to a b) = not (is_test o) && are_far to a b
 wide_exists (W.of_floats o _ to from) = has_unary_form o && is_far to && is_far_source from
+wide_exists (W.to_doubles _ _ to from) = is_far to && is_far_source from
 wide_exists (W.shuffle to from order) = is_far to && is_far from && ltb order 256
+wide_exists (W.multiply_halves to a b) = are_far to a b
 wide_exists (W.add_byte_products to a b) = are_far to a b
 wide_exists (W.ternary _ to a b table) = are_far to a b && ltb table 256
 wide_exists (W.slide w to high low count) =

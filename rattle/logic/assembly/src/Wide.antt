@@ -6,7 +6,8 @@
 from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 use RattleAssembly.Floats as F
 from RattleAssembly.Operands use
-    Address, Shift, Width, effective, invert, is_negative, low_part, shifted, sign_extended, size_of
+    Address, Shift, Width, effective, invert, is_negative, low_part, shifted, sign_extended,
+    size_of, width64, wrap
 from RattleAssembly.Scalar use Count, counted
 from RattleAssembly.State use
     Register, Registers, Size, Step, bits, bytes, done, lane, load, set_flags, set_general,
@@ -82,7 +83,11 @@ pub data Wide : Type 0 where
   shift_lanes : Shift → Size → (to from count : ℕ) → Wide
   floats : F.OnFloats → Width → (to a : ℕ) → Source → Wide
   of_floats : F.OfFloat → Width → (to : ℕ) → Source → Wide
+  -- Eight integers of this width.
+  to_doubles : (is_signed : Bool) → Width → (to : ℕ) → Source → Wide
   shuffle : (to from order : ℕ) → Wide
+  -- The products of the signed low halves of lanes of 64 bits.
+  multiply_halves : (to a : ℕ) → Source → Wide
   -- It adds to the destination's lanes of 32 bits.
   add_byte_products : (to a : ℕ) → Source → Wide
   ternary : Width → (to a : ℕ) → Source → (table : ℕ) → Wide
@@ -135,7 +140,12 @@ wide_step (shift_lanes o size to from count) s =
     V.vector_step (V.shift_lanes o size bits512 to from count) s
 wide_step (floats o w to a from) s = V.vector_step (V.floats o w bits512 to a from) s
 wide_step (of_floats o w to from) s = V.vector_step (V.of_floats o w bits512 to from) s
+wide_step (to_doubles is_signed w to from) s = fetch (8 * bytes (size_of w)) from s λ n.
+    fill to s size64 λ k. F.of_integer is_signed (size_of w) width64 (lane (size_of w) k n)
 wide_step (shuffle to from order) s = V.vector_step (V.shuffle bits512 to from order) s
+wide_step (multiply_halves to a from) s = fetch 64 from s λ b.
+    let low = λ (k n : ℕ). sign_extended size32 size64 (wrap size32 (lane size64 k n)) in
+    fill to s size64 λ k. low k (s.vector a) * low k b
 wide_step (add_byte_products to a from) s = fetch 64 from s λ b.
     fill to s size32 λ k.
       lane size32 k (s.vector to) + byte_products (lane size32 k (s.vector a)) (lane size32 k b)

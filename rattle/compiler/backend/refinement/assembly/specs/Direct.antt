@@ -13,11 +13,12 @@ use RattleAssembly.Floats as F
 from RattleAssembly.Forms use place_of
 from RattleAssembly.Operands use Operand, Shift, Width, left, size_of
 from RattleAssembly.Scalar use Count, of_ones
-from RattleAssembly.State use Register, Size, size16, size8
+from RattleAssembly.State use Register, Size, size16, size64, size8
 use RattleAssembly.Vector as V
 use RattleAssembly.Wide as W
 from RattleIeee.Arithmetic use Rounding, toward_negative, toward_positive, toward_zero
-from RattleX86Floats.Formats use precision_of, sse_precision
+from RattleIeee.Float use binary64
+from RattleX86Floats.Formats use ieee_precision, precision_of, sse_precision
 from X86.Base.Bits use ofNat
 use X86.Base.Size as Z
 from X86.State.Mxcsr use RoundMode
@@ -157,6 +158,10 @@ conversion F.from_integer w = ints_to (F.format_of w)
 conversion F.to_integer w = to_ints (F.format_of w)
 conversion _ w = across (F.format_of (F.other w))
 
+abbrev pub from_integers : (is_signed : Bool) → Width → S.Conversion
+from_integers is_signed w =
+    S.Conversion.fromInt (sign is_signed) (sw (to_width (size_of w))) (ieee_precision binary64)
+
 abbrev pub on_floats : F.OnFloats → Width → V.Length → (to a : ℕ) → V.Source → S.SimdFloat
 on_floats (F.test t) w length to a b =
     S.SimdFloat.cmpPacked (float_predicate t) (sse_precision (F.format_of w)) (in_vex length to a b)
@@ -265,9 +270,13 @@ wide_instr (W.shift_lanes o size to from count) = Instr.simdInt (
       (byte count))
 wide_instr (W.floats o w to a b) = vector_instr (V.floats o w V.bits512 to a b)
 wide_instr (W.of_floats o w to from) = vector_instr (V.of_floats o w V.bits512 to from)
+wide_instr (W.to_doubles is_signed w to from) =
+    Instr.simdConvert
+      (S.SimdConvert.packed (from_integers is_signed w) (one to (float_source from)))
 wide_instr (W.shuffle to from order) = Instr.simdShuffle (
     S.SimdShuffle.shuffle S.ShuffleOp.pshufd (O.OrMmx.vec (one to (O.VecSource.reg (zmm from))))
       (byte order))
+wide_instr (W.multiply_halves to a b) = binary size64 to a b (S.PackedOp.pmuldq Sign.signed)
 wide_instr (W.add_byte_products to a b) =
     Instr.simdInt (
       S.SimdInt.vpdp Z.Size16Down.b8 Sign.unsigned Sign.signed S.Overflow.wrap

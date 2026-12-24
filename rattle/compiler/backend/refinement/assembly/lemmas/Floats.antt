@@ -16,14 +16,14 @@ from Rattle.x64_theory.specs.Lemmas.Floats use on_lane, on_three
 use RattleAssembly.Floats as F
 from RattleAssembly.Forms use has_first_form, is_fused, is_test
 from RattleAssembly.Operands use Width, invert, is_negative, size_of, width32, width64
-from RattleAssembly.State use joined, lane, size32
+from RattleAssembly.State use joined, lane, size32, size64
 use RattleIeee.Arithmetic
 from RattleIeee.Bits use hid, nan_bits, quiet, to_bits, top
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, Format, down, fin, inf, is_nan, nan, up
 from RattleIntegers.Integer use negsuc, pos
 from RattleLemmas.Floats use convert, convert_value, from_int, quieted
-from RattleLemmas.Widths use w32
+from RattleLemmas.Widths use to_ℤ, w32, w64
 from RattleLemmas.Words use replace_low
 from RattleSep.Proofs.Ieee.Bits use nan_bits_is
 from RattleX86Floats.Results use
@@ -137,13 +137,21 @@ fusing-eq p t w a b c first second third =
 
 -- ## Conversions
 
-pub from_integer-eq :
-    (w : Width) (a : ℕ) → from_int (F.format_of w) w32 a ≡ F.of_float F.from_integer w a
+-- An integer of the width `v` to a float of the width `w`.
+pub from_signed-eq : (v w : Width) (a : ℕ)
+    → from_int (F.format_of w) (to_w (size_of v)) a ≡ F.of_integer true (size_of v) w a
 unfolding from_int
-from_integer-eq w a =
-    ap (λ n. to_bits (F.format_of w) (of_int (F.format_of w) n))
-      (by_sign w32 a (λ n. n ≡ cond (is_negative size32 a) (negsuc (invert size32 a)) (pos a))
-        (λ _low. grind_qf) λ _high. grind_qf)
+from_signed-eq v w a = ap (λ n. to_bits (F.format_of w) (of_int (F.format_of w) n)) (same v)
+  where
+    same : (v : Width)
+        → to_ℤ (to_w (size_of v)) a
+          ≡ cond (is_negative (size_of v) a) (negsuc (invert (size_of v) a)) (pos a)
+    same width32 =
+        by_sign w32 a (λ n. n ≡ cond (is_negative size32 a) (negsuc (invert size32 a)) (pos a))
+          (λ _low. grind_qf) λ _high. grind_qf
+    same width64 =
+        by_sign w64 a (λ n. n ≡ cond (is_negative size64 a) (negsuc (invert size64 a)) (pos a))
+          (λ _low. grind_qf) λ _high. grind_qf
 
 truncated_whole : (sign : Bool) (n : ℕ)
     → truncate_value w32 (fin sign n (pos 0)) ≡ F.truncated (fin sign n (pos 0)) % 2 ^ 32

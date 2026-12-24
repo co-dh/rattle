@@ -9,11 +9,12 @@ from RattleAssembly.Mnemonics.Places use
     Place, Three, Two, all_of, as_general, as_mask, as_source, as_vector, between, if_same, mask,
     memory, refused, to_mask, vector
 use RattleAssembly.Notation as N
+from RattleAssembly.Operands use width32, width64
 from RattleAssembly.State use Size, size16, size32, size64, size8
 from RattleAssembly.Vector use Source, bits128, bits256, bits512
 use RattleAssembly.WideNotation as W
 from native.Bool use eqb
-from std.Bool use cond
+from std.Bool use cond, false, true
 from std.Option use none
 
 abbrev two : (ℕ → Source → Instruction) → Two
@@ -134,6 +135,26 @@ vpermb = all_of bits512 (W.vperm size8)
 
 abbrev pub vpmultishiftqb : Three
 vpmultishiftqb = all_of bits512 W.vpmultishiftqb
+
+abbrev pub vpsllvw : Three
+vpsllvw = all_of bits512 W.vpsllvw
+
+abbrev pub vpsrlvw : Three
+vpsrlvw = all_of bits512 W.vpsrlvw
+
+abbrev pub vpmuldq : Three
+vpmuldq = all_of bits512 W.vpmuldq
+
+abbrev pub vcvtqq2pd : Two
+vcvtqq2pd = two (W.vcvt_to_pd true width64)
+
+abbrev pub vcvtuqq2pd : Two
+vcvtuqq2pd = two (W.vcvt_to_pd false width64)
+
+-- It takes 256 bits.
+abbrev pub vcvtudq2pd : Two
+vcvtudq2pd to from =
+    as_vector bits512 to λ x. as_source bits256 from (W.vcvt_to_pd false width32 x)
 
 abbrev pub vpermw : Three
 vpermw = all_of bits512 (W.vperm size16)

@@ -10,11 +10,11 @@ from RattleAssembly.Notation use Three
 from RattleAssembly.Operands use Address, Width, left, right, width32, width64
 from RattleAssembly.Operations use Operation, vector
 use RattleAssembly.Scalar as S
-from RattleAssembly.State use Register, Size, size32
+from RattleAssembly.State use Register, Size, size16, size32
 use RattleAssembly.Vector as V
 use RattleAssembly.Wide as W
 pub from RattleAssembly.Wide use after, before, different, not_after, not_before, same
-from std.Bool use false, true
+from std.Bool use Bool, false, true
 
 abbrev on_wide : W.Wide → Instruction
 on_wide it = perform (Operation.wide it)
@@ -70,6 +70,19 @@ vpermi2 size to low high = on_wide (W.look_up_in_place size to low high)
 
 abbrev pub vpmultishiftqb : Three
 vpmultishiftqb to starts words = on_wide (W.bytes_at to starts words)
+
+abbrev pub vpsllvw : Three
+vpsllvw to a counts = on_wide (W.integers (V.shifted_by left) size16 to a counts)
+
+abbrev pub vpsrlvw : Three
+vpsrlvw to a counts = on_wide (W.integers (V.shifted_by right) size16 to a counts)
+
+abbrev pub vpmuldq : Three
+vpmuldq to a b = on_wide (W.multiply_halves to a b)
+
+-- Eight integers to doubles, from lanes of the width's size, signed or not.
+abbrev pub vcvt_to_pd : (is_signed : Bool) → Width → (to : ℕ) → V.Source → Instruction
+vcvt_to_pd is_signed w to from = on_wide (W.to_doubles is_signed w to from)
 
 abbrev pub vplzcntd : (to : ℕ) → V.Source → Instruction
 vplzcntd to from = on_wide (W.count_bits S.of_leading_zeros width32 to from)
