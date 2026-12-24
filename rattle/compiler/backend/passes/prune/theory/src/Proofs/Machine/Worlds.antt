@@ -10,9 +10,10 @@ from RattleDenotation.Operations use
     compare_exchange, fence, find_thread_local, plain, remap_pages, swap, update, update_if, wait,
     wake
 from RattleDenotation.Platform use Buffer, OpenCall
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use Bytes, from_list, overwrite, range, read_number
 from RattleLanguage.Layout.Scalars use is_byte
-from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, load, map_pages, store, unmap_pages
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, expose, load, map_pages, store, unmap_pages
 from RattleLanguage.Options use all, bind, is_some, only_if
 from RattleLanguage.Syntax use acquire_release, seq_cst
 from RattleLanguage.Target use Endianness, Target, signed_word
@@ -21,10 +22,12 @@ from RattleMachine.History use
     Access, History, Location, Message, View, collide, insert_message, join, learn, message_at_age,
     messages_at, record_access, same_location, sees_conflicts, set_messages
 from RattleMachine.World use
-    RequestChoice, World, access_at, atomic_answer, before_seq_cst, fill_buffers, may_write,
-    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, send_buffers,
-    skips_nothing_fenced, start_call, written
-from RattleMemory.Memory use Memory, MemoryChoice, ThreadId, load_bytes, perform_memory, store_bytes
+    RequestChoice, World, access_at, atomic_answer, before_seq_cst, fill_buffers, map_file,
+    may_write, needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads,
+    send_buffers, skips_nothing_fenced, start_call, written
+from RattleMemory.Memory use
+    Memory, MemoryChoice, ThreadId, block_id, load_bytes, maps_file, mark_file, perform_memory,
+    store_bytes
 from RattleMemory.Proofs.Memory use IfDone
 from RattleMemory.Result use Result, assume, assumed, done, require, required, ◌>>=◌
 from RattleMemory.ThreadLocals use own_copy
@@ -35,8 +38,8 @@ from RattlePruning.Proofs.Live use
     LiveWorld, Scene, is_clear, op_is_clear
 from RattlePruning.Proofs.Machine.Calls use footprint_is_live, header_is_live, list_is_live
 from RattlePruning.Proofs.Machine.Memory use
-    load_is_live, memory_op_is_live, own_copy_is_live, store_is_live
-from RattlePruning.Proofs.Machine.Results use after, after_any, after_found
+    load_is_live, mark_is_live, memory_op_is_live, own_copy_is_live, store_is_live
+from RattlePruning.Proofs.Machine.Results use after, after_any, after_found, either_done
 from RattlePruning.Proofs.Options use
     every_at, every_both, every_cons, every_head, every_tail, no_element, only_if_holds
 from native.Bool use eqb, leb
@@ -348,6 +351,39 @@ mod _ (scene : Scene) where
                   λ stored later.
                     fill_is_live rest (drop 1 received) stored.1 later.1 (every_tail named)
 
+    pub assumed_is_live : (found : Option Pointer)
+        → IfSome (LivePointer scene) found
+        → IfDone (assumed found) (LivePointer scene)
+    assumed_is_live (some _) live = live
+    assumed_is_live none _ = tt
+
+    map_is_live : (received : List (List ℕ)) (result : ℤ) (world : World)
+        → LiveWorld scene world
+        → IfDone (map_file target me received result world) (LiveWorld scene)
+    map_is_live [] _ _ live = live
+    map_is_live [ numbers ] (pos address) world live =
+        let P = LiveWorld scene in
+        let bytes = map (λ n. byte n no_provenance) numbers in
+        let new = map_pages (length bytes) in
+        after_any P (assume (all is_byte bytes)) _ λ _.
+          after P _ (perform_plain target me new (some address) world) _
+            (plain_is_live new (some address) world live tt)
+            λ mapped a.
+              after P _ (assumed mapped.0) _ (assumed_is_live mapped.0 a.0) λ start is_live.
+                let at = is_clear scene start is_live in
+                let first = store start (length bytes) 1 (from_list bytes) in
+                after P _ (perform_plain target me first tt mapped.1) _
+                  (plain_is_live first tt mapped.1 a.1 (at, numbers_are_live numbers))
+                  λ stored b.
+                    let marked = λ (it : Unit {0} × World).
+                      done (record it.1 { memory = mark_file (block_id start) it.1.memory }) in
+                    after P (Replied (plain (expose start)))
+                      (perform_plain target me (expose start) tt stored.1) marked
+                      (plain_is_live (expose start) tt stored.1 b.1 at)
+                      λ exposed c. (mark_is_live scene exposed.1.memory c.1.0 start at, c.1.1)
+    map_is_live [ _ ] (negsuc _) _ _ = tt
+    map_is_live (_ ∷ _ ∷ _) _ _ _ = tt
+
     abbrev pub Opened : OpenCall × World → Type 0
     Opened it = LiveBuffers scene it.0.filled × LiveWorld scene it.1
 
@@ -380,12 +416,6 @@ mod _ (scene : Scene) where
                       λ sent later.
                         after_any Opened (require (row.accepts sent.0)) _ λ _. (named.1, later)
 
-    pub assumed_is_live : (found : Option Pointer)
-        → IfSome (LivePointer scene) found
-        → IfDone (assumed found) (LivePointer scene)
-    assumed_is_live (some _) live = live
-    assumed_is_live none _ = tt
-
     pub request_is_live : (request : Request) (choice : RequestChoice request) (world : World)
         → LiveWorld scene world
         → LiveRequest scene request
@@ -397,21 +427,23 @@ mod _ (scene : Scene) where
         let P = Replied (remap_pages pointer size new_size) in
         let at = is_clear scene pointer holds in
         let first = load pointer size 1 in
-        after P _ (perform_plain target me first tt world) _ (plain_is_live first tt world live at)
-          λ loaded a.
-            let old = unmap_pages pointer size in
-            after P _ (perform_plain target me old tt loaded.1) _
-              (plain_is_live old tt loaded.1 a.1 at)
-              λ freed b.
-                let new = map_pages new_size in
-                after P _ (perform_plain target me new (some address) freed.1) _
-                  (plain_is_live new (some address) freed.1 b.1 tt)
-                  λ mapped c.
-                    after P _ (assumed mapped.0) _ (assumed_is_live mapped.0 c.0) λ moved is_live.
-                      let last = store moved new_size 1 loaded.0 in
-                      after P _ (perform_plain target me last tt mapped.1) _
-                        (plain_is_live last tt mapped.1 c.1 (is_clear scene moved is_live, a.0))
-                        λ _ d. (is_live, d.1)
+        after_any P (require (not (maps_file world.memory pointer))) _ λ _.
+          after P _ (perform_plain target me first tt world) _
+            (plain_is_live first tt world live at)
+            λ loaded a.
+              let old = unmap_pages pointer size in
+              after P _ (perform_plain target me old tt loaded.1) _
+                (plain_is_live old tt loaded.1 a.1 at)
+                λ freed b.
+                  let new = map_pages new_size in
+                  after P _ (perform_plain target me new (some address) freed.1) _
+                    (plain_is_live new (some address) freed.1 b.1 tt)
+                    λ mapped c.
+                      after P _ (assumed mapped.0) _ (assumed_is_live mapped.0 c.0) λ moved is_live.
+                        let last = store moved new_size 1 loaded.0 in
+                        after P _ (perform_plain target me last tt mapped.1) _
+                          (plain_is_live last tt mapped.1 c.1 (is_clear scene moved is_live, a.0))
+                          λ _ d. (is_live, d.1)
     request_is_live (atomic acquire_release o pointer size) age world live holds =
         after (Replied (atomic acquire_release o pointer size)) Found
           (perform_atomic target me o pointer size age world) _
@@ -448,8 +480,14 @@ mod _ (scene : Scene) where
     request_is_live (wake _ _) _ _ live _ = (tt, live)
     request_is_live (await_reply call) (received, result) world live named =
         let P = Replied (await_reply call) in
-        after P (LiveWorld scene) (fill_buffers target me call.filled received world) _
-          (fill_is_live call.filled received world live named)
+        after P (LiveWorld scene)
+          (cond (call.row.maps && eqb (length call.filled) 0)
+            (map_file target me received result world)
+            (fill_buffers target me call.filled received world))
+          _
+          (either_done (LiveWorld scene) (call.row.maps && eqb (length call.filled) 0) _ _
+            (map_is_live received result world live)
+            (fill_is_live call.filled received world live named))
           λ _ last.
             after_any P
               (assume (

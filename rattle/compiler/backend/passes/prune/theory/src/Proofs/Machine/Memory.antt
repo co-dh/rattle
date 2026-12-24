@@ -15,10 +15,10 @@ from RattleLanguage.Value use BlockId, Pointer, byte, no_provenance, uninit
 from RattleLists.Elements use at_front, at_other, is_below
 from RattleMemory.Memory use
     Block, BlockKind, Memory, MemoryChoice, ThreadId, access, allocate, block_id, cast_pointer,
-    deallocate, exposes, find_block, holds_static, is_clear_of, is_pages, is_stack, is_thread_local,
-    load_bytes, mark_exposed, new_block, pages, perform_memory, pointer_into, stack, store_bytes,
+    deallocate, exposes, file_pages, find_block, holds_static, is_clear_of, is_stack,
+    is_thread_local, load_bytes, mark_exposed, mark_file, new_block, pages, perform_memory, pointer_into, stack, store_bytes,
     thread_local, unmap, write_block
-from RattleMemory.Proofs.Memory use IfDone
+from RattleMemory.Proofs.Memory use IfDone, may_unmap
 from RattleMemory.Result use Result, assume, done, require, required
 from RattleMemory.ThreadLocals use is_copy_of, own_copy
 from RattlePruning.Proofs.Code.Encoding use from_offset_is_live, overwrite_is_live
@@ -171,27 +171,48 @@ mod _ (scene : Scene) (memory : Memory) (live : LiveMemory scene memory) where
         (access_is_live pointer size at)
         λ found it.
           after_any (LiveMemory scene)
-            (require (
-              is_pages found.1.kind
-              && eqb (pointer.address % page_size) 0
-              && (eqb (size % page_size) 0
-                  || eqb (pointer.address + size) (end_of found.1.addresses))))
+            (require (may_unmap found.1 pointer page_size size))
             _ λ _. set_is_live found.0 _ it.1 it.0
+
+  change_is_live : (id : BlockId) (change : Block → Block)
+      → Visible scene id
+      → ((block : Block) → LiveBlock block → LiveBlock (change block))
+      → LiveMemory scene (elim (get_elem? memory id) [
+        | some block ↦ set memory id (change block)
+        | none ↦ memory
+      ])
+  change_is_live id change visible keeps =
+      by_block (get_elem? memory id) (every_at memory id live.blocks)
+    where
+      by_block : (found : Option Block)
+          → IfSome LiveBlock found
+          → LiveMemory scene (elim found [
+            | some block ↦ set memory id (change block)
+            | none ↦ memory
+          ])
+      by_block (some block) holds = set_is_live id _ visible (keeps block holds)
+      by_block none _ = live
 
   expose_is_live : (found : Option BlockId)
       → IfSome (Visible scene) found
       → LiveMemory scene (mark_exposed found memory)
   expose_is_live none _ = live
-  expose_is_live (some id) visible = by_block (get_elem? memory id) (every_at memory id live.blocks)
+  expose_is_live (some id) visible =
+      change_is_live id (λ block. record block { exposed = true }) visible λ _ holds. holds
+
+  pub mark_is_live : (pointer : Pointer)
+      → Clear scene pointer
+      → LiveMemory scene (mark_file (block_id pointer) memory)
+  mark_is_live pointer at =
+      by_id (block_id pointer)
+        (if_found (Visible scene) _ λ id. named_is_visible scene pointer id at)
     where
-      by_block : (found : Option Block)
-          → IfSome LiveBlock found
-          → LiveMemory scene (elim found [
-            | some block ↦ set memory id (record block { exposed = true })
-            | none ↦ memory
-          ])
-      by_block (some block) holds = set_is_live id _ visible holds
-      by_block none _ = live
+      by_id : (found : Option BlockId)
+          → IfSome (Visible scene) found
+          → LiveMemory scene (mark_file found memory)
+      by_id none _ = live
+      by_id (some id) visible =
+          change_is_live id (λ block. record block { kind = file_pages }) visible λ _ holds. holds
 
   cast_is_live : (address : ℕ) (found : Option (BlockId × Block))
       → IfSome (λ it. Visible scene it.0) found

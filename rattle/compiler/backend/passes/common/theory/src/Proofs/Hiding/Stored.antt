@@ -13,9 +13,9 @@ from RattleLanguage.Proofs.Bytes use overwrite_outside
 from RattleLanguage.Target use Target, address_space
 from RattleLanguage.Value use BlockId, Byte, Pointer, to_block
 from RattleMemory.Memory use
-    Block, BlockKind, Memory, MemoryChoice, allocate, block_id, deallocate, find_block,
+    Block, BlockKind, Memory, MemoryChoice, allocate, block_id, deallocate, file_pages, find_block,
     holds_static, is_clear_of, is_pages, is_stack, is_thread_local, load_bytes, mark_exposed,
-    perform_memory, pointer_into, store_bytes, unmap
+    mark_file, perform_memory, pointer_into, store_bytes, unmap
 from RattleMemory.Result use
     Result, assume, done, impossible, require, required, undefined, ◌>>=◌, ◌>>◌
 from RattleMemory.ThreadLocals use is_copy_of, own_copy
@@ -104,23 +104,33 @@ mod _ (id : BlockId) (it : Stored) (memory : Memory) (has : HasBytes id it memor
       (pointer : Pointer) (page size : ℕ) → IfDone (HasBytes id it) (unmap memory pointer page size)
   after_unmapping pointer page size = after_access memory pointer size _ λ own old _ found.
       let hole = range pointer.address size in
-      let ends_a_page = eqb (size % page) 0 || eqb (end_of hole) (end_of old.addresses) in
-      after_test (is_pages old.kind && eqb (hole.start % page) 0 && ends_a_page) own old
+      after_test _ own old
         (record old { holes = hole ∷ old.holes; live = old.live && ltb size old.addresses.size })
         found refl
 
-  after_exposing : (found : Option BlockId) → HasBytes id it (mark_exposed found memory)
-  after_exposing none = has
-  after_exposing (some own) = by_block _ refl
+  after_relabeling : (own : BlockId) (relabel : Block → Block)
+      → ((block : Block) → (relabel block).contents ≡ block.contents)
+      → HasBytes id it (elim (get_elem? memory own) [
+        | some block ↦ set memory own (relabel block)
+        | none ↦ memory
+      ])
+  after_relabeling own relabel same = by_block _ refl
     where
       by_block : (found : Option Block)
           → get_elem? memory own ≡ found
           → HasBytes id it (elim found [
-            | some block ↦ set memory own (record block { exposed = true })
+            | some block ↦ set memory own (relabel block)
             | none ↦ memory
           ])
       by_block none _ = has
-      by_block (some old) p = after_set own old _ p λ _ _ _. refl
+      by_block (some old) p = after_set own old _ p λ _ at _ i. same old i at
+
+  after_exposing : (found : Option BlockId) → HasBytes id it (mark_exposed found memory)
+  after_exposing none = has
+  after_exposing (some own) = after_relabeling own (λ block. record block { exposed = true }) λ _. refl
+
+  pub after_marking : (own : BlockId) → HasBytes id it (mark_file (some own) memory)
+  after_marking own = after_relabeling own (λ block. record block { kind = file_pages }) λ _. refl
 
   abbrev Kept : {A : Type 0} → Result (A × Memory) → Type 0
   Kept {A} = IfDone λ (after : A × Memory). HasBytes id it after.1

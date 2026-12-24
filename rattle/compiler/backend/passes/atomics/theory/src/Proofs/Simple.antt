@@ -10,9 +10,10 @@ from RattleDenotation.Operations use
     remap_pages, wait, wake
 from RattleDenotation.Platform use
     Buffer, Exchange, OpenCall, SystemCall, SystemRequest, replied, requested
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use Bytes, from_list, overwrite, range, read_number
 from RattleLanguage.Layout.Scalars use is_byte
-from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, load, map_pages, store, unmap_pages
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, expose, load, map_pages, store, unmap_pages
 from RattleLanguage.Options use all, is_some
 from RattleLanguage.Syntax use acquire_release, seq_cst
 from RattleLanguage.Target use Target, signed_word
@@ -22,17 +23,18 @@ from RattleMachine.History use
     record_access, set_messages
 from RattleMachine.Proofs.Progress use nothing_newer
 from RattleMachine.World use
-    RequestChoice, Sleeper, World, access_at, atomic_answer, before_seq_cst, fill_buffers,
+    RequestChoice, Sleeper, World, access_at, atomic_answer, before_seq_cst, fill_buffers, map_file,
     may_write, needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads,
     refusals, send_buffers, sent_numbers, skips_nothing_fenced, start_call, written
-from RattleMemory.Memory use Memory, MemoryChoice, load_bytes, perform_memory, store_bytes
+from RattleMemory.Memory use
+    Memory, MemoryChoice, block_id, load_bytes, maps_file, mark_file, perform_memory, store_bytes
 from RattleMemory.Result use
     Result, assume, assumed, done, impossible, require, required, undefined, ◌>>=◌, ◌>>◌
 from RattleMemory.ThreadLocals use own_copy
 from RattleMirOptimizer.Proofs.Lists use snoc_length
 from RattleOneThread.Proofs.Contents use
-    Changes, Current, Grown, Stored, load_is_current, location, memory_changes, own_copy_extends,
-    store_is_seen
+    Changes, Current, Grown, Stored, load_is_current, location, mark_extends, memory_changes,
+    own_copy_extends, store_is_seen
 from RattleOneThread.Proofs.Solo use
     Solo, after_growing, after_keeping, after_learning, after_message, after_record, reads_latest,
     reads_no_older, recorded, records
@@ -63,6 +65,13 @@ abbrev pub LikeWith : {A : Type 0} → A × World → A × World → Type 0
 LikeWith a b = (a.0 ≡ b.0) × Like a.1 b.1
 
 mod _ {B C : Type 0} {R : B → C → Type 0} where
+  exact_either : (test : Bool) {a c : Result B} {b d : Result C}
+      → Exact R a b
+      → Exact R c d
+      → Exact R (cond test a c) (cond test b d)
+  exact_either true first _ = first
+  exact_either false _ second = second
+
   -- Both take the same first step.
   shared : {A : Type 0} (first : Result A) (f : A → Result B) (g : A → Result C)
       → ((a : A) → first ≡ done a → Exact R (f a) (g a))
@@ -322,11 +331,25 @@ mod _ (target : Target) where
     stored ← simple_plain (store buffer.start buffer.size 1 bytes) tt world
     simple_fill rest (drop 1 received) stored.1
 
+  abbrev pub simple_map : (received : List (List ℕ)) (result : ℤ) → World → Result World
+  simple_map [] _ world = done world
+  simple_map [ numbers ] (pos address) world = do
+    let bytes = map (λ n. byte n no_provenance) numbers
+    let size = length bytes
+    assume (all is_byte bytes)
+    mapped ← simple_plain (map_pages size) (some address) world
+    start ← assumed mapped.0
+    stored ← simple_plain (store start size 1 (from_list bytes)) tt mapped.1
+    exposed ← simple_plain (expose start) tt stored.1
+    done (record exposed.1 { memory = mark_file (block_id start) exposed.1.memory })
+  simple_map _ _ _ = impossible
+
   abbrev pub simple :
       (request : Request) → RequestChoice request → World → Result (RequestAnswer request × World)
   simple (plain o) choice world = simple_plain o choice world
   simple (remap_pages _ _ _) none world = done (none, world)
   simple (remap_pages pointer size new_size) (some address) world = do
+    require (not (maps_file world.memory pointer))
     loaded ← simple_plain (load pointer size 1) tt world
     freed ← simple_plain (unmap_pages pointer size) tt loaded.1
     mapped ← simple_plain (map_pages new_size) (some address) freed.1
@@ -345,7 +368,9 @@ mod _ (target : Target) where
   simple (wake address count) pick world =
       perform target 0 (wake address count) pick world >>= λ it. done (it.0, bare it.1)
   simple (await_reply call) (received, result) world = do
-    filled ← simple_fill call.filled received world
+    filled ←
+        cond (call.row.maps && eqb (length call.filled) 0) (simple_map received result world)
+          (simple_fill call.filled received world)
     let it : Exchange = record { request = call.request; received = received; result = result }
     assume (fits (signed_word target) result && call.row.allows world.trace it)
     done (result, record filled { trace = world.trace ++ [ replied 0 it ] })
@@ -440,6 +465,28 @@ mod _ (target : Target) where
               tt world it)
             λ _ later. fill_is_simple rest (drop 1 received) later
 
+  map_is_simple : (received : List (List ℕ)) (result : ℤ) (world : World)
+      → IsAlone world
+      → Exact Like
+          (map_file target 0 received result world)
+          (simple_map received result (bare world))
+  map_is_simple [] _ _ it = both_done _ _ (refl, it)
+  map_is_simple [ numbers ] (pos address) world it =
+      let bytes = map (λ n. byte n no_provenance) numbers in
+      let size = length bytes in
+      shared (assume (all is_byte bytes)) _ _ λ _ _.
+        then _ _ (plain_is_simple (map_pages size) (some address) world it) λ found mapped a.
+          shared (assumed found) _ _ λ start _.
+            then _ _ (plain_is_simple (store start size 1 (from_list bytes)) tt mapped a)
+              λ _ stored b.
+                let marked = λ (it : Unit {0} × World).
+                  done (record it.1 { memory = mark_file (block_id start) it.1.memory }) in
+                then marked marked (plain_is_simple (expose start) tt stored b) λ _ exposed c.
+                  both_done _ _
+                    (refl, after_growing c (mark_extends exposed.memory (block_id start)))
+  map_is_simple [ _ ] (negsuc _) _ _ = both_impossible
+  map_is_simple (_ ∷ _ ∷ _) _ _ _ = both_impossible
+
   pub newest_is_simple : (request : Request) (choice : RequestChoice request) (world : World)
       → IsAlone world
       → Exact LikeWith
@@ -448,12 +495,13 @@ mod _ (target : Target) where
   newest_is_simple (plain o) choice world it = plain_is_simple o choice world it
   newest_is_simple (remap_pages _ _ _) none _ it = both_done _ _ (refl, (refl, it))
   newest_is_simple (remap_pages pointer size new_size) (some address) world it =
-      then _ _ (plain_is_simple (load pointer size 1) tt world it) λ bytes loaded a.
-        then _ _ (plain_is_simple (unmap_pages pointer size) tt loaded a) λ _ freed b.
-          then _ _ (plain_is_simple (map_pages new_size) (some address) freed b) λ found mapped c.
-            shared (assumed found) _ _ λ moved _.
-              then _ _ (plain_is_simple (store moved new_size 1 bytes) tt mapped c)
-                λ _ _ last. both_done _ _ (refl, (refl, last))
+      shared (require (not (maps_file world.memory pointer))) _ _ λ _ _.
+        then _ _ (plain_is_simple (load pointer size 1) tt world it) λ bytes loaded a.
+          then _ _ (plain_is_simple (unmap_pages pointer size) tt loaded a) λ _ freed b.
+            then _ _ (plain_is_simple (map_pages new_size) (some address) freed b) λ found mapped c.
+              shared (assumed found) _ _ λ moved _.
+                then _ _ (plain_is_simple (store moved new_size 1 bytes) tt mapped c)
+                  λ _ _ last. both_done _ _ (refl, (refl, last))
   newest_is_simple (atomic acquire_release o pointer size) _ world it =
       then _ _ (atomic_is_simple o pointer size world it)
         λ _ _ solo. both_done _ _ (refl, (refl, solo))
@@ -474,8 +522,10 @@ mod _ (target : Target) where
   newest_is_simple (wait pointer expected has_timeout) _ world it =
       wait_is_simple pointer expected has_timeout world it
   newest_is_simple (wake _ _) _ _ it = both_done _ _ (refl, (refl, same_views _ refl refl refl it))
-  newest_is_simple (await_reply call) (received, _) world it =
-      then_world _ _ (fill_is_simple call.filled received world it)
+  newest_is_simple (await_reply call) (received, result) world it =
+      then_world _ _
+        (exact_either (call.row.maps && eqb (length call.filled) 0)
+          (map_is_simple received result world it) (fill_is_simple call.filled received world it))
         λ _ last. shared _ _ _ λ _ _. both_done _ _ (refl, (refl, last))
 
   -- It is ruled out, or faults before it reads anything.

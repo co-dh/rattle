@@ -15,10 +15,11 @@ from RattleLanguage.Target use Target, address_space
 from RattleLanguage.Value use BlockId, Pointer, byte, no_provenance, uninit
 from RattleMachine.History use Location, collide
 from RattleMemory.Memory use
-    Block, BlockKind, Memory, MemoryChoice, access, allocate, block_id, deallocate, find_block,
-    holds_static, is_clear_of, is_pages, is_stack, is_thread_local, load_bytes, mark_exposed,
-    new_block, pages, perform_memory, pointer_into, store_bytes, thread_local, unmap, write_block
-from RattleMemory.Proofs.Memory use IfDone
+    Block, BlockKind, Memory, MemoryChoice, access, allocate, block_id, deallocate, file_pages,
+    find_block, holds_static, is_clear_of, is_pages, is_stack, is_thread_local, load_bytes,
+    mark_exposed, mark_file, new_block, pages, perform_memory, pointer_into, store_bytes,
+    thread_local, unmap, write_block
+from RattleMemory.Proofs.Memory use IfDone, may_unmap
 from RattleMemory.Result use assume, done, require, required
 from RattleMemory.ThreadLocals use is_copy_of, own_copy
 from RattleMirOptimizer.Proofs.Lists use set_keeps_length, snoc_length
@@ -303,28 +304,35 @@ mod _ (memory : Memory) where
       after (Extends memory) (Accessed pointer) (access memory pointer size) _
         (accessed pointer size)
         λ found it.
-          after_any (Extends memory)
-            (require (
-              is_pages found.1.kind
-              && eqb (pointer.address % page) 0
-              && (eqb (size % page) 0
-                  || eqb (end_of (range pointer.address size)) (end_of found.1.addresses))))
-            _ λ _. relabeled found.0 found.1 _ it.1 refl
+          after_any (Extends memory) (require (may_unmap found.1 pointer page size)) _
+            λ _. relabeled found.0 found.1 _ it.1 refl
 
-  expose_extends : (found : Option BlockId) → Extends memory (mark_exposed found memory)
-  expose_extends none = extends_itself memory
-  expose_extends (some id) =
+  change_extends : (id : BlockId) (change : Block → Block)
+      → ((block : Block) → (change block).contents ≡ block.contents)
+      → Extends memory (elim (get_elem? memory id) as (λ _. Memory) [
+        | some block ↦ set memory id (change block)
+        | none ↦ memory
+      ])
+  change_extends id change same =
       (elim (get_elem? memory id)
           as (λ it.
             get_elem? memory id ≡ it
             → Extends memory (elim it as (λ _. Memory) [
-              | some block ↦ set memory id (record block { exposed = true })
+              | some block ↦ set memory id (change block)
               | none ↦ memory
             ])) [
-              | some block ↦ λ found. relabeled id block _ found refl
+              | some block ↦ λ found. relabeled id block _ found (same block)
               | none ↦ λ _. extends_itself memory
             ])
         refl
+
+  expose_extends : (found : Option BlockId) → Extends memory (mark_exposed found memory)
+  expose_extends none = extends_itself memory
+  expose_extends (some id) = change_extends id (λ block. record block { exposed = true }) λ _. refl
+
+  pub mark_extends : (found : Option BlockId) → Extends memory (mark_file found memory)
+  mark_extends none = extends_itself memory
+  mark_extends (some id) = change_extends id (λ block. record block { kind = file_pages }) λ _. refl
 
   pub own_copy_extends : (target : Target) (me id size align address : ℕ)
       → IfDone (own_copy target me id size align address memory) Grown
