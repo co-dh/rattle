@@ -283,6 +283,8 @@ wide_instr (W.look_up size to indices table) = permuting size to indices table S
 wide_instr (W.look_up_in_two size to indices high) =
     permuting size to indices high S.VpermOp.vpermt2
 wide_instr (W.look_up_in_place size to low high) = permuting size to low high S.VpermOp.vpermi2
+wide_instr (W.bytes_at to starts words) =
+    Instr.simdShuffle (S.SimdShuffle.vpmultishiftqb (two to starts (source words)))
 wide_instr (W.count_bits o w to from) =
     Instr.simdInt
       (S.SimdInt.unary (count_op o) (of_size (size_of w)) (O.OrMmx.vec (one to (source from))))

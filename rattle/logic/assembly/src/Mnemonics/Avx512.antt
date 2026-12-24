@@ -132,6 +132,9 @@ vpmovqd = between bits256 bits512 (W.vpmov size32)
 abbrev pub vpermb : Three
 vpermb = all_of bits512 (W.vperm size8)
 
+abbrev pub vpmultishiftqb : Three
+vpmultishiftqb = all_of bits512 W.vpmultishiftqb
+
 abbrev pub vpermw : Three
 vpermw = all_of bits512 (W.vperm size16)
 

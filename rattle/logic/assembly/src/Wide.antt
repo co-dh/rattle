@@ -49,6 +49,10 @@ lane_of_two size index low high =
     let count = lane_count bits512 size in
     cond (ltb index count) (lane size index low) (lane size (index - count) high)
 
+-- The byte that starts at bit `start` of 64 bits, wrapping around.
+abbrev pub byte_at : (start word : ℕ) → ℕ
+byte_at start word = (word * 2 ^ 64 + word) / 2 ^ start % 2 ^ 8
+
 -- Of `count` lanes from `first` on, those whose bits are set, side by side.
 unfoldable pub selected : Size → (count first mask vector : ℕ) → ℕ
 selected _ zero _ _ _ = 0
@@ -91,6 +95,8 @@ pub data Wide : Type 0 where
   look_up_in_two : Size → (to indices : ℕ) → Source → Wide
   -- The destination holds the indices.
   look_up_in_place : Size → (to low : ℕ) → Source → Wide
+  -- Each byte of `starts` names a bit of the 64 bits that it is in.
+  bytes_at : (to starts : ℕ) → Source → Wide
   count_bits : Count → Width → (to : ℕ) → Source → Wide
   broadcast : Size → (to : ℕ) → Source → Wide
   broadcast_general : Size → (to : ℕ) → Register → Wide
@@ -150,6 +156,8 @@ wide_step (look_up_in_two size to indices from) s = fetch 64 from s λ high. fil
       high
 wide_step (look_up_in_place size to low from) s = fetch 64 from s λ high. fill to s size λ k.
     lane_of_two size (lane size k (s.vector to) % (2 * lane_count bits512 size)) (s.vector low) high
+wide_step (bytes_at to starts from) s = fetch 64 from s λ words. fill to s size8 λ k.
+    byte_at (lane size8 k (s.vector starts) % 64) (lane size64 (k / 8) words)
 wide_step (count_bits o w to from) s =
     fetch 64 from s
       λ n. fill to s (size_of w) λ k. counted o (bits (size_of w)) (lane (size_of w) k n)

@@ -63,6 +63,7 @@ wide_performs (W.to_mask mask r) = Masks.to_mask mask r
 wide_performs (W.from_mask r mask) = Masks.from_mask r mask
 wide_performs (W.on_masks o to a b) = Masks.on_masks o to a b
 wide_performs (W.look_up_in_place size to low high) = Shuffles.look_up_in_place size to low high
+wide_performs (W.bytes_at to starts words) = Shuffles.bytes_at to starts words
 wide_performs (W.count_bits o w to from) = Counting.count_bits o w to from
 wide_performs (W.shift_mask o to from count) = Counting.shift_mask o to from count
 wide_performs (W.block to from index) = Blocks.block to from index

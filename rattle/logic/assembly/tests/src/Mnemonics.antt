@@ -47,6 +47,11 @@ compares_into_a_mask :
     assemble true [ M.vcmpltps M.k1 M.zmm0 M.zmm1 ] ≡ some [ 0x62, 0xf1, 0x7c, 0x48, 0xc2, 0xc9, 1 ]
 compares_into_a_mask = refl
 
+bytes_at_bits :
+    assemble true [ M.vpmultishiftqb M.zmm1 M.zmm2 M.zmm3 ]
+    ≡ some [ 0x62, 0xf2, 0xed, 0x48, 0x83, 0xcb ]
+bytes_at_bits = refl
+
 needs_a_mask : assemble true [ M.vcmpltps M.zmm2 M.zmm0 M.zmm1 ] ≡ none
 needs_a_mask = refl
 

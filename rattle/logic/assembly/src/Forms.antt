@@ -590,6 +590,8 @@ wide_form (W.look_up_in_two size to indices high) =
     paired prefix_66 size 0x27d 0x27e to indices 0 (source_place high) []
 wide_form (W.look_up_in_place size to low high) =
     paired prefix_66 size 0x275 0x276 to low 0 (source_place high) []
+wide_form (W.bytes_at to starts words) =
+    evex prefix_66 true 0x283 to starts 0 (source_place words) []
 wide_form (W.count_bits o w to from) =
     evex prefix_66 (is_wide w) (wide_count_opcode o) to 0 0 (source_place from) []
 wide_form (W.broadcast size to from) =
@@ -647,6 +649,7 @@ wide_exists (W.pick_blocks to a b order) = are_far to a b && ltb order 256
 wide_exists (W.look_up _ to indices table) = are_far to indices table
 wide_exists (W.look_up_in_two _ to indices high) = are_far to indices high
 wide_exists (W.look_up_in_place _ to low high) = are_far to low high
+wide_exists (W.bytes_at to starts words) = are_far to starts words
 wide_exists (W.count_bits o _ to from) =
     ltb 0 (wide_count_opcode o) && is_far to && is_far_source from
 wide_exists (W.broadcast _ to from) = is_far to && is_far_source from

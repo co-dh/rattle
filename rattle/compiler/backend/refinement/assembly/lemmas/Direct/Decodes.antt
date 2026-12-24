@@ -250,6 +250,8 @@ mod _ (c : CpuModel) (apx : Bool) where
       from1 (λ z. W.look_up_in_two z to a) size b (λ _. holds refl, λ _. holds refl)
   is_read (W.look_up_in_place size to a b) _ =
       from1 (λ z. W.look_up_in_place z to a) size b (λ _. holds refl, λ _. holds refl)
+  is_read (W.bytes_at to a b) _ =
+      from0 (W.bytes_at to a) b (λ _. holds refl, λ _. holds refl)
   is_read (W.count_bits of_trailing_zeros _ _ _) never = absurd (cc only never)
   is_read (W.count_bits o w to b) _ =
       from1 (λ i. W.count_bits o i to) w b (λ _. holds refl, λ _. holds refl)

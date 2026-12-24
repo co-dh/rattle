@@ -68,6 +68,9 @@ vpermt2 size to indices high = on_wide (W.look_up_in_two size to indices high)
 abbrev pub vpermi2 : Size → Three
 vpermi2 size to low high = on_wide (W.look_up_in_place size to low high)
 
+abbrev pub vpmultishiftqb : Three
+vpmultishiftqb to starts words = on_wide (W.bytes_at to starts words)
+
 abbrev pub vplzcntd : (to : ℕ) → V.Source → Instruction
 vplzcntd to from = on_wide (W.count_bits S.of_leading_zeros width32 to from)
 

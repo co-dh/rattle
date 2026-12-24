@@ -18,20 +18,26 @@ use RattleAssembly.Vector as V
 use RattleAssembly.Wide as W
 from RattleX86Arithmetic.Proofs.Wide use pow-mul
 from RattleX86Instructions.Vectors use unmasked_operands
-from RattleX86Words.Proofs.Lanes use lane-append, lane-lane, lane-mapLanes, lane-ofLanes
-from RattleX86Words.Proofs.Words use field_value, toNat-mod, toNat-ofNat_of_lt, toNat-slice
-from X86.Arith.Shuffle use ShuffleOp-apply, VpermOp-apply, alignRight, pickLanes, shuffleGroups
+from RattleX86Words.Proofs.Lanes use
+    lane-append, lane-lane, lane-mapLanes, lane-ofLanes, lane-zipLanes
+from RattleX86Words.Proofs.Words use
+    field_value, toNat-append, toNat-mod, toNat-ofNat_of_lt, toNat-slice
+from X86.Arith.Lanes use zipLanes
+from X86.Arith.Shuffle use
+    ShuffleOp-apply, VpermOp-apply, alignRight, bytesAt, pickLanes, shuffleGroups
 use X86.Base.Bits
 from X86.Base.Bits use Bits, field, toNat
+use X86.Base.Size as Z
 use X86.Insn.Instr as Model
 from X86.Insn.Simd.MmxOperand use OrMmx-run
 use X86.Insn.Simd.SimdShuffle
-from X86.Insn.Simd.VecOperand use Operands-run, Shape-noFaultSuppression, VecFn
+from X86.Insn.Simd.VecOperand use
+    Operands-run, Shape-allLanesOf, Shape-noFaultSuppression, VecFn
 from X86.Std.BitVec use append
 from X86.Syntax.Instr use Instr
 from X86.Syntax.LaneSize use ShuffleOp-lane
 from X86.Syntax.Operand use Encoding, Length
-from X86.Syntax.VecShape use Packed-operands, Unary-operands
+from X86.Syntax.VecShape use Packed-operands, Shape, Shape-whole, Unary-operands
 from native.Bool use ltb
 from std.Bool use cond, true
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -43,7 +49,32 @@ all_bits : (size : Size) → 512 ≡ bits size * count_of size
 all_bits size8 = refl
 all_bits _ = refl
 
--- Each lane of the result is the one that we compute.
+-- Each lane of the result is the one that we compute. The model may read memory in other lanes.
+pub by_lanes_read_as :
+    {it : Instr} (read_as : Z.Size) (reading : Shape → Shape) (size : Size) (to a : ℕ)
+    (b : V.Source) (theirs : VecFn) (ours : (old a b index : ℕ) → ℕ)
+    → are_far to a b ≡ true
+    → Model.exec it
+      ≡ Operands-run
+          (unmasked_operands Encoding.evex Length.v512 (of_size size) (zmm to) (zmm a) (source b))
+          reading theirs
+    → reading (Shape-whole Encoding.evex Length.v512 (of_size size))
+      ≡ Shape-whole Encoding.evex Length.v512 read_as
+    → ((x y z : Bits 512) (k : ℕ)
+        → k < count_of size
+        → toNat (Bits.lane (theirs 512 x y z) (bits size) k) ≡ ours (toNat x) (toNat y) (toNat z) k)
+    → Wide (λ s. V.fetch 64 b s λ n. W.fill to s size (ours (s.vector to) (s.vector a) n)) it
+by_lanes_read_as read_as reading size to a b theirs ours is_valid runs is_whole each =
+    by_operands to a b (of_size size) read_as reading theirs
+      (λ x y z. joined size (count_of size) (ours x y z)) is_valid runs is_whole
+      (λ x y z.
+        let it = theirs 512 x y z in
+        sym (toNat-mod it)
+        ∙ ap (λ n. toNat it % 2 ^ n) (all_bits size)
+        ∙ sym (joined-own size (count_of size) (toNat it))
+        ∙ joined-cong size _ _ _ λ k is_in. sym (toNat-lane size it k) ∙ each x y z k is_in)
+      λ x y z. fills-lt size V.bits512 (ours x y z)
+
 pub by_lanes :
     {it : Instr} (size : Size) (to a : ℕ) (b : V.Source) (theirs : VecFn)
     (ours : (old a b index : ℕ) → ℕ)
@@ -57,16 +88,9 @@ pub by_lanes :
         → toNat (Bits.lane (theirs 512 x y z) (bits size) k) ≡ ours (toNat x) (toNat y) (toNat z) k)
     → Wide (λ s. V.fetch 64 b s λ n. W.fill to s size (ours (s.vector to) (s.vector a) n)) it
 unfolding Shape-noFaultSuppression
-by_lanes size to a b theirs ours is_valid runs each =
-    by_operands to a b (of_size size) (of_size size) Shape-noFaultSuppression theirs
-      (λ x y z. joined size (count_of size) (ours x y z)) is_valid runs refl
-      (λ x y z.
-        let it = theirs 512 x y z in
-        sym (toNat-mod it)
-        ∙ ap (λ n. toNat it % 2 ^ n) (all_bits size)
-        ∙ sym (joined-own size (count_of size) (toNat it))
-        ∙ joined-cong size _ _ _ λ k is_in. sym (toNat-lane size it k) ∙ each x y z k is_in)
-      λ x y z. fills-lt size V.bits512 (ours x y z)
+by_lanes size to a b theirs ours is_valid runs =
+    by_lanes_read_as (of_size size) Shape-noFaultSuppression size to a b theirs ours is_valid runs
+      refl
 
 of_two : (size : Size) (low high : Bits 512) (k : ℕ)
     → toNat (Bits.lane (append high low) (bits size) k)
@@ -192,3 +216,28 @@ look_up_in_place size to low high is_valid =
     by_lanes size to low high (λ _ x y z. pickLanes (bits size) (append z y) x)
       (λ x y z k. W.lane_of_two size (lane size k x % (2 * count_of size)) y z) is_valid refl
       λ x y z k is_in. ap toNat (looks_up size (append z y) x k is_in) ∙ of_two size y z _
+
+byte_of : (starts words : Bits 512) (k : ℕ)
+    → k < 64
+    → toNat (Bits.lane (zipLanes 64 bytesAt starts words) 8 k)
+      ≡ W.byte_at (lane size8 k (toNat starts) % 64) (lane size64 (k / 8) (toNat words))
+unfolding bytesAt
+byte_of starts words k is_in =
+    let word = Bits.lane words 64 (k / 8) in
+    let place : 8 * (k / 8) + k % 8 ≡ k = omega in
+    let within = λ (x : Bits 512).
+      lane-lane x 64 8 8 (k / 8) (k % 8) refl omega ∙ ap (Bits.lane x 8) place in
+    ap toNat (
+      sym (within (zipLanes 64 bytesAt starts words))
+      ∙ ap (λ x. Bits.lane x 8 (k % 8)) (lane-zipLanes 64 bytesAt starts words (k / 8) omega)
+      ∙ lane-mapLanes 8 _ _ (k % 8) omega)
+    ∙ rw (within starts, toNat-slice, toNat-append word word, toNat-lane size8 starts k,
+        toNat-lane size64 words (k / 8)) refl
+
+pub bytes_at : (to starts : ℕ) (words : V.Source) → IsRight (W.bytes_at to starts words)
+unfolding runs Shape-noFaultSuppression
+bytes_at to starts words is_valid =
+    by_lanes_read_as Z.b64 (Shape-allLanesOf Z.b64) size8 to starts words
+      (λ _ _. zipLanes 64 bytesAt)
+      (λ _ y z k. W.byte_at (lane size8 k y % 64) (lane size64 (k / 8) z)) is_valid refl refl
+      λ _ y z k is_in. byte_of y z k is_in
