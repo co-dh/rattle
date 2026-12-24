@@ -5,6 +5,7 @@
 
 pub mod Drafts
 from Prim.Native.Nat use ℕ, ◌+◌
+from Prim.Native.String use String
 from Rattle.assembler.specs.Instructions use Ud2
 from Rattle.base.specs.Item use item_id
 from Rattle.link.specs.Link use suits
@@ -26,7 +27,8 @@ from RattleLinux.SystemCalls use Entry, allowed
 from RattleListing.Launch use StartCode
 from RattleListing.Listing use Fragment, Is
 from RattleListing.Routines use
-    FillsTables, MapCode, RemapCode, ReportCode, SpawnCode, UnmapCode, WaitCode, WakeCode
+    FillsTables, MapCode, MapFileCode, RemapCode, ReportCode, SpawnCode, UnmapCode, WaitCode,
+    WakeCode
 from RattleListing.Vdso use CallCode
 from RattleMini.Runtime.Drafts use assembled
 from native.Bool use eqb, ltb
@@ -58,6 +60,11 @@ assemble_all ((name, listing) ∷ rest) = bind (assembled listing) λ code.
     bind (assemble_all rest)
       λ later. some (definition (Symbol.Runtime name) (Kinds.Code code) ∷ later)
 
+-- One of the calls whose routine is written by hand.
+abbrev pub with_routine : (name : String) (code : Fragment) (is_wanted : Bool) → Listed → Listed
+with_routine name code true rest = (call_named (codes name), code) ∷ rest
+with_routine _ _ false rest = rest
+
 mod _ (wanted : ℕ → Bool) where
   unfoldable pub calls_among : List Entry → Listed
   calls_among [] = []
@@ -66,10 +73,6 @@ mod _ (wanted : ℕ → Bool) where
         let call = routine_for it in (call_named call.0, CallCode call.1 call.2) ∷ calls_among rest
     | false ↦ calls_among rest
   ]
-
-  abbrev pub with_report : (is_wanted : Bool) → Listed → Listed
-  with_report true rest = (call_named (codes "report"), ReportCode) ∷ rest
-  with_report false rest = rest
 
   abbrev pub listings : (main : Symbol) (stack_size : ℕ) → Listed
   listings main stack_size =
@@ -83,7 +86,8 @@ mod _ (wanted : ℕ → Bool) where
       ∷ (Spawn, SpawnCode (pos reserve))
       ∷ (Wait, WaitCode)
       ∷ (Wake, WakeCode)
-      ∷ with_report (wanted (item_id [ codes "report" ])) (calls_among allowed)
+      ∷ with_routine "report" ReportCode (wanted (item_id [ codes "report" ])) (
+          with_routine "mmap" MapFileCode (wanted (item_id [ codes "mmap" ])) (calls_among allowed))
 
 abbrev pub with_fixed : List Definition → List Definition
 with_fixed routines =

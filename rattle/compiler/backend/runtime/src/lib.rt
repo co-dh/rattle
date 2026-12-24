@@ -16,7 +16,7 @@ ghost { from Rattle.assembler.types use Ud2 };
 ghost { from Rattle.runtime.specs.Launch use StartCode };
 ghost {
   from Rattle.runtime.specs.Object use
-    CountsReserve, HasAllowedCalls, HasReport, IsRoutineOf, IsRuntimeWith, IsSettings, breakpoint,
+    CountsReserve, HasAllowedCalls, HasMapFile, HasReport, IsRoutineOf, IsRuntimeWith, IsSettings, breakpoint,
     call_named as call_named_, ignore_action, routine_for, wanted_by, wants_clock
 };
 ghost { from Rattle.runtime.specs.Routines use AreFew, ClearsIfOdd, FillsTables };
@@ -170,13 +170,16 @@ fn with_start(
         inputs::bounds(),
     ];
     definitions.append(&mut report_if_wanted(calls));
+    definitions.append(&mut map_file_if_wanted(calls));
     definitions.append(&mut system_calls(calls::CALLS, calls));
     Object::new(definitions, imports(main, fills))
 }
 
 /// Those that a program may make.
 pub fn system_call_names() -> Vec<String> {
-    names_of(calls::CALLS)
+    let mut names = names_of(calls::CALLS);
+    names.push(String::from("mmap"));
+    names
 }
 
 fn names_of(calls: &[(&str, u16, u8)]) -> Vec<String> {
@@ -246,6 +249,16 @@ fn report_if_wanted(wanted: &Calls) -> Vec<Definition>
         return Vec::new();
     }
     vec![routine(Runtime::SystemCall(id), "_report", report::code())]
+}
+
+fn map_file_if_wanted(wanted: &Calls) -> Vec<Definition>
+    ensures { HasMapFile (wanted_by wanted.now) result }
+{
+    let id = ItemId::root("mmap");
+    if !wanted.has(id) {
+        return Vec::new();
+    }
+    vec![routine(Runtime::SystemCall(id), "_map_file", pages::map_file())]
 }
 
 fn system_calls(calls: &[(&str, u16, u8)], wanted: &Calls) -> Vec<Definition>

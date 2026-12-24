@@ -253,6 +253,7 @@ mod _ (given : Behavior.Source) {host : Processor.Host} {mapped : Mapped}
                 rw (compiled.names_calls row.name) (provides (has_calls.0 row member has));
             exit_group = λ has. rw (compiled.names_calls "exit_group") (provides (has_calls.1 has));
             report = λ has. rw (compiled.names_calls "report") (provides (it.report has));
+            map_file = λ has. rw (compiled.names_calls "mmap") (provides (it.map_file has));
           };
           has_enough = runtime.has_enough mapped.instances mapped.launch size;
           has_descriptors = λ region known bytes origin callee updates holds has_image is_public.

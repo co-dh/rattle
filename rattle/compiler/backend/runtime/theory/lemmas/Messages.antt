@@ -465,6 +465,10 @@ pub never_exits : (call : Indirect) → (indirect_call call).exits ≡ false
 never_exits (by_list _) = refl
 never_exits _ = refl
 
+pub maps_no_file : (call : Indirect) → (indirect_call call).maps ≡ false
+maps_no_file (by_list _) = refl
+maps_no_file _ = refl
+
 pub in_front : {row : Row} (front back : List Row) → row ∈ front → row ∈ (front ++ back)
 in_front _ _ ◌∈◌.head = ◌∈◌.head
 in_front (_ ∷ rest) back (◌∈◌.tail member) = ◌∈◌.tail (in_front rest back member)

@@ -23,8 +23,8 @@ from Rattle.runtime_theory.specs.Lemmas.Runs use passes
 from Rattle.runtime_theory.specs.Lemmas.Words use sign_of
 from Rattle.runtime_theory.specs.Linux use
     HasClock, IsAt, IsLinux, Means, survives_call, to_advise, to_claim_stack, to_clone, to_discard,
-    to_end_thread, to_exit, to_map, to_map_stack, to_read_limit, to_read_memory, to_remap,
-    to_transfer, to_unmap, to_use_list, to_wait, to_wake, to_yield
+    to_end_thread, to_exit, to_map, to_map_file, to_map_stack, to_read_limit, to_read_memory,
+    to_remap, to_transfer, to_unmap, to_use_list, to_wait, to_wake, to_yield
 use Rattle.x86_processor.specs.Instruction as Processor
 from RattleFunction.Processor use Cpu, Image, Rights
 from RattleIntegers.Integer use pos, ℤ
@@ -154,6 +154,10 @@ is_service value (to_map_stack has_size) names = by_number value (same_word_at 0
     rw (same_word_at 1 names, same_word_at 2 names, same_word_at 3 names, same_word_at 4 names,
         same_word_at 6 names)
       (grind_qf only has_size))
+is_service value (to_map_file fits) names = by_number value (same_word_at 0 names) (
+    rw (same_word_at 1 names, same_word_at 2 names, same_word_at 3 names, same_word_at 4 names,
+        same_word_at 5 names, same_word_at 6 names)
+      (grind_qf only fits))
 is_service value (to_unmap is_aligned has_size) names =
     by_number value (same_word_at 0 names)
       (rw (same_word_at 1 names, same_word_at 2 names) (grind_qf only (is_aligned, has_size)))

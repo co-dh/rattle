@@ -11,8 +11,8 @@ from Rattle.assembler.types use
     Rsp, ZeroExtend, instruction-Register as Register
 from Rattle.linux.specs.Observe use is_page_advice
 from Rattle.runtime.specs.Routines use
-    AdvisesOnHugePages, AtLeastOneByte, Calls, CallsMmap, ClearsIfOdd, RemapCode, SystemCallCode,
-    UnmapCode, WaitCode, WakeCode
+    AdvisesOnHugePages, AtLeastOneByte, Calls, CallsMmap, ClearsIfOdd, MapFileCode, RemapCode,
+    SystemCallCode, UnmapCode, WaitCode, WakeCode
 from Rattle.runtime_theory.specs.Lemmas.Requests use
     CallsLinux, Goal, HasFrame, IsBack, IsIntact, IsRequest, Returning, SameOn, checks, in_frame,
     mmap_words, other_word, requests, requests_with, resume, returns, returns_last, same_word,
@@ -277,7 +277,9 @@ mod _ (site : Site) {scratch : ℕ → Bool} {start : Core} (frame : HasFrame sc
   unmaps : {s : Core} {done : Label} {start_at size : ℕ}
       → IsIntact start s
       → (s.register Rdi ≡ start_at) × (s.register Rsi ≡ size)
-      → Once [ 11, start_at, size ] (λ result returned. returned ≡ result)
+      → Once
+          [ 11, start_at, size ]
+          (λ result returned. returned ≡ result)
           (Calls 11 ▹ Binds done ▹ Is Ret)
           s
   unmaps {s} intact has = requests (rw (← has.0, ← has.1) refl) λ result other _ same.
@@ -302,7 +304,8 @@ mod _ (site : Site) {scratch : ℕ → Bool} {start : Core} (frame : HasFrame sc
       → Performs
           (task_of site scratch (
             IsRequest site.image scratch [ 28, start.register Rdi, start.register Rsi, 4 ] λ _.
-              CallsLinux site.image scratch [ 11, start.register Rdi, start.register Rsi ]
+              CallsLinux site.image scratch
+                [ 11, start.register Rdi, start.register Rsi ]
                 λ result. Returning site.image scratch start λ returned. returned ≡ result))
           UnmapCode start
   runs_discard is_large = labeled λ _. labeled λ _.
@@ -313,8 +316,7 @@ mod _ (site : Site) {scratch : ℕ → Bool} {start : Core} (frame : HasFrame sc
       ◁ plainly
       ◁ requests refl λ result other _ same.
         passes _
-        ◁ unmaps
-            (still_intact start (refl, refl, refl) (resume result other start) refl refl same)
+        ◁ unmaps (still_intact start (refl, refl, refl) (resume result other start) refl refl same)
             (refl, refl)
 
   pub runs_empty_unmap :
@@ -352,6 +354,24 @@ mod _ (site : Site) {scratch : ℕ → Bool} {start : Core} (frame : HasFrame sc
           checks (later here) fits
             (λ failed. plainly (returns_last frame now (grind_qf only failed)))
             λ succeeded. returns frame now (grind_qf only succeeded)
+
+  pub runs_map_file :
+      Once
+        [ 9, 0, start.register Rsi, 0x3, 0x2, start.register Rdi % 2 ^ 32, 0 ]
+        (λ result returned. returned ≡ cond (is_negative result) (2 ^ 64 - 1) result)
+        MapFileCode start
+  runs_map_file = labeled λ _.
+      plainly
+      ◁ plainly
+      ◁ plainly
+      ◁ plainly
+      ◁ plainly
+      ◁ plainly
+      ◁ requests refl λ result other fits same.
+        let now =
+          still_intact start (refl, refl, refl) (resume result other start) refl refl same in
+        checks (later here) fits (λ failed. plainly (returns_last frame now (grind_qf only failed)))
+          λ succeeded. returns frame now (grind_qf only succeeded)
 
   pub skips_remap :
       asks_to_remap start ≡ false

@@ -6,7 +6,8 @@ mod Pages {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌-◌
 from Rattle.assembler.specs.Lemmas.Appends use with_label, ◌▸◌
 use Rattle.runtime.crate.needs {𝓁} as goal
-from Rattle.runtime.specs.Routines use MapCode, RemapCode, UnmapCode
+from Rattle.runtime.specs.Routines use MapCode, MapFileCode, RemapCode, UnmapCode
+from std.Path use refl
 
 pub pages-advise_on_huge_pages-returns-clause-appends :
     goal.pages-advise_on_huge_pages-returns-clause-appends-goal
@@ -41,6 +42,29 @@ pages-map-returns known = known.finish_short.ensures.meets (MapCode known.args.r
         ▸ (known.make_room.ensures.appends)
         ▸ known.emit-3.ensures.appends
         ▸ known.emit-4.ensures.appends)))
+
+pub pages-map_file-returns : goal.pages-map_file-returns-goal
+pages-map_file-returns known = known.finish_short.ensures.meets MapFileCode (
+    rw (← known.new-asm.ensures.value) (
+      with_label _ known.label-to_failed.result known.new_label-failed.ensures.appends (
+        known.emit.ensures.appends
+        ▸ known.emit-2.ensures.appends
+        ▸ known.emit-3.ensures.appends
+        ▸ known.emit-4.ensures.appends
+        ▸ known.emit-5.ensures.appends
+        ▸ known.emit-6.ensures.appends
+        ▸ known.call.ensures.appends
+        ▸ known.jump_if_failed.ensures.appends
+        ▸ known.emit-7.ensures.appends
+        ▸ (rw (← known.label-to_failed.ensures.value) at known.bind.ensures.appends)
+        ▸ known.emit-8.ensures.appends
+        ▸ known.emit-9.ensures.appends)))
+
+pub map_file_if_wanted-returns : goal.map_file_if_wanted-returns-goal
+map_file_if_wanted-returns known = λ _. rw known.vec!from_array.ensures.value (0,
+    known.vec!routine.result, omega, refl,
+    rw known.root-id.ensures.value at
+      (known.vec!routine.ensures.value MapFileCode known.vec!map_file.ensures.value))
 
 pub pages-remap-returns : goal.pages-remap-returns-goal
 pages-remap-returns known = known.finish_short.ensures.meets RemapCode (
