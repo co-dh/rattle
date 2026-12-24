@@ -489,6 +489,9 @@ while read -r call kind takes rest; do
     exit 1
   fi
 
+  # What this maps needs an owner, which is `library/mapped`.
+  [ $call = mmap ] && continue
+
   if [[ $kind = returns_* && $rest =~ ^(($known)( |$))*$ ]]; then
     # The table's tests refuse a null buffer whose size is passed by pointer.
     rest=$(sed -E 's/sends_items|fills_items\S*false|updates_struct/maybe_&/g; s/maybe_(\S* updates_size)/\1/' <<< "$rest")
