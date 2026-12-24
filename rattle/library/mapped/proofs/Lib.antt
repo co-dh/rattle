@@ -1,0 +1,18 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Asking
+pub mod Fresh
+pub mod Laws
+pub mod Opening
+pub mod Parts
+pub mod Reading
+pub mod Runs
+pub mod Unmapping
+pub mod Words
+pub from Rattle.mapped.crate.proofs.Opening {𝓁} use impl-Mapping-new-by_hand
+pub from Rattle.mapped.crate.proofs.Reading {𝓁} use impl-Mapping-words-by_hand
+pub from Rattle.mapped.crate.proofs.Unmapping {𝓁} use impl-Drop-for-Mapping-drop-by_hand
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

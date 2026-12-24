@@ -1,0 +1,7 @@
+missing: No such file or directory (os error 2)
+directory: only a regular file can be mapped
+empty: []
+odd length: the file's length, 12 bytes, is not a multiple of 8
+renamed: [3]
+still mapped: [1, 9223372036854775810]
+long: 75000 72340172838076673

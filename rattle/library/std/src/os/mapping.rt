@@ -1,0 +1,10 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The call that maps a file. Rust has none, and only this crate may declare one for [`mapped`].
+//!
+//! [`mapped`]: ../../../mapped/README.md
+
+/// The answer is an address, or a negative number for any failure.
+#[system_call = "mmap"]
+pub unsafe fn map_file(file: u32, size: usize) -> isize;

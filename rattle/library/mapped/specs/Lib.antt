@@ -1,0 +1,15 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the contracts of a mapped file say.
+pub mod Mapping
+from Prim.Native.Nat use ℕ
+pub use Rattle.mapped.specs.Mapping as mapping
+pub from RattleOwnership.References use numbers_of
+from std.List use List, []
+from std.Option use Option, none, some
+
+-- The words of a file, whose mapping is missing if it is empty.
+abbrev pub words_in : Option (List ℕ) → List ℕ
+words_in none = []
+words_in (some words) = words

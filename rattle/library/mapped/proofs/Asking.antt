@@ -1,0 +1,93 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The call that maps a file, which may hang: the host may have to ask another machine for it.
+mod Asking {𝓁} where
+from Prim.Native.Nat use ℕ
+from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌∗◌, ◌⊢◌
+from RattleAssertions.Quantifiers use exists
+from RattleDenotation.Operations use system_call
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Linking.FileMaps {𝓁} use AnswersMapping, HasFileMap
+from RattleDescriptions.Use {𝓁} use Host
+from RattleIntegers.Integer use ℤ
+from RattleLanguage.Target use signed_word
+from RattleLanguage.Types use Declarations
+from RattleLanguage.Value use fits, uninit
+from RattleLinuxSignatures.Signatures use named
+from RattleSep.Operations.Files {𝓁} use same_row
+from RattleSep.Operations.SystemCalls {𝓁} use
+    Answers, CanCall, MayAsk, MayMake, answered_then, as_any_other, asking, by_bringing_call,
+    by_permit, called_with, nothing_sent, with_no_spec
+from RattleSep.State.Calls {𝓁} use Callable, call_made, request_made
+from RattleSep.State.Files {𝓁} use shown
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, alone, along, first, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, for_each_beside
+from RattleSpecs.Proofs.SepTriple {𝓁} use strengthen, weaken
+from RattleSpecs.SystemCalls use Argument, footprint_of, operands_of, with_u32, with_usize
+from RattleTriples.Fold use Allows
+from RattleTriples.Memory {𝓁} use Machine
+from RattleTriples.Rule {𝓁} use Claim, Logic, rests_in_call
+from RattleTriples.Triple {𝓁} use Triple
+from native.Bool use ltb
+from std.Bool use cond, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub passing : (file size : ℕ) → List Argument
+passing file size = [ with_u32 file, with_usize size ]
+
+mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic⦄
+    (can : CanCall "mmap" (named "mmap")) (file size : ℕ) (not_empty : ltb 0 size ≡ true) where
+  abbrev asked : List Argument
+  asked = passing file size
+
+  abbrev call : Callable "mmap" (operands_of D.target asked) (footprint_of asked)
+  call = called_with can asked refl tt not_empty
+
+  abbrev pub made : (received : List (List ℕ)) (code : ℤ) → Exchange
+  made = call_made call nothing_sent
+
+  abbrev pub Reply : ℤ → Type 0
+  Reply code =
+      (received : List (List ℕ))
+      × (fits (signed_word D.target) code ≡ true)
+      × AnswersMapping (made received code) code
+
+  pub maps_file : {c : Claim} {F : Assertion} {row : _}
+      ⦃allowed : Allows c.fold (system_call "mmap" (operands_of D.target asked))⦄
+      → M.system_calls "mmap" ≡ some row
+      → row.maps ≡ true
+      → ((earlier : _) (it : Exchange) → row.allows earlier it ≡ true → AnswersMapping it it.result)
+      → MayAsk with_no_spec (request_made call nothing_sent)
+      → F ⊢ rests_in_call c
+      → Triple c F
+          (asking "mmap" (operands_of D.target asked))
+          λ code. exists λ (z : Reply code). shown z.0 code ∗ F
+  maps_file {c} {F} ⦃allowed⦄ listed maps answers free rests =
+      let is_row = same_row call listed in
+      let is_mapping : (can.row.maps && true) ≡ true =
+        ap (λ r. r.maps && true) (sym is_row) ∙ λ i. maps i && true in
+      let may : MayMake call nothing_sent with_no_spec =
+        record { returns = can.stops; request = free; reply = λ _ _ _ _. tt } in
+      let answered : Answers c "mmap" (operands_of D.target asked)
+          (request_made call nothing_sent) emp emp
+          (λ code. exists λ (z : Reply code). shown z.0 code) =
+        answered_then
+          (by_bringing_call call nothing_sent (λ _ _. uninit) c
+            (as_any_other c.fold (operands_of D.target asked) can.kind allowed) emp emp
+            tt itself (by_permit call nothing_sent c.thread with_no_spec may) none tt
+            (can.accepts [] tt))
+          (alone ⨾ mono alone alone)
+          λ code. for_each λ z.
+            choosing _
+              (z.0, z.2.1,
+                answers z.1 _
+                  (subst (λ r. r.allows z.1 (made z.0 code) ≡ true) (sym is_row) z.2.2)) (
+              first _
+              ⨾ second _
+              ⨾ along (λ t. cond t (shown z.0 code) emp) is_mapping) in
+      strengthen add_emp (
+        weaken (answered.beside F λ _. second _ ⨾ rests)
+          λ code. for_each_beside _ _ λ z. choosing _ z itself)

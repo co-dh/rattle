@@ -1,0 +1,139 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the host maps is a `Mapping`.
+mod Fresh {𝓁} where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.mapped.crate.proofs.Laws {𝓁} use mapping_at
+from Rattle.mapped.crate.proofs.Words {𝓁} use Word, bytes_array, word_layout, word_size
+from Rattle.mapped.specs.Mapping {𝓁} use start_of
+from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌, ◌⊢◌
+from RattleAssertions.Quantifiers use exists
+from RattleAssertions.Shares use whole
+from RattleLanguage.Bytes use from_list
+from RattleLanguage.Layout use Layout, layout_within
+from RattleLanguage.Layout.Scalars use int_layout
+from RattleLanguage.Options use all
+from RattleLanguage.Syntax use u64
+from RattleLanguage.Target use address_space
+from RattleLanguage.Types use Declarations, array_of
+from RattleLanguage.Value use Pointer, Value
+from RattleMemory.Memory use file_pages
+from RattleOwnership.Builtin {𝓁} use HasBuiltins
+from RattleOwnership.Meaning {𝓁} use place
+from RattleOwnership.Model use listed, number
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice use Array
+from RattleOwnership.Values use
+    AreBytes, HasLayout, IsPlace, IsValidTarget, int_type, slice_length, type_align
+from RattleSep.Places.Arrays {𝓁} use array_size, array_within
+from RattleSep.Places.Shapes use int_aligned
+from RattleSep.Places.Typing use has_layout_if
+from RattleSep.State.Buffers {𝓁} use as_bytes
+from RattleSep.State.Files {𝓁} use Shown
+from RattleSpecs.Proofs.SepAssertion {𝓁} use along, itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each_beside, give
+from RattleTriples.Memory {𝓁} use allocation, bytes_at
+from RattleTypes.Slice {𝓁} use HasSlices
+from RattleTypes.Slice.Buffers {𝓁} use AreNumbers
+from native.Bool use ltb
+from native.List use length
+from std.Bool use true
+from std.List use List, [], map, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The numbers that a call gave, as bytes
+
+given_numbers : (numbers : List ℕ)
+    → all (λ n. ltb n 256) numbers ≡ true
+    → AreNumbers (length numbers) (from_list (as_bytes numbers))
+given_numbers [] _ i below = absurd omega
+given_numbers (n ∷ rest) small zero _ = let below : n < 256 = grind only small in (refl, below)
+given_numbers (n ∷ rest) small (suc i) below =
+    given_numbers rest (grind only small) i (omega only below)
+
+given_bytes : (numbers : List ℕ)
+    → all (λ n. ltb n 256) numbers ≡ true
+    → AreBytes (from_list (as_bytes numbers))
+given_bytes [] _ _ = refl
+given_bytes (n ∷ _) small zero = grind only small
+given_bytes (_ ∷ rest) small (suc i) = given_bytes rest (grind only small) i
+
+mod _ ⦃D : Declarations⦄ where
+  word_within : (depth : ℕ)
+      → 0 < depth
+      → layout_within D depth (int_type u64) ≡ some (int_layout D.target u64)
+  word_within zero never = absurd omega
+  word_within (suc _) _ = refl
+
+  word_array : 0 < D.limits.max_type_depth
+      → (count : ℕ)
+      → count * 8 < address_space D.target / 2
+      → HasLayout (array_of (int_type u64) count)
+  word_array deep count small =
+      has_layout_if (array_of (int_type u64) count) _ (
+        array_within D.limits.max_type_depth (int_type u64) (int_layout D.target u64) count
+          (word_within _ deep) (omega only small))
+
+  pub words_place : IsValidTarget D.target
+      → 0 < D.limits.max_type_depth
+      → (count : ℕ) (p : Pointer)
+      → count * 8 < address_space D.target / 2
+      → 0 < p.address
+      → p.address % 8 ≡ 0
+      → p.address + count * 8 < address_space D.target
+      → IsPlace (array_of (int_type u64) count) p
+  words_place valid deep count p small not_null aligned in_space =
+      let has_layout = word_array deep count small in
+      let (size, align) = array_size valid has_layout in
+      let total = ap (λ n. count * n) word_size in
+      record {
+        has_layout = has_layout;
+        valid_target = valid;
+        aligned =
+            ap (λ a. p.address % a) (align ∙ ap (λ (l : Layout). l.align) word_layout)
+            ∙ int_aligned valid u64 p.address aligned;
+        not_null = not_null;
+        in_space = omega only (in_space, size, total);
+      }
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄ ⦃A : HasSlices⦄ where
+  pub fresh : (numbers : List ℕ) (count address : ℕ) (p : Pointer) (v : Value)
+      → 0 < S.declarations.limits.max_type_depth
+      → S.declarations.target.page_size ≡ 4096
+      → 0 < count
+      → count * 8 < address_space S.declarations.target / 2
+      → length numbers ≡ count * 8
+      → Shown numbers address p
+      → start_of v ≡ p
+      → slice_length v ≡ count
+      → bytes_at whole p (length numbers) (from_list (as_bytes numbers))
+          ∗ allocation file_pages p (length numbers)
+        ⊢ exists λ (z : (words : List ℕ) × (length words ≡ count)).
+          mapping_at (listed (map number z.0)) v
+  fresh numbers count address p v deep page positive small long is starts counts =
+      let xs = from_list (as_bytes numbers) in
+      let on_a_page : p.address % 4096 ≡ 0 =
+        ap (λ n. p.address % n) (sym page) ∙ is.placed.aligned in
+      let aligned : p.address % 8 ≡ 0 = omega only on_a_page in
+      let is_place =
+        words_place S.valid_target deep count p small is.placed.not_null aligned
+          (omega only (is.placed.fits, long)) in
+      let is_mapped = subst (λ (z : Pointer × ℕ).
+          (S.declarations.target.page_size ≡ 4096)
+          × (0 < z.0.address) × (z.0.address % S.declarations.target.page_size ≡ 0) × (0 < z.1))
+        (λ i. (sym starts i, sym counts i)) (page, is.placed.not_null, is.placed.aligned, positive) in
+      mono
+        (along (λ n. bytes_at whole p n xs) long
+          ⨾ bytes_array xs is_place aligned (given_bytes numbers is.are_bytes)
+              (subst (λ n. AreNumbers n xs) long (given_numbers numbers is.are_bytes)))
+        (along (λ n. allocation file_pages p n) (long ∙ omega))
+      ⨾ for_each_beside _ _ λ z. choosing _ z (
+          along
+            (λ (at : Pointer × ℕ).
+              place (Array Word at.1) (listed (map number z.0)) at.0
+              ∗ allocation file_pages at.0 (8 * at.1))
+            (λ i. (sym starts i, sym counts i))
+          ⨾ give is_mapped)

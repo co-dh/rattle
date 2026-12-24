@@ -1,0 +1,79 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The two fields of a `Mapping`.
+mod Parts {𝓁} where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.mapped.specs.Mapping {𝓁} use start_of
+from RattleAssertions.Assertion {𝓁} use Assertion, Resources, ◌∗◌, ◌⊢◌
+from RattleAssertions.Shares use Share
+from RattleLanguage.Target use address_space
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Pointer, Value, aggregate, ptr
+from RattleOwnership.Place {𝓁} use points, remainder
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Values use
+    FieldValues, HasType, HasVariants, a_usize, field_pointer, or_else, pointer_of, raw_pointer_type, slice_length,
+    slice_start, slice_value
+from RattleSep.Places.Fields {𝓁} use fields_points, points_fields
+from RattleSep.Places.Typing use is_aggregate, the_variant
+from RattleSep.Statements.Scalars use typed_raw, typed_usize, usize_type
+from RattleSep.Typing use HaveTypes, field_values
+from RattleSpecs.Proofs.SepAssertion {𝓁} use along, ◌⨾◌
+from native.List use get_elem?
+from std.Bool use Bool, false
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+mod _ ⦃D : Declarations⦄ where
+  abbrev HasParts : Concrete → Value → Type 0
+  HasParts c v =
+      (v ≡ slice_value c (ptr (pointer_of (slice_start v))) (a_usize (slice_length v)))
+      × slice_length v < address_space D.target
+
+  two_values : (c : Concrete) (k : ℕ) (field_list : List Concrete)
+      → get_elem? [ [ raw_pointer_type, usize_type ] ] k ≡ some field_list
+      → (values : FieldValues field_list)
+      → HaveTypes field_list values
+      → HasParts c (aggregate c k (field_values field_list values))
+  two_values c (suc _) _ found = absurd cc
+  two_values c zero field_list found =
+      subst
+        (λ those.
+          (values : FieldValues those)
+          → HaveTypes those values
+          → HasParts c (aggregate c 0 (field_values those values)))
+        (ap (or_else []) found)
+        λ values typed.
+          (λ j. slice_value c ((typed_raw typed.0).0 j) ((typed_usize (typed.1).0).0 j),
+            (typed_usize (typed.1).0).1)
+
+  pub mapping_parts : {c : Concrete} {hides : Bool} {v : Value}
+      → HasVariants c hides [ [ raw_pointer_type, usize_type ] ]
+      → HasType c v
+      → HasParts c v
+  mapping_parts {c} fields typed =
+      let it = is_aggregate fields typed in
+      subst (HasParts c) it.is (two_values c it.variant it.types it.found it.values it.typed)
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ {c : Concrete} {v : Value}
+    (declared : HasVariants c false [ [ raw_pointer_type, usize_type ] ]) (typed : HasType c v) where
+  abbrev pub two_fields : Share → Pointer → Assertion
+  two_fields q p =
+      points raw_pointer_type q (field_pointer c 0 0 p) (ptr (start_of v))
+      ∗ points usize_type q (field_pointer c 0 1 p) (a_usize (slice_length v))
+      ∗ remainder c q p 0
+
+  pub fields_out : (q : Share) (p : Pointer) → points c q p v ⊢ two_fields q p
+  fields_out q p =
+      along (points c q p) (mapping_parts declared typed).0
+      ⨾ points_fields q p (the_variant declared 0 refl)
+          (ptr (start_of v), (a_usize (slice_length v), tt))
+
+  pub fields_in : (q : Share) (p : Pointer) → two_fields q p ⊢ points c q p v
+  fields_in q p =
+      fields_points q p (the_variant declared 0 refl)
+        (ptr (start_of v), (a_usize (slice_length v), tt))
+      ⨾ along (points c q p) (sym (mapping_parts declared typed).0)

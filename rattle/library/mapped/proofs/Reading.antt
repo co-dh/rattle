@@ -1,0 +1,152 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Reading a mapping's words through a `&`.
+from RattleGenerated.Prelude use ThisTarget
+mod Reading {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.core.contracts {𝓁} use slice-from_raw_parts-contract
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    and_scalar, calls_down, only_starred, rewriting_latest, the_callee, typing_latest
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Tokens {𝓁} use outliving
+from Rattle.core.specs.Lemmas.Unsafe.Slices {𝓁} use slice_parts, slices_used
+use Rattle.core.specs.Lemmas.Written
+from Rattle.core.specs.Lemmas.Written use with_clause
+from Rattle.core.specs.Sequences.Slice use AreParts
+use Rattle.core.types {𝓁} as core_types
+use Rattle.mapped.contracts {𝓁} as public
+use Rattle.mapped.crate.contracts {𝓁} as contracts
+use Rattle.mapped.crate.goals {𝓁} as goals
+from Rattle.mapped.crate.proofs.Laws {𝓁} use Mapping, look_mapping, self
+from Rattle.mapped.crate.proofs.Parts {𝓁} use fields_in, fields_out
+use Rattle.mapped.crate.src
+from Rattle.mapped.specs.Mapping {𝓁} use Word, start_of
+use Rattle.mapped.types {𝓁} as types
+from RattleAssertions.Assertion {𝓁} use Resources, emp
+from RattleContracts.Forms.Facts use by_fact
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleContracts.Steps use implementing
+from RattleLanguage.Syntax use Ty, u64
+from RattleLanguage.Types use scalar, to_args
+from RattleLanguage.Value use ptr, to_values
+from RattleOwnership.Formula {𝓁} use fpoints
+from RattleOwnership.Meaning {𝓁} use own
+from RattleOwnership.Model use left_of, listed, number, number_of, unlisted
+from RattleOwnership.Proofs.Lifetime use ⊑_static, ⊑_trans
+from RattleOwnership.References use pointer_model
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Source {𝓁} use unsigned_source
+from RattleOwnership.Values use a_usize, first_value, pointer_of, slice_length
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Typing use declared_variants
+from RattleSep.Statements.Accesses {𝓁} use loading
+from RattleSep.Statements.Copies {𝓁} use converting, past_copies
+from RattleSep.Statements.Steps {𝓁} use assigning, returning
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, along, first, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, give
+from RattleSpecs.Proofs.SepScript {𝓁} use have, update, ◌>>=◌, ◌>>◌
+from RattleStatements.Proofs.Calls {𝓁} use goal_contract, known_by
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTypes.Builtin.Shared {𝓁} use read_close, read_open, ref_out
+from RattleTypes.Lifetime use meet_left, ⊑_meet
+from RattleTypes.Observing use observed_possible
+from RattleTypes.Slice.Arrays {𝓁} use look_array
+from RattleTypes.Slice.Elements {𝓁} use unlisted_listed
+from RattleTyping.Givens {𝓁} use use_among
+from native.List use length
+from std.List use [], map, ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  pub impl-Mapping-words-by_hand : goals.impl-Mapping-words
+  impl-Mapping-words-by_hand G B x uses met _ =
+      let used = goals.impl-Mapping-words-uses in
+      let K = known_by G B.callees used uses in
+      let defined = use_among G B.callees used uses public.Mapping-ownership refl in
+      implementing src.impl-Mapping-words []
+        (goal_contract contracts.impl-Mapping-words-contract none B x) K refl refl
+        λ (a, _) τ t lasts suits. do
+          let instance calm = entered B t suits
+          let instance builtins = G.runtime.builtins
+          let instance slices = slices_used G B.callees used uses refl
+          let κ = a.ghost.0 0
+          let in_use = ⊑_trans lasts (meet_left κ _)
+          let m = left_of a.models
+          let v = first_value a.values
+          let p = pointer_of v
+          let declared = declared_variants (K.has_types types.Mapping-head.id _ refl) (to_args []) refl
+          asked ← learn [ "pre" ] (second _ ⨾ observed_possible _)
+          have [ "pre" ] [ "view" ] (first _ ⨾ first _ ⨾ ref_out κ Mapping m v)
+          update [ "view", "alive" ] [ "view", "alive" ] (look_mapping defined τ m p in_use)
+          z ← obtain "view" itself
+          have [ "view" ] [ "fields", "words" ] itself
+          update [ "words", "alive" ] [ "words", "alive" ]
+              (look_array Word (slice_length z.0) τ m (start_of z.0) in_use)
+          is_array ← obtain "words" itself
+          update [ "fields", "alive" ] [ "fields" ] (read_open emp τ self p z.0 in_use)
+          q ← obtain "fields" itself
+          have [ "fields" ] [ "opened", "start", "length", "padding" ]
+              (mono itself (fields_out declared z.1 q p))
+          facts ← obtain "words" itself
+          let ms = unlisted m
+          let start = start_of z.0
+          loading _ _ "start" refl itself
+          past_copies refl
+          loading _ _ "length" refl itself
+          have [ "start", "length", "padding" ] [ "fields" ] (fields_in declared z.1 q p)
+          update [ "opened", "fields" ] [ "alive" ] (read_close emp κ τ (fpoints self q p z.0))
+          let f = slice-from_raw_parts-contract
+          let parts : AreParts Word start (length ms) =
+              subst (AreParts Word start) (sym facts.0.1)
+                (is_array.not_null, facts.3, facts.1, omega only facts.2)
+          rewriting_latest refl (ap a_usize (sym facts.0.1))
+          _ ←
+              invoking _ _
+                (the_callee G B f (record { T = unsigned_source u64; T-lives = [] })
+                  (use_among G B.callees used uses (calls_function f) refl)
+                  (tt, (record { satisfied = by_fact ⊑_static }, (record { satisfied = by_fact ⊑_static }, tt))))
+                (record {
+                  ghost = (λ _. κ, record { lower = record { models = ms } });
+                  models = listed [ pointer_model start, number (length ms) ];
+                  values = to_values [ ptr start, a_usize (length ms) ];
+                },
+                  tt)
+                [ "words" ] "slice" refl (⊑_meet in_use ⊑_static) (passed_on B t _ suits)
+                (calls_down B 1)
+                (add_emp
+                  ⨾ mono (give parts) itself
+                  ⨾ only_starred
+                      (and_scalar G _ (ptr start) (and_scalar G _ (a_usize (length ms)) itself))
+                      λ _. outliving (⊑_static, tt) (Written.asking_no_more B.wanted refl))
+          o ← obtain "slice" itself
+          have [ "slice" ] [ "slice", "_", "model" ] itself
+          _ ← obtain "slice" itself
+          is_model ← obtain "model" itself
+          typed ← typing_latest refl
+          let (is_slice, _) =
+              slice_parts
+                (declared_variants (K.has_types core_types.slice-RefSlice-head.id _ refl)
+                  (to_args [ scalar (Ty.int u64) ]) refl)
+                typed
+          rewriting_latest refl is_slice
+          assigning refl
+          assigning refl
+          assigning refl
+          assigning refl
+          assigning refl
+          assigning refl
+          assigning refl
+          assigning refl
+          assigning refl
+          returning refl
+          leaving [ "slice" ] refl (
+              choosing _ o.0 (
+                along (own _ o.0) is_slice
+                ⨾ with_clause λ π.
+                    ap (λ ms. record { now = map number_of ms })
+                      (ap unlisted is_model ∙ unlisted_listed ms)))

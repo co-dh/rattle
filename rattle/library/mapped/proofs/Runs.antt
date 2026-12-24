@@ -1,0 +1,84 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Unmapping a file in runs, since a host may refuse to unmap 256 KiB at once.
+mod Runs {𝓁} where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌∗◌
+from RattleAssertions.Shares use whole
+from RattleDenotation.Operations use on_memory, plain
+from RattleLanguage.Bytes use Bytes, range
+from RattleLanguage.MemoryOp use unmap_pages
+from RattleLanguage.Types use Declarations
+from RattleLanguage.Value use Pointer
+from RattleMemory.Memory use file_pages
+from RattleSep.Operations.Files {𝓁} use unmap_file_part_rule, unmap_file_rule
+from RattleSep.Operations.Requests {𝓁} use requesting
+from RattleSep.State.Allocating {𝓁} use ArePages
+from RattleSpecs.Proofs.SepAssertion {𝓁} use along, forget, itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepTriple {𝓁} use strengthen, weaken
+from RattleTriples.Fold use Allows
+from RattleTriples.Locations use offset_by
+from RattleTriples.Memory {𝓁} use Machine, allocation, bytes_at
+from RattleTriples.Rule {𝓁} use Claim, Logic
+from RattleTriples.Triple {𝓁} use Triple
+from RattleTypes.Slice.Elements {𝓁} use same_address
+from native.Decide use dec_lt
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, refl, ◌∙◌, ◌≡◌
+
+mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic⦄
+    (base : Pointer) (total : ℕ)
+    (page : D.target.page_size ≡ 4096) (on_a_page : base.address % D.target.page_size ≡ 0) where
+  mod _ {c : Claim} (done size : ℕ) (xs : Bytes)
+      ⦃allowed : Allows c.fold (on_memory (unmap_pages (offset_by base done) size))⦄
+      (whole_pages : done % 4096 ≡ 0) (small : size < 0x4_0000) where
+    starts : (base.address + done) % D.target.page_size ≡ 0
+    starts =
+        let first : base.address % 4096 ≡ 0 = ap (λ n. base.address % n) (sym page) ∙ on_a_page in
+        ap (λ n. (base.address + done) % n) page ∙ omega only (first, whole_pages)
+
+    run_rule : size < total
+        → done + size ≤ total
+        → (size % 4096 ≡ 0) ⊎ (done + size ≡ total)
+        → Triple c
+            (bytes_at whole (offset_by base done) size xs ∗ allocation file_pages base total)
+            (requesting (plain (unmap_pages (offset_by base done) size)))
+            λ _. allocation file_pages base total
+    run_rule not_all inside ends =
+        unmap_file_part_rule base total (offset_by base done) size xs small refl (record {
+          inside = grind only inside;
+          not_all = not_all;
+          starts_a_page = starts;
+          ends_a_page = elim ends [
+            | inl pages ↦ inl (ap (λ n. size % n) page ∙ pages)
+            | inr last ↦ inr (omega only last)
+          ];
+        })
+
+    pub one_run : done + size < total
+        → size % 4096 ≡ 0
+        → Triple c
+            (bytes_at whole (offset_by base done) size xs ∗ allocation file_pages base total)
+            (requesting (plain (unmap_pages (offset_by base done) size)))
+            λ _. allocation file_pages base total
+    one_run more pages = run_rule (omega only more) (omega only more) (inl pages)
+
+    -- The mapping may be a single run, so this one may be all of it.
+    pub last_run : done + size ≡ total
+        → Triple c
+            (bytes_at whole (offset_by base done) size xs ∗ allocation file_pages base total)
+            (requesting (plain (unmap_pages (offset_by base done) size)))
+            λ _. emp
+    last_run ends = elim (dec_lt size total) [
+      | yes part ↦ weaken (run_rule part (omega only ends) (inr ends)) λ _. forget
+      | no all ↦
+        let none_done : done ≡ 0 = omega only (ends, all) in
+        let is_all : total ≡ size = omega only (ends, all) in
+        strengthen
+          (mono itself (
+              along (λ n. allocation file_pages base n) is_all
+              ⨾ along (λ p. allocation file_pages p size)
+                  (same_address base base.address (base.address + done) (omega only none_done))))
+          (unmap_file_rule (offset_by base done) size xs small starts)
+    ]

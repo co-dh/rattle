@@ -1,0 +1,119 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A file's words, read where the host keeps them. Opening copies nothing.
+//!
+//! No contract covers a file that changes while it is mapped. See the README.
+
+#![targets("x86_64-linux")]
+
+use core::marker::Owns;
+use core::operations::{addr, unmap_pages, with_addr};
+use core::slice;
+use std::fs::File;
+use std::io::{self, Error, ErrorKind};
+use std::os::fd::{AsFd, AsRawFd};
+use std::os::mapping::map_file;
+
+const WORD: usize = 8;
+
+/// Whole pages, and less than the 256 KiB that a host may refuse to unmap at once.
+const RUN: usize = 63 * 4096;
+
+/// The words of a file that was opened for reading. Its length has to be a multiple of 8.
+#[derive(Drop)]
+pub struct MappedFile {
+    /// The host maps no empty file.
+    mapping: Option<Mapping>,
+}
+
+unsafe impl Owns for Mapping {
+    ghost Value = { List ℕ };
+    ghost decode = { λ _ model. specs.numbers_of model };
+    ghost definition = { specs.mapping.definition Self-mir };
+}
+
+/// It owns the block at `start`, of `len` words.
+struct Mapping {
+    start: *mut u64,
+    len: usize,
+}
+
+unsafe impl Send for Mapping {}
+unsafe impl Sync for Mapping {}
+
+impl MappedFile {
+    /// The file may be closed once this returns. An error can't name the path, which the caller knows.
+    /// No contract gives the length: check `words().len()` before you index.
+    #[partial]
+    #[unconfined]
+    pub fn open(file: &File) -> io::Result<MappedFile> {
+        let status = file.metadata()?;
+        if !status.is_file() {
+            return Err(Error::new(ErrorKind::InvalidInput, "only a regular file can be mapped"));
+        }
+        let size = status.len() as usize;
+        if size % WORD != 0 {
+            let message = format!("the file's length, {size} bytes, is not a multiple of 8");
+            return Err(Error::new(ErrorKind::InvalidData, message));
+        }
+        if size == 0 {
+            return Ok(MappedFile { mapping: None });
+        }
+        let descriptor = file.as_fd().as_raw_fd().cast_unsigned();
+        match Mapping::new(descriptor, size) {
+            Some(mapping) => Ok(MappedFile { mapping: Some(mapping) }),
+            None => {
+                let message = format!("the host refused to map the file's {size} bytes");
+                Err(Error::new(ErrorKind::Other, message))
+            }
+        }
+    }
+
+    #[total]
+    pub fn words(&self) -> &[u64]
+        ensures { result.now ≡ specs.words_in self.now.mapping }
+    {
+        match &self.mapping {
+            Some(mapping) => mapping.words(),
+            None => &[],
+        }
+    }
+}
+
+impl Mapping {
+    #[partial]
+    #[unconfined]
+    fn new(file: u32, size: usize) -> Option<Mapping>
+        requires { 0 < size × (size % 8 ≡ 0) }
+        ensures { (words : List ℕ) → result ≡ Some words → 8 * length words ≡ size }
+    {
+        let address = unsafe { map_file(file, size) };
+        if address < 0 {
+            return None;
+        }
+        Some(Mapping { start: address as *mut u64, len: size / WORD })
+    }
+
+    #[total]
+    fn words(&self) -> &[u64]
+        ensures { result ≡ self }
+    {
+        unsafe { slice::from_raw_parts(self.start, self.len) }
+    }
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        let mut start = self.start as *mut u8;
+        let mut left = WORD * self.len;
+        unsafe {
+            while left > RUN {
+                unmap_pages(start, RUN);
+                start = with_addr(start, addr(start) + RUN);
+                left -= RUN;
+            }
+            unmap_pages(start, left);
+        }
+    }
+}

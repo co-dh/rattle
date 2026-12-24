@@ -1,0 +1,186 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Dropping a mapping, run by run.
+from RattleGenerated.Prelude use ThisTarget
+mod Unmapping {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    naming_pointer, scalar_owned
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered
+from Rattle.core.specs.Lemmas.Steps.Unlimited {𝓁} use implementing_plain, may_unmap_pages
+from Rattle.core.specs.Lemmas.Written use with_clause
+use Rattle.mapped.contracts {𝓁} as contracts
+use Rattle.mapped.crate.goals {𝓁} as goals
+from Rattle.mapped.crate.proofs.Laws {𝓁} use Mapping, mapping_out, self
+from Rattle.mapped.crate.proofs.Parts {𝓁} use fields_in, fields_out
+from Rattle.mapped.crate.proofs.Runs {𝓁} use last_run, one_run
+from Rattle.mapped.crate.proofs.Words {𝓁} use Word, array_bytes, word_size
+use Rattle.mapped.crate.src
+from Rattle.mapped.specs.Mapping {𝓁} use definition, start_of
+use Rattle.mapped.types {𝓁} as types
+from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌, ◌⊢◌
+from RattleAssertions.Quantifiers use truth
+from RattleAssertions.Shares use whole
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleDescriptions.Derived {𝓁} use arguments_of
+from RattleDescriptions.Use {𝓁} use of_the_host
+from RattleDescriptions.Linking.HostFacts {𝓁} use SupportsMapping
+from RattleLanguage.Syntax use Ty
+from RattleLanguage.Target use address_space
+from RattleLanguage.Types use to_args
+from RattleLanguage.Value use Pointer, Value, ptr
+from RattleMemory.Memory use file_pages
+from RattleOwnership.Meaning {𝓁} use place
+from RattleOwnership.Model use Model, left_of, nil
+from RattleOwnership.Name {𝓁} use concrete_of
+from RattleOwnership.Place {𝓁} use raw_bytes
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice {𝓁} use Array
+from RattleOwnership.Values use
+    IsPlace, a_usize, first_value, pointer_of, slice_length
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Arrays {𝓁} use array_size
+from RattleSep.Places.Laws {𝓁} use points_place, points_room, points_typed, raw_split
+from RattleSep.Places.Runs {𝓁} use offset_twice
+from RattleSep.Places.Typing use declared_variants, unit_typed
+from RattleSep.Statements.Accesses {𝓁} use loading
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Effects {𝓁} use addressing, performing, unmaps_pages
+from RattleSep.Statements.Scalars use as_raw, usize_difference, usize_result
+from RattleSep.Statements.Steps {𝓁} use
+    Invariant, assigning, branching, computing, looping, receiving, repeating, returning, rewriting
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use along, alone, first, itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each
+from RattleSpecs.Proofs.SepScript {𝓁} use have, ◌>>=◌, ◌>>◌
+from RattleStatements.Proofs.Calls {𝓁} use known_by
+from RattleStatements.Proofs.HostFacts {𝓁} use host_mapping
+from RattleTriples.Locations use offset_by
+from RattleTriples.Memory {𝓁} use allocation, bytes_at
+from RattleTypes.Pin {𝓁} use never_pinned
+from RattleTyping.Givens {𝓁} use use_among
+from std.List use [], ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A mapping of 256 KiB or more goes in runs of this length.
+abbrev run : ℕ
+run = 63 * 4096
+
+at_start : (p : Pointer) → p ≡ offset_by p 0
+at_start p = let e : p.address ≡ p.address + 0 = omega in
+    λ i. record { address = e i; provenance = p.provenance }
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  array_place : (count : ℕ) (m : Model) (p : Pointer)
+      → place (Array Word count) m p ⊢ truth (IsPlace (concrete_of (Array Word count)) p)
+  array_place count m p = for_each λ v. first _ ⨾ points_place _ whole p v
+
+  pub impl-Drop-for-Mapping-drop-by_hand : goals.impl-Drop-for-Mapping-drop
+  unfolding raw_bytes
+  impl-Drop-for-Mapping-drop-by_hand G B x uses _ _ =
+      let used = goals.impl-Drop-for-Mapping-drop-uses in
+      let K = known_by G B.callees used uses in
+      let defined = use_among G B.callees used uses contracts.Mapping-ownership refl in
+      let host = (use_among G B.callees used uses (of_the_host 4 SupportsMapping) refl).lower in
+      implementing_plain src.impl-Drop-for-Mapping-drop []
+        contracts.impl-Drop-for-Mapping-drop-contract none B x K refl refl
+        λ no_limit (a, _) τ t lasts suits. do
+          let instance unlimited = no_limit
+          let instance calm = entered B t suits
+          let instance builtins = G.runtime.builtins
+          let m = left_of a.models
+          let p = pointer_of (first_value a.values)
+          let declared = declared_variants (K.has_types types.Mapping-head.id _ refl) (to_args []) refl
+          v ← obtain "pre" (
+              first _ ⨾ first _
+              ⨾ (never_pinned defined (λ _. refl) self (arguments_of Mapping)).unpin m p)
+          typed ← learn [ "pre" ] (first _ ⨾ points_typed self whole p v)
+          is_place ← learn [ "pre" ] (first _ ⨾ points_place self whole p v)
+          have [ "pre" ] [ "fields", "owned" ] (mono itself (mapping_out defined m v))
+          have [ "fields" ] [ "start", "length", "padding" ] (fields_out declared typed whole p)
+          (page, not_null, on_a_page, not_empty) ← obtain "owned" itself
+          have [ "owned" ] [ "words", "pages" ] itself
+          let base = start_of v
+          let count = slice_length v
+          let total = 8 * count
+          array ← learn [ "words" ] (array_place count m base)
+          let small : total < address_space S.declarations.target =
+              omega only (
+                array.in_space, (array_size array.valid_target array.has_layout).0,
+                ap (λ size. count * size) word_size)
+          have [ "words" ] [ "bytes" ] (array_bytes count m base)
+          have [ "bytes" ] [ "bytes" ] (
+              along {x = count * 8} {y = total - 0} (raw_bytes base) omega
+              ⨾ along (λ q. raw_bytes q (total - 0)) (at_start base))
+          naming_pointer 0 refl as_raw
+          addressing refl is_place
+          loading _ _ "start" refl itself
+          past_copies refl
+          rewriting 2 refl (ap ptr (at_start base))
+          loading _ _ "length" refl itself
+          computing refl (usize_result total small)
+          rewriting 3 refl (ap a_usize {x = total} {y = total - 0} omega)
+          let unmapping : Invariant = record {
+            Ghost = (done : ℕ) × (done % 4096 ≡ 0) × done ≤ total;
+            locals = λ z. [ (2, ptr (offset_by base z.0)), (3, a_usize (total - z.0)) ];
+            holds = λ z.
+                raw_bytes (offset_by base z.0) (total - z.0) ∗ allocation file_pages base total;
+            size = λ z. total - z.0;
+          }
+          (done, whole_pages, inside) ←
+              looping unmapping (0, refl, omega) [ "bytes", "pages" ] "left" refl itself
+          have [ "left" ] [ "bytes", "pages" ] itself
+          past_copies refl
+          computing refl refl
+          is_last ← branching refl λ is_more. do
+            let more : run < total - done = grind only is_more
+            let next = offset_by base (done + run)
+            have [ "bytes" ] [ "now", "later" ] (
+                along {x = total - done} {y = run + (total - (done + run))}
+                  (raw_bytes (offset_by base done)) (omega only more)
+                ⨾ raw_split (offset_by base done) run (total - (done + run))
+                ⨾ mono itself (along (λ q. raw_bytes q (total - (done + run))) (offset_twice base done run)))
+            xs ← obtain "now" itself
+            _ ← obtain "now" itself
+            past_copies refl
+            let instance allowed = may_unmap_pages B.wanted (offset_by base done) run
+            _ ←
+                performing [ "now", "pages" ] "pages" refl
+                  (unmaps_pages ⦃mapping = host_mapping host⦄)
+                  (one_run base total page on_a_page done run xs whole_pages omega
+                    (omega only more) refl)
+            receiving refl refl unit_typed
+            past_copies refl
+            let in_space : next.address < address_space S.declarations.target =
+                omega only (array.in_space, (array_size array.valid_target array.has_layout).0,
+                  ap (λ size. count * size) word_size, more)
+            assigning refl
+            computing refl (usize_result (base.address + done + run) (omega only in_space))
+            assigning refl
+            past_copies refl
+            rewriting 2 refl (ap ptr (offset_twice base done run))
+            computing refl (usize_difference (total - done) run (omega only more) (omega only small))
+            rewriting 3 refl (ap a_usize {x = total - done - run} {y = total - (done + run)} omega)
+            repeating (done + run, omega only whole_pages, omega only more) [ "later", "pages" ] refl
+              itself itself (omega only more)
+          let few : total - done < 0x4_0000 = grind only is_last
+          xs ← obtain "bytes" itself
+          _ ← obtain "bytes" itself
+          let instance allowed = may_unmap_pages B.wanted (offset_by base done) (total - done)
+          _ ←
+              performing [ "bytes", "pages" ] "_" refl (unmaps_pages ⦃mapping = host_mapping host⦄)
+                (last_run base total page on_a_page done (total - done) xs whole_pages few
+                  (omega only inside))
+          receiving refl refl unit_typed
+          returning refl
+          leaving [ "start", "length", "padding" ] refl (
+              choosing _ nil (
+                fields_in declared typed whole p
+                ⨾ points_room self p v
+                ⨾ alone
+                ⨾ mono itself (scalar_owned G Ty.unit Value.unit)
+                ⨾ with_clause λ _. tt))

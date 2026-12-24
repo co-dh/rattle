@@ -1,0 +1,64 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Opens files of its own, in the directory that it is given. A renamed file doesn't change what is
+//! mapped, and one mapping is long enough to be unmapped in several runs.
+
+use mapped::MappedFile;
+use std::env;
+use std::fs::{self, File};
+use std::io;
+
+#[unconfined]
+fn open(path: &str) -> io::Result<MappedFile> {
+    MappedFile::open(&File::open(path)?)
+}
+
+#[unconfined]
+fn show(name: &str, path: &str) {
+    match open(path) {
+        Ok(file) => println!("{name}: {:?}", file.words()),
+        Err(error) => println!("{name}: {error}"),
+    }
+}
+
+#[unconfined]
+fn run(directory: &str) -> io::Result<()> {
+    let path = format!("{directory}/words");
+    let newer = format!("{directory}/newer");
+    show("missing", &path);
+    show("directory", directory);
+    fs::write(&path, [0u8; 0])?;
+    show("empty", &path);
+    fs::write(&path, [1u8; 12])?;
+    show("odd length", &path);
+
+    fs::write(&path, [1u8, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 128])?;
+    let old = open(&path)?;
+    fs::write(&newer, [3u8, 0, 0, 0, 0, 0, 0, 0])?;
+    fs::rename(&newer, &path)?;
+    show("renamed", &path);
+    println!("still mapped: {:?}", old.words());
+
+    fs::write(&path, vec![1u8; 600_000])?;
+    let long = open(&path)?;
+    let words = long.words();
+    if let Some(last) = words.last() {
+        println!("long: {} {last}", words.len());
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(directory) = env::args().nth(1) else {
+        return 2;
+    };
+    match run(&directory) {
+        Ok(()) => 0,
+        Err(error) => {
+            println!("{error}");
+            1
+        }
+    }
+}
