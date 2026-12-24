@@ -11,13 +11,16 @@ from RattleAssembly.Notation use
     vpadd, vpalignr, vpbroadcast, vpermq, vpmaddubsw, vpmaddwd, vpmaxs, vpminu, vpmovsx, vpmovzx,
     vpmull, vpmuludq, vpsadbw, vpshufb, vpshufd, vpsll, vpsllv, vpsra, vpsrl, vpsub, vpunpckh,
     vpunpckl, vreg, vxor, vzeroupper
+from RattleAssembly.Operands use width32, width64
 from RattleAssembly.Scalar use Condition
 from RattleAssembly.Wide use after, before, different, not_after, not_before, same
 from RattleAssembly.WideNotation use
-    kand, kandn, kmovq, kmovq_out, kor, kortest, kshiftl, kshiftr, kxor, valignd, valignq,
+    kand, kandn, kmovq, kmovq_out, kor, kortest, kshiftl, kshiftr, kxor, valignd, valignq, vcvt_to_pd,
     vextract_low, vextracti32x4, vinserti32x4, vpblendm, vpbroadcast_general, vpcmp, vpcmpu,
-    vpcompress, vpdpbusd, vperm, vpermi2, vpermt2, vplzcntd, vplzcntq, vpmov, vpmov2m, vpmovm2,
-    vpopcntd, vpopcntq, vpternlogd, vpternlogq, vptestm, vshufi64x2, wide
+    vpcompress, vpdpbusd, vperm, vpermi2, vpermt2, vplzcntd, vplzcntq, vpmov, vpmov2m,
+    vpmovm2, vpmuldq, vpmultishiftqb, vpopcntd, vpopcntq, vpsllvw, vpsrlvw, vpternlogd, vpternlogq,
+    vptestm, vshufi64x2, wide
+from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 
 abbrev pub each : {A : Type 0} → (A → List Instruction) → List A → List Instruction
@@ -86,6 +89,13 @@ moves = body (
         vpbroadcast_general size8 28 rcx, vpbroadcast_general size64 28 rcx, vpmov size16 28 17,
         vextracti32x4 28 17 2, vinserti32x4 28 17 (vreg 10) 3, vpmovm2 size8 28 1,
         vpblendm size16 28 2 17 10, vpcompress size8 28 1 17, vpcompress size32 28 2 17 ])
+
+abbrev pub numeric : Body
+numeric = body (
+    numbers
+    ++ each mix_wide [ vpmultishiftqb 28 10 (vreg 17), vpsllvw 28 17 (vreg 10),
+        vpsrlvw 28 17 (vreg 10), vpmuldq 28 17 (vreg 10), vcvt_to_pd true width64 28 (vreg 17),
+        vcvt_to_pd false width64 28 (vreg 17), vcvt_to_pd false width32 28 (vreg 17) ])
 
 abbrev pub masks : Body
 masks = body (
