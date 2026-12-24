@@ -160,7 +160,8 @@ mod _ {source : Source} (limited : IsLimited source (IsCall "write")) where
         IsRequestable source.program.system_calls (IsCall "write") (record it { name = name }) in
       false≢true (subst Named (same ∙ sym (some-injective "read" name named.0)) asked).allowed
   nothing_reads (on_world (wait _ _ true)) _ member = not_listed _ member tt
-  nothing_reads (spawn _ _) _ member = not_listed _ member tt
+  nothing_reads (spawn _ _) _ (inl maps) = cc only maps.0
+  nothing_reads (spawn _ _) _ (inr member) = not_listed _ member tt
   nothing_reads _ _ never = grind_qf only never
 
   read_may_be_banned : ¬ (NeedsCall source Sysno.read [])
