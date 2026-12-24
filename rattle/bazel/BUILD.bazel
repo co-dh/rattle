@@ -1,6 +1,7 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
+load(":kept.bzl", "kept_caches")
 load(":limits.bzl", "LIMITS", "limit")
 load(":logic.bzl", "logic")
 load(":proofs.bzl", "checked_logic")
@@ -21,6 +22,12 @@ label_flag(
     )
     for name in LIMITS
 ]
+
+kept_caches(
+    name = "kept_caches",
+    build_setting_default = "",
+    visibility = ["//visibility:public"],
+)
 
 exports_files([
     "antt.BUILD.bazel",

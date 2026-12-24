@@ -10,6 +10,7 @@ changes which thread locals a function needs.
 """
 
 load(":checked.bzl", "CHECKED_ATTRIBUTES", "actions_for")
+load(":kept.bzl", "KEPT_ATTRIBUTES", "kept_folder", "run_with_kept")
 load(":limits.bzl", "limit_words")
 load(":logic.bzl", "LogicInfo", unchecked_logic = "logic")
 load(":malloc.bzl", "MALLOC_TUNING")
@@ -162,10 +163,15 @@ def _run_step(ctx, step, arguments, inputs, other_outputs = [], extension = None
     logic = logic_for(ctx, step)
     arguments = ["--checked-logic", logic.checked.path] + limits_for(ctx, step) + arguments
 
-    # antt trusts the cache beside a step's output. Declaring it has Bazel empty it first.
+    # antt trusts the cache beside a step's output. Declaring it has Bazel empty it first, and only
+    # `--//bazel:kept_caches` fills it again.
     cache = ctx.actions.declare_directory(output.basename + ".cache")
     action = _prover_action(ctx, step, logic, output, ctx.attr.threads, arguments, [logic.checked] + inputs, other_outputs + [cache])
-    actions_for(ctx).run(executable = ctx.executable._rattle, **action)
+    folder = kept_folder(ctx, step)
+    if folder:
+        run_with_kept(ctx, folder, output, cache, logic.hashes, ctx.executable._rattle, **action)
+    else:
+        actions_for(ctx).run(executable = ctx.executable._rattle, **action)
     return output
 
 def _in_package(file):
@@ -290,7 +296,7 @@ def prove_and_compile(ctx, proof, options, bodies, other_inputs = [], other_outp
     hints = [word for file in bodies for word in ["--bodies", file.path]]
     return _run_step(ctx, "verdict", options + _processor(ctx) + hints + [file.path for file in theorems], bodies + theorems + other_inputs, other_outputs)
 
-PROOF_ATTRIBUTES = CHECKED_ATTRIBUTES | {
+PROOF_ATTRIBUTES = CHECKED_ATTRIBUTES | KEPT_ATTRIBUTES | {
     "axioms": attr.string_list(doc = "The axioms that its specs and proofs may use: `Prim.Axiom.lem`, `Prim.Axiom.ac` or those of its logic's libraries. It needs all that its dependencies list."),
     "logic": attr.label(doc = "A rattle_logic, if its specs or proofs import other antt libraries. It needs all that its dependencies add.", default = "//bazel:checked_logic", providers = [LogicInfo]),
     "needs_type_depth": attr.int(doc = "Its theorem holds for every `max_type_depth` from this one up. It is proved at this depth, so its constants and futures have to fit. By default that is the build's.", default = -1),

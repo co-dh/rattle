@@ -9,6 +9,7 @@ It is a trial, so it doesn't link the proofs, check the starts of statics or ass
 Its arguments go to the theorem step, such as `--only PREFIX`.
 """
 
+load(":kept.bzl", "DROP_AFTER_NEW_LOGIC")
 load(":proofs.bzl", "ProofInfo", "antt_name", "axiom_words", "contracts_below", "crate_name", "crate_words", "limits_for", "logic_for", "read_by_contracts", "selection")
 
 # The state lies beside the script, so `bazel clean` removes it. Only one check may use a cache at a time.
@@ -19,8 +20,8 @@ mkdir -p "$state"
 exec 9> "$state/lock"
 flock 9
 
-# A step with an axiom refuses its own file of a module that the logic has now.
-cmp -s {hashes} "$state/logic" || {{ rm -rf "$state/theorem.cache"; cat {hashes} > "$state/logic"; }}
+hashes={hashes} kept=$state/theorem.cache
+{drop_after_new_logic}
 
 ./{rattle} theorem --threads "$(nproc)" "$@" --untracked --output "$state/theorem" {common} {specs} {proofs} {root}
 
@@ -55,6 +56,7 @@ def dev_script(ctx, interfaces, codegen_interfaces):
     script = ctx.actions.declare_file(ctx.label.name)
     text = _SCRIPT.format(
         common = _quoted(common),
+        drop_after_new_logic = DROP_AFTER_NEW_LOGIC,
         hashes = _quoted([logic.hashes.short_path]),
         name = crate_name(ctx),
         proofs = _quoted(selection(ctx)) + " " + _antt_files(ctx, "--antt", "proofs", ctx.files.proofs),

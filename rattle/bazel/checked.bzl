@@ -21,12 +21,17 @@ def _is_released(label):
 def _as_file(ctx, files, **kwargs):
     return ctx.actions.args().add_all(files, **kwargs).use_param_file("%s", use_always = True).set_param_file_format("multiline")
 
-def actions_for(ctx):
-    """Gives `ctx.actions`, or a stand-in whose `run` and `run_shell` go through checked.sh."""
+def checked_mode(ctx):
+    """Whether the rule's steps are for a release, or from one. Any other rule's are `off`."""
     mode = ctx.var.get("checked", "off")
     if mode not in ["off", "record", "take"]:
         fail("--define checked has to be off, record or take")
-    if mode == "off" or not _is_released(ctx.label):
+    return mode if _is_released(ctx.label) else "off"
+
+def actions_for(ctx):
+    """Gives `ctx.actions`, or a stand-in whose `run` and `run_shell` go through checked.sh."""
+    mode = checked_mode(ctx)
+    if mode == "off":
         return ctx.actions
 
     def run_shell(command, tools, arguments, inputs, outputs, progress_message, **kwargs):
