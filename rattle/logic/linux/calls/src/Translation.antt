@@ -263,6 +263,7 @@ call_with may_pass result kinds = record {
         only_if (keeps_apart kinds filled && may_pass it.arguments) it;
   accepts = has_forms kinds;
   exits = false;
+  maps = false;
   allows = λ _ call. elim call.result [
     | pos count ↦ allows_success result count && allows_counts call count kinds
     | negsuc error ↦ is_unbounded result kinds || ltb error 4095

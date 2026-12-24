@@ -61,6 +61,9 @@ pub record SystemCall : Type 0 where
   pub accepts : (sent : List (List ℕ)) → Bool
   -- Only for a real exit. Its request ends the program, with its one argument as the status.
   pub exits : Bool
+  -- It maps a file and gives its address, and the trace shows the file's bytes. A call with buffers to
+  -- fill maps nothing.
+  pub maps : Bool
   -- What the platform may reply, given the trace so far.
   pub allows : (trace : List Event) → Exchange → Bool
   -- It may always give a reply that fills no buffer, such as an error.

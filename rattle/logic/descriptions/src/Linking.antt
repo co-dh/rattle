@@ -5,6 +5,7 @@
 
 pub mod Builtins
 pub mod Crates
+pub mod FileMaps
 pub mod Finding
 pub mod HostFacts
 pub mod Main

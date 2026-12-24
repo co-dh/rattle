@@ -1,0 +1,43 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a crate may ask of a host whose system call maps a file, beside `HasSystemCall`. As with
+-- that one, the link proves it of the host's own table.
+
+mod FileMaps {𝓁} where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.String use String
+from RattleDenotation.Platform use Exchange, SystemCall
+from RattleDescriptions.Use {𝓁} use Host, Use, of_the_host
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.List use get_or, length
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The call asks for a size, its second argument, and shows as many bytes on whole pages.
+pub record IsMapping (call : Exchange) (start : ℕ) : Type 0 where
+  pub numbers : List ℕ
+  pub shows : call.received ≡ [ numbers ]
+  pub size : length numbers ≡ get_or call.request.arguments 1 0
+  pub on_a_page : start % 4096 ≡ 0
+  pub not_low : 4096 ≤ start
+  pub fits : start + length numbers < 0x8000_0000_0000
+
+-- A call that fails shows nothing.
+abbrev pub AnswersMapping : Exchange → (result : ℤ) → Type 0
+AnswersMapping call (pos start) = IsMapping call start
+AnswersMapping call (negsuc _) = call.received ≡ []
+
+-- `maps` is what makes the machine add a block for the file.
+pub record HasFileMap (name : String) (host : Host) : Type 0 where
+  pub row : SystemCall
+  pub listed : host.system_calls name ≡ some row
+  pub maps : row.maps ≡ true
+  pub answers : (earlier : _) (call : Exchange)
+      → row.allows earlier call ≡ true
+      → AnswersMapping call call.result
+
+abbrev pub maps_a_file : (name : String) → Use
+maps_a_file name = of_the_host 7 (HasFileMap name)

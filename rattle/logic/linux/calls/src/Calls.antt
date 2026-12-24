@@ -530,7 +530,8 @@ command_index call = (command_place call).0
 
 abbrev pub left_out : List (List Sysno)
 left_out = [
-  -- The runtime or Linux makes these, for MIR's own operations. They aren't part of the trace.
+  -- The runtime or Linux makes these, for MIR's own operations. They aren't part of the trace, except
+  -- for an mmap that makes a private copy of a file, which `SystemCalls` adds.
   [ Sysno.mmap, Sysno.munmap, Sysno.clone, Sysno.exit, Sysno.futex, Sysno.rt_sigaction,
       Sysno.restart_syscall ],
   -- These name or change the process's pages, which only MIR's own operations may do.

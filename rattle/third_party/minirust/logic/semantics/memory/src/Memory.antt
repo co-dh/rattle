@@ -9,7 +9,7 @@ from RattleLanguage.Bytes use
 from RattleLanguage.MemoryOp use
     MemoryAnswer, MemoryOp, allocate_stack, expose, find_exposed, find_static, free_stack,
     free_thread_local, load, map_pages, store, unmap_pages
-from RattleLanguage.Options use all, any
+from RattleLanguage.Options use all, any, bind
 from RattleLanguage.Syntax use StaticId
 from RattleLanguage.Target use Target, address_space
 from RattleLanguage.Value use BlockId, Byte, Pointer, byte, no_provenance, to_block, uninit
@@ -24,7 +24,7 @@ abbrev pub ThreadId : Type 0
 ThreadId = ℕ
 
 pub data BlockKind : Type 0 where
-  stack pages : BlockKind
+  stack pages file_pages : BlockKind
   static : StaticId → BlockKind
   thread_local : StaticId → (owner : ThreadId) → BlockKind
 
@@ -32,9 +32,16 @@ abbrev pub is_stack : BlockKind → Bool
 is_stack stack = true
 is_stack _ = false
 
+-- Any mapping can be unmapped. One of a file can't be remapped, since what it gained could lie past
+-- the file's end.
 abbrev pub is_pages : BlockKind → Bool
 is_pages pages = true
+is_pages file_pages = true
 is_pages _ = false
+
+abbrev pub is_file : BlockKind → Bool
+is_file file_pages = true
+is_file _ = false
 
 abbrev pub is_thread_local : BlockKind → Bool
 is_thread_local (thread_local _ _) = true
@@ -132,14 +139,17 @@ mod _ (memory : Memory) (pointer : Pointer) where
     require (eqb size block.addresses.size && may_free block.kind)
     done (set memory id (record block { live = false }))
 
-  -- Any run of a mapping's pages can be unmapped, and its last page may be short.
+  -- Any run of a mapping's pages can be unmapped, and its last page may be short. The runtime discards
+  -- runs from 256 KiB on before it unmaps them, so a file's pages, which would be read again, go in
+  -- shorter runs.
   abbrev pub unmap : (page_size size : ℕ) → Result Memory
   unmap page_size size = do
     found ← access size
     let (id, block) = found
     let hole = range pointer.address size
     let ends_a_page = eqb (size % page_size) 0 || eqb (end_of hole) (end_of block.addresses)
-    require (is_pages block.kind && eqb (hole.start % page_size) 0 && ends_a_page)
+    let is_kept = not (is_file block.kind) || ltb size 0x4_0000
+    require (is_pages block.kind && eqb (hole.start % page_size) 0 && ends_a_page && is_kept)
     done (
         set memory id (record block {
           holes = hole ∷ block.holes;
@@ -150,6 +160,19 @@ abbrev pub mark_exposed : Option BlockId → Memory → Memory
 mark_exposed none memory = memory
 mark_exposed (some id) memory = elim (get_elem? memory id) [
   | some block ↦ set memory id (record block { exposed = true })
+  | none ↦ memory
+]
+
+abbrev pub maps_file : Memory → Pointer → Bool
+maps_file memory pointer = elim (bind (block_id pointer) (get_elem? memory)) [
+  | some block ↦ is_file block.kind
+  | none ↦ false
+]
+
+abbrev pub mark_file : Option BlockId → Memory → Memory
+mark_file none memory = memory
+mark_file (some id) memory = elim (get_elem? memory id) [
+  | some block ↦ set memory id (record block { kind = file_pages })
   | none ↦ memory
 ]
 

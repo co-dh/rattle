@@ -10,10 +10,10 @@ from RattleCallTable.Abi.Sysno use Sysno, number
 from RattleCallTable.Base.Bits use ofNat
 from RattleCallTable.Linux.External.Rows use Signature-find
 from RattleCallTable.Linux.External.Signature use Param, Result, Signature, lockless
-from RattleDenotation.Platform use Footprint, SystemCall
-from RattleIntegers.Integer use pos
-from RattleLanguage.Options use all, any, bind, find, repeat
-from RattleLanguage.Syntax use u8
+from RattleDenotation.Platform use Exchange, Footprint, SystemCall
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Options use all, any, bind, find, only_if, repeat
+from RattleLanguage.Syntax use u32, u64, u8
 from RattleLanguage.Value use Value, int, ptr
 from RattleLinux.Attributes use with_attribute
 from RattleLinux.Calls use
@@ -217,8 +217,45 @@ exit_group = record {
   footprint = λ _ _. exit_operands;
   accepts = λ _. true;
   exits = true;
+  maps = false;
   allows = λ _ _. true;
   can_answer = λ _ _. (pos 0, refl, refl);
+}
+
+-- An empty mapping fails, so it is undefined here.
+abbrev pub map_operands : List Value → Option Footprint
+map_operands [ int u32 (pos file), int u64 (pos size) ] =
+    only_if (ltb 0 size) (record { arguments = [ file, size ]; sent = []; filled = [] })
+map_operands _ = none
+
+-- A success gives the address of whole pages below 2^47, and the bytes that they show. A failure
+-- shows nothing, and always gives -1, since by then Linux may not have chosen its error.
+abbrev pub may_map : Exchange → Bool
+may_map call = elim call.result [
+  | pos start ↦
+      eqb (length call.received) 1
+      && eqb (length (get_or call.received 0 [])) (get_or call.request.arguments 1 0)
+      && all (λ byte. ltb byte 256) (get_or call.received 0 [])
+      && eqb (start % 4096) 0
+      && leb 4096 start
+      && ltb (start + get_or call.request.arguments 1 0) 0x8000_0000_0000
+  | negsuc error ↦ eqb (length call.received) 0 && eqb error 0
+]
+
+-- `mmap` of a file from its start, private, at an address that Linux chooses. Until the pages are
+-- unmapped nobody may write or shorten the file, as `cp` onto it does, and no error of the disk may
+-- lose one of its pages. At the call it has at least the size asked for. A new file with the same
+-- name does no harm.
+abbrev pub map_file : SystemCall
+map_file = record {
+  header = λ _. no_load;
+  list = λ _ _. no_load;
+  footprint = λ _ _. map_operands;
+  accepts = λ _. true;
+  exits = false;
+  maps = true;
+  allows = λ _. may_map;
+  can_answer = λ _ _. (negsuc 0, refl, refl);
 }
 
 abbrev pub same_name : String → String → Bool
@@ -339,9 +376,9 @@ abbrev pub has_report_form : (arguments : List ℕ) → Bool
 has_report_form = starts_with [ 2, 1, 0xffff_ffff_ffff_ffff, 0, 0 ]
 
 abbrev pub linux_calls : (name : String) → Option SystemCall
-linux_calls name =
-    cond (same_name "report" name) (some report)
-      (bind (find (λ (it : Entry). same_name it.0 name) allowed) meaning)
+linux_calls name = cond (same_name "report" name) (some report) (
+    cond (same_name "mmap" name) (some map_file)
+      (bind (find (λ (it : Entry). same_name it.0 name) allowed) meaning))
 
 -- What its registers hold. The model's row for a message has its header's fields instead.
 -- For `getxattrat` and `setxattrat` it is the row's, whose fifth and sixth are a pointer and a
@@ -351,10 +388,14 @@ params_of (_, Sysno.sendmsg) = [ Param.int, Param.long, Param.int ]
 params_of (_, Sysno.recvmsg) = [ Param.int, Param.long, Param.int ]
 params_of it = elim (row_of it) [ some row ↦ map (with_size it.1) row.params | none ↦ [] ]
 
+-- `allowed` leaves out `mmap`, since most of its uses aren't in the trace.
+abbrev pub map_params : List Param
+map_params = [ Param.long, Param.long, Param.long, Param.long, Param.int, Param.long ]
+
 abbrev pub kinds_named : (name : String) → List Kind
 kinds_named name = elim (find (λ (it : Entry). same_name it.0 name) allowed) [
   | some it ↦ map (kind_of (room_of it)) (params_of it)
-  | none ↦ []
+  | none ↦ cond (same_name name "mmap") (map (kind_of room_size) map_params) []
 ]
 
 -- This matters only for `recvfrom` and `accept4`.
@@ -365,7 +406,8 @@ lacks_address wanted arguments =
 abbrev pub name_for : (wanted : ℕ) (arguments : List ℕ) (is_null : Bool) → Option String
 name_for wanted arguments is_null =
     let fits = λ (it : Entry). (not (has_no_address it) || is_null) && has_command it arguments in
-    bind (find (λ (it : Entry). eqb (number it.1) wanted && fits it) allowed) λ it. some it.0
+    cond (eqb wanted (number Sysno.mmap)) (only_if (eqb (get_or arguments 3 0) 2) "mmap")  -- MAP_PRIVATE
+      (bind (find (λ (it : Entry). eqb (number it.1) wanted && fits it) allowed) λ it. some it.0)
 
 abbrev pub call_name : (wanted : ℕ) (arguments : List ℕ) → Option String
 call_name wanted arguments = name_for wanted arguments (lacks_address wanted arguments)
