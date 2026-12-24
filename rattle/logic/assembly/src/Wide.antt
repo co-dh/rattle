@@ -6,7 +6,8 @@
 from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 use RattleAssembly.Floats as F
 from RattleAssembly.Operands use
-    Address, Shift, Width, effective, invert, is_negative, low_part, shifted, sign_extended, size_of
+    Address, Shift, Width, effective, invert, is_negative, low_part, shifted, sign_extended,
+    size_of, width64, wrap
 from RattleAssembly.Scalar use Count, counted
 from RattleAssembly.State use
     Register, Registers, Size, Step, bits, bytes, done, lane, load, set_flags, set_general,
@@ -49,6 +50,10 @@ lane_of_two size index low high =
     let count = lane_count bits512 size in
     cond (ltb index count) (lane size index low) (lane size (index - count) high)
 
+-- The byte that starts at bit `start` of 64 bits, wrapping around.
+abbrev pub byte_at : (start word : ℕ) → ℕ
+byte_at start word = (word * 2 ^ 64 + word) / 2 ^ start % 2 ^ 8
+
 -- Of `count` lanes from `first` on, those whose bits are set, side by side.
 unfoldable pub selected : Size → (count first mask vector : ℕ) → ℕ
 selected _ zero _ _ _ = 0
@@ -78,7 +83,11 @@ pub data Wide : Type 0 where
   shift_lanes : Shift → Size → (to from count : ℕ) → Wide
   floats : F.OnFloats → Width → (to a : ℕ) → Source → Wide
   of_floats : F.OfFloat → Width → (to : ℕ) → Source → Wide
+  -- Eight integers of this width.
+  to_doubles : (is_signed : Bool) → Width → (to : ℕ) → Source → Wide
   shuffle : (to from order : ℕ) → Wide
+  -- The products of the signed low halves of lanes of 64 bits.
+  multiply_halves : (to a : ℕ) → Source → Wide
   -- It adds to the destination's lanes of 32 bits.
   add_byte_products : (to a : ℕ) → Source → Wide
   ternary : Width → (to a : ℕ) → Source → (table : ℕ) → Wide
@@ -91,6 +100,8 @@ pub data Wide : Type 0 where
   look_up_in_two : Size → (to indices : ℕ) → Source → Wide
   -- The destination holds the indices.
   look_up_in_place : Size → (to low : ℕ) → Source → Wide
+  -- Each byte of `starts` names a bit of the 64 bits that it is in.
+  bytes_at : (to starts : ℕ) → Source → Wide
   count_bits : Count → Width → (to : ℕ) → Source → Wide
   broadcast : Size → (to : ℕ) → Source → Wide
   broadcast_general : Size → (to : ℕ) → Register → Wide
@@ -129,7 +140,12 @@ wide_step (shift_lanes o size to from count) s =
     V.vector_step (V.shift_lanes o size bits512 to from count) s
 wide_step (floats o w to a from) s = V.vector_step (V.floats o w bits512 to a from) s
 wide_step (of_floats o w to from) s = V.vector_step (V.of_floats o w bits512 to from) s
+wide_step (to_doubles is_signed w to from) s = fetch (8 * bytes (size_of w)) from s λ n.
+    fill to s size64 λ k. F.of_integer is_signed (size_of w) width64 (lane (size_of w) k n)
 wide_step (shuffle to from order) s = V.vector_step (V.shuffle bits512 to from order) s
+wide_step (multiply_halves to a from) s = fetch 64 from s λ b.
+    let low = λ (k n : ℕ). sign_extended size32 size64 (wrap size32 (lane size64 k n)) in
+    fill to s size64 λ k. low k (s.vector a) * low k b
 wide_step (add_byte_products to a from) s = fetch 64 from s λ b.
     fill to s size32 λ k.
       lane size32 k (s.vector to) + byte_products (lane size32 k (s.vector a)) (lane size32 k b)
@@ -150,6 +166,8 @@ wide_step (look_up_in_two size to indices from) s = fetch 64 from s λ high. fil
       high
 wide_step (look_up_in_place size to low from) s = fetch 64 from s λ high. fill to s size λ k.
     lane_of_two size (lane size k (s.vector to) % (2 * lane_count bits512 size)) (s.vector low) high
+wide_step (bytes_at to starts from) s = fetch 64 from s λ words. fill to s size8 λ k.
+    byte_at (lane size8 k (s.vector starts) % 64) (lane size64 (k / 8) words)
 wide_step (count_bits o w to from) s =
     fetch 64 from s
       λ n. fill to s (size_of w) λ k. counted o (bits (size_of w)) (lane (size_of w) k n)

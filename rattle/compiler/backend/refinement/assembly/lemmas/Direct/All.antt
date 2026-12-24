@@ -38,6 +38,7 @@ vector_performs _ never _ = absurd (cc only never)
 pub wide_performs : (it : W.Wide) → IsRight it
 wide_performs (W.integers o size to a b) = Integers.integers o size to a b
 wide_performs (W.shift_lanes o size to from count) = Integers.shift_lanes o size to from count
+wide_performs (W.multiply_halves to a b) = Integers.multiply_halves to a b
 wide_performs (W.add_byte_products to a b) = Integers.add_byte_products to a b
 wide_performs (W.ternary w to a b table) = Integers.ternary w to a b table
 wide_performs (W.blocks o to a b) = Blocks.blocks o to a b
@@ -63,6 +64,7 @@ wide_performs (W.to_mask mask r) = Masks.to_mask mask r
 wide_performs (W.from_mask r mask) = Masks.from_mask r mask
 wide_performs (W.on_masks o to a b) = Masks.on_masks o to a b
 wide_performs (W.look_up_in_place size to low high) = Shuffles.look_up_in_place size to low high
+wide_performs (W.bytes_at to starts words) = Shuffles.bytes_at to starts words
 wide_performs (W.count_bits o w to from) = Counting.count_bits o w to from
 wide_performs (W.shift_mask o to from count) = Counting.shift_mask o to from count
 wide_performs (W.block to from index) = Blocks.block to from index
@@ -73,4 +75,5 @@ wide_performs (W.test_masks a b) = Selecting.test_masks a b
 wide_performs (W.floats o w to a b) = λ _given. Floats.floats o w V.bits512 to a b grind_qf grind_qf
 wide_performs (W.of_floats o w to from) =
     λ _given. Floats.of_floats w V.bits512 to from grind_qf o grind_qf
+wide_performs (W.to_doubles is_signed w to from) = Floats.to_doubles is_signed w to from
 wide_performs (W.compare_floats t w mask a b) = Floats.compare_floats t w mask a b

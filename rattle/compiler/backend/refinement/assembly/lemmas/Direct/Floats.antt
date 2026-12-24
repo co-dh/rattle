@@ -5,11 +5,11 @@
 
 from Prim.Native.Nat use max, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌^◌, ◌≤◌
 from Rattle.assembly_theory.specs.Direct use
-    conversion, float_predicate, kreg, on_floats, one_float, round_mode, source, two_floats,
-    vector_instr, wide_instr, zmm
+    conversion, float_predicate, from_integers, kreg, on_floats, one_float, round_mode, source,
+    two_floats, vector_instr, wide_instr, zmm
 from Rattle.assembly_theory.specs.Lemmas.Direct.FloatLanes use
-    IsUnary, Lane, converts-eq, is_conversion, lane_fn, lane_fn-eq, root-eq, test-eq, whole-eq,
-    width_of
+    IsUnary, Lane, converts-eq, integers-eq, is_conversion, lane_fn, lane_fn-eq, root-eq, test-eq,
+    whole-eq, width_of
 from Rattle.assembly_theory.specs.Lemmas.Direct.Lengths use
     bits_in, by_change, by_filling, can_take, encoding_of, has_lanes, held, holds_lanes, is_layout,
     lanes-eq, length_of, takes_all, wraps
@@ -21,7 +21,7 @@ use RattleAssembly.Floats as F
 from RattleAssembly.Forms use are_far, has_unary_form, is_short, is_test
 from RattleAssembly.Operands use Width, size_of, width32, width64
 from RattleAssembly.Proofs.Bits use with_bits-cong
-from RattleAssembly.State use Registers, Step, bits, bytes, joined, lane, set_mask
+from RattleAssembly.State use Registers, Size, Step, bits, bytes, joined, lane, set_mask, size64
 use RattleAssembly.Vector as V
 use RattleAssembly.Wide as W
 use RattleIeee.Arithmetic
@@ -34,7 +34,7 @@ from RattleX86Instructions.Proofs.Vectors.AnyLength use
     Wp-Operands-runLanes_any, Wp-Unary-convert_any, Wp-compareToMask
 from RattleX86Instructions.Proofs.Vectors.Floats use IsOrdinary, is_ordinary
 from RattleX86Instructions.Vectors use unmasked_operands, writable_bits
-from X86.Arith.Convert use Conversion-reporting
+from X86.Arith.Convert use Conversion-apply, Conversion-reporting
 from X86.Arith.FloatArith use LaneFn, squareRoot
 from X86.Arith.Lanes use setLanes
 from X86.Arith.Packed use gatherBits
@@ -242,30 +242,63 @@ mod _ (length : V.Length) (to : ℕ) (from : V.Source) (is_valid : are_far to to
   rounds _ width32 _ _ _ _ runs = Wp-bind (Wp-pure _ runs)
   rounds _ width64 _ _ _ _ runs = Wp-bind (Wp-pure _ runs)
 
-mod _ (o : F.OfFloat) (w : Width) (length : V.Length) where
+-- The conversion takes and gives lanes of these sizes, `count` of each.
+mod _ (kind : S.Conversion) (from_size to_size : Size) (count : ℕ) (length : V.Length) where
   abbrev taken : ℕ
-  taken = Z.bits (Conversion-source (conversion o w))
+  taken = Z.bits (Conversion-source kind)
 
   abbrev given : ℕ
-  given = Z.bits (Conversion-target (conversion o w))
+  given = Z.bits (Conversion-target kind)
 
   abbrev total : ℕ
   total = bits_in length / max taken given
 
   abbrev Converts : Type 0
   Converts =
-      let count = V.count_of o w length in
-      (is_layout (total * taken) taken (F.size_taken o w) count ≡ true)
-      × (is_layout (total * given) given (F.size_given o w) count ≡ true)
-      × (can_take length (total * taken) (count * bytes (F.size_taken o w)) ≡ true)
-      × (Conversion-reporting O.Rounding.mxcsr (conversion o w) ≡ O.Rounding.mxcsr)
+      (is_layout (total * taken) taken from_size count ≡ true)
+      × (is_layout (total * given) given to_size count ≡ true)
+      × (can_take length (total * taken) (count * bytes from_size) ≡ true)
+      × (Conversion-reporting O.Rounding.mxcsr kind ≡ O.Rounding.mxcsr)
       × (eqb given 16 ≡ false)
       × (total * given / given ≡ total)
       × total * given ≤ writable_bits (encoding_of length)
-      × bits (F.size_given o w) * count ≤ 512
+      × bits to_size * count ≤ 512
 
-converts :
-    (o : F.OfFloat) (w : Width) (length : V.Length) → is_conversion o ≡ true → Converts o w length
+  converting : (one : ℕ → ℕ) (to : ℕ) (from : V.Source)
+      → are_far to to from ≡ true
+      → Converts
+      → ((control : Mxcsr) (x : Bits taken)
+          → toNat (Conversion-apply (default_controls control) given x kind).value
+            ≡ one (toNat x) % 2 ^ given)
+      → Performs
+          (λ s.
+            V.fetch (count * bytes from_size) from s
+              λ b. V.give_lanes to s to_size count λ k. one (lane from_size k b))
+          (encoding_of length)
+          (Instr.simdConvert (S.SimdConvert.packed kind (one_float length to from)))
+  unfolding Model.exec SimdConvert.run
+  converting one to from is_valid
+      (laid_in, laid_out, can, reports, is_usual, is_whole, fits, few) same =
+      let n = total * taken in
+      let names = names_one (Conversion-target kind) to length from in
+      let lanes = λ (b k : ℕ). one (lane from_size k b) in
+      by_filling length n (count * bytes from_size) can
+        (Instr.simdConvert (S.SimdConvert.packed kind (one_float length to from))) to to from
+        is_valid to to_size count (λ _ _. lanes) few
+        λ _ _ _ _ _ b related _ can_fault takes.
+          Wp-Unary-convert_any (encoding_of length) (length_of length) kind
+            (one_float length to from) (source from) (b % 2 ^ n) (joined to_size count (lanes b))
+            names.0 names.1 reports is_usual is_whole fits related can_fault
+            (names_vector to (grind_qf only is_valid)) (takes _ _ λ _ is_b. (is_b, refl, refl))
+            λ control x is_x.
+              lanes-eq (total * given) given to_size count laid_out _ _ λ k is_in.
+                same control _
+                ∙ ap (λ it. one it % 2 ^ given)
+                    (has_lanes n taken from_size count laid_in x b is_x k is_in)
+
+converts : (o : F.OfFloat) (w : Width) (length : V.Length)
+    → is_conversion o ≡ true
+    → Converts (conversion o w) (F.size_taken o w) (F.size_given o w) (V.count_of o w length) length
 unfolding Conversion-source Conversion-target Conversion-reporting
 converts F.root _ _ never = absurd (cc only never)
 converts (F.whole _) _ _ never = absurd (cc only never)
@@ -273,40 +306,26 @@ converts _ width32 V.bits128 _ = (refl, refl, refl, refl, refl, refl, omega, ome
 converts _ width64 V.bits128 _ = (refl, refl, refl, refl, refl, refl, omega, omega)
 converts _ _ _ _ = (refl, refl, refl, refl, refl, refl, omega, omega)
 
+facts : (is_signed : Bool) (w : Width)
+    → Converts (from_integers is_signed w) (size_of w) size64 8 V.bits512
+unfolding Conversion-source Conversion-target Conversion-reporting
+facts true width32 = (refl, refl, refl, refl, refl, refl, omega, omega)
+facts true width64 = (refl, refl, refl, refl, refl, refl, omega, omega)
+facts false width32 = (refl, refl, refl, refl, refl, refl, omega, omega)
+facts false width64 = (refl, refl, refl, refl, refl, refl, omega, omega)
+
+pub to_doubles :
+    (is_signed : Bool) (w : Width) (to : ℕ) (from : V.Source)
+    → IsRight (W.to_doubles is_signed w to from)
+unfolding Conversion-source Conversion-target
+to_doubles is_signed w to from is_valid =
+    converting (from_integers is_signed w) (size_of w) size64 8 V.bits512
+      (F.of_integer is_signed (size_of w) width64) to from (grind_qf only is_valid)
+      (facts is_signed w)
+      (integers-eq is_signed w)
+
 mod _ (w : Width) (length : V.Length) (to : ℕ) (from : V.Source)
     (is_valid : are_far to to from ≡ true) where
-  converting : (o : F.OfFloat)
-      → is_conversion o ≡ true
-      → Performs
-          (V.vector_step (V.of_floats o w length to from))
-          (encoding_of length)
-          (Instr.simdConvert (S.SimdConvert.packed (conversion o w) (one_float length to from)))
-  unfolding Model.exec SimdConvert.run
-  converting o is_one =
-      let (laid_in, laid_out, can, reports, is_usual, is_whole, fits, few) =
-        converts o w length is_one in
-      let count = V.count_of o w length in
-      let n = total o w length * taken o w length in
-      let names = names_one (Conversion-target (conversion o w)) to length from in
-      let lanes = λ (b k : ℕ). F.of_float o w (lane (F.size_taken o w) k b) in
-      by_filling length n (count * bytes (F.size_taken o w)) can
-        (Instr.simdConvert (S.SimdConvert.packed (conversion o w) (one_float length to from))) to to
-        from is_valid to (F.size_given o w) count (λ _ _. lanes) few
-        λ _ _ _ _ _ b related _ can_fault takes.
-          Wp-Unary-convert_any (encoding_of length) (length_of length) (conversion o w)
-            (one_float length to from) (source from) (b % 2 ^ n)
-            (joined (F.size_given o w) count (lanes b)) names.0 names.1 reports is_usual is_whole
-            fits related can_fault (names_vector to (grind_qf only is_valid))
-            (takes _ _ λ _ is_b. (is_b, refl, refl))
-            λ control x is_x.
-              lanes-eq (total o w length * given o w length) (given o w length) (F.size_given o w)
-                count laid_out _ _
-                λ k is_in.
-                  converts-eq o w is_one control _
-                  ∙ ap (λ it. F.of_float o w it % 2 ^ given o w length)
-                      (has_lanes n (taken o w length) (F.size_taken o w) count laid_in x b is_x k
-                        is_in)
-
   pub of_floats :
       (o : F.OfFloat) → has_unary_form o ≡ true → Does length (V.of_floats o w length to from)
   unfolding Model.exec SimdFloat.run
@@ -315,7 +334,9 @@ mod _ (w : Width) (length : V.Length) (to : ℕ) (from : V.Source)
   of_floats (F.whole way) exists =
       in_place length to from is_valid (F.whole way) w _ (rounds length to from is_valid way w)
         λ control. whole-eq w control way exists
-  of_floats o _ = converting o refl
+  of_floats o _ =
+      converting (conversion o w) (F.size_taken o w) (F.size_given o w) (V.count_of o w length)
+        length (F.of_float o w) to from is_valid (converts o w length refl) (converts-eq o w refl)
 
 -- ## Into a mask
 

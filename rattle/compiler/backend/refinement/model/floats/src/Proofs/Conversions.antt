@@ -8,7 +8,7 @@ from RattleIeee.Bits use hid, to_bits, top
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, Format, binary32, binary64, down, fin, inf, up
 from RattleIeee.Round use round
-from RattleIntegers.Integer use ℤ
+from RattleIntegers.Integer use pos, ℤ
 from RattleLemmas.Floats use convert, convert_nan, convert_value, from_int, other_format, quieted
 from RattleLemmas.Lanes use join_lanes, lanes
 from RattleLemmas.Proofs.Tests use leb_of_le
@@ -47,13 +47,11 @@ from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ## From an integer
 
-pub toNat-Ieee-ofInt : (format : Format) (mxcsr : Mxcsr) (width : Width) (word : Bits (bits width))
-    → toNat (Model.ofInt (layout_of format) (default_controls mxcsr) (toInt word)).value
-      ≡ from_int format width (toNat word)
-unfolding Model.ofInt from_int
-toNat-Ieee-ofInt format mxcsr width word =
-    of_any (toInt word)
-    ∙ ap (λ it. to_bits format (of_int format it)) (toInt-eq-to_ℤ width refl word)
+toNat-Ieee-of_any : (format : Format) (mxcsr : Mxcsr) (integer : Int)
+    → toNat (Model.ofInt (layout_of format) (default_controls mxcsr) integer).value
+      ≡ to_bits format (of_int format (from_Int integer))
+unfolding Model.ofInt
+toNat-Ieee-of_any format mxcsr = of_any
   where
     of_magnitude : (sign : Bool) (magnitude : ℕ)
         → let layout = layout_of format in
@@ -71,6 +69,14 @@ toNat-Ieee-ofInt format mxcsr width word =
           ≡ to_bits format (of_int format (from_Int integer))
     of_any (Int.ofNat magnitude) = rw (leb_of_le 0 magnitude omega) (of_magnitude false magnitude)
     of_any (Int.negSucc below) = of_magnitude true (suc below)
+
+pub toNat-Ieee-ofInt : (format : Format) (mxcsr : Mxcsr) (width : Width) (word : Bits (bits width))
+    → toNat (Model.ofInt (layout_of format) (default_controls mxcsr) (toInt word)).value
+      ≡ from_int format width (toNat word)
+unfolding from_int
+toNat-Ieee-ofInt format mxcsr width word =
+    toNat-Ieee-of_any format mxcsr (toInt word)
+    ∙ ap (λ it. to_bits format (of_int format it)) (toInt-eq-to_ℤ width refl word)
 
 -- ## To an integer
 
@@ -184,6 +190,11 @@ toNat-convert target mxcsr a =
 
 -- ## The instructions
 
+same_width :
+    (format : Format) (a : Pattern format) → toNat (zext (bits (width_of format)) a) ≡ toNat a
+same_width binary32 a = ap toNat (zext_self a)
+same_width binary64 a = ap toNat (zext_self a)
+
 mod _ (mxcsr : Mxcsr) where
   pub toNat-converted_float : (target : Format) (a : Pattern (other_format target))
       → let conversion =
@@ -202,11 +213,16 @@ mod _ (mxcsr : Mxcsr) where
   toNat-converted_fromInt format _ width word =
       let result = (Model.ofInt (layout_of format) (default_controls mxcsr) (toInt word)).value in
       grind_qf (toNat-Ieee-ofInt format mxcsr width word, same_width format result)
-    where
-      same_width :
-          (format : Format) (a : Pattern format) → toNat (zext (bits (width_of format)) a) ≡ toNat a
-      same_width binary32 a = ap toNat (zext_self a)
-      same_width binary64 a = ap toNat (zext_self a)
+
+  pub toNat-converted_unsigned : (format : Format) (size : Size16Up) {n : ℕ} (word : Bits n)
+      → let conversion = Conversion.fromInt Sign.unsigned size (ieee_precision format) in
+        toNat (converted mxcsr (width_of format) word conversion)
+        ≡ to_bits format (of_int format (pos (toNat word)))
+  unfolding Conversion-apply FloatResult-resize Sign-toInt
+  toNat-converted_unsigned format _ word =
+      let integer = Int.ofNat (toNat word) in
+      let result = (Model.ofInt (layout_of format) (default_controls mxcsr) integer).value in
+      grind_qf (toNat-Ieee-of_any format mxcsr integer, same_width format result)
 
   pub toNat-converted_toInt :
       (format : Format) (size : Size16Up) (width : Width) (a : Pattern format)

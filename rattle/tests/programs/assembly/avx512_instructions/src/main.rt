@@ -26,6 +26,13 @@ asm fn masks() -> u64
     0x5377_9467_3df2_5bf3
 }
 
+asm fn numeric() -> u64
+    ensures { result ≡ 0x4703_fcd3_3e56_ee04 }
+    for "x86-64-v4+vbmi2+vnni+vpopcntdq" { specs.numeric }
+{
+    0x4703_fcd3_3e56_ee04
+}
+
 fn main() -> u8
     ensures { result ≡ 7 }
 {
@@ -37,6 +44,9 @@ fn main() -> u8
     }
     if masks() != 0x5377_9467_3df2_5bf3 {
         return 3;
+    }
+    if numeric() != 0x4703_fcd3_3e56_ee04 {
+        return 4;
     }
     7
 }

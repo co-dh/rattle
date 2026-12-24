@@ -47,6 +47,44 @@ compares_into_a_mask :
     assemble true [ M.vcmpltps M.k1 M.zmm0 M.zmm1 ] ≡ some [ 0x62, 0xf1, 0x7c, 0x48, 0xc2, 0xc9, 1 ]
 compares_into_a_mask = refl
 
+bytes_at_bits :
+    assemble true [ M.vpmultishiftqb M.zmm1 M.zmm2 M.zmm3 ]
+    ≡ some [ 0x62, 0xf2, 0xed, 0x48, 0x83, 0xcb ]
+bytes_at_bits = refl
+
+shifts_words_left :
+    assemble true [ M.vpsllvw M.zmm1 M.zmm2 M.zmm3 ]
+    ≡ some [ 0x62, 0xf2, 0xed, 0x48, 0x12, 0xcb ]
+shifts_words_left = refl
+
+shifts_words_right :
+    assemble true [ M.vpsrlvw M.zmm17 M.zmm18 (M.at M.rsi 0) ]
+    ≡ some [ 0x62, 0xe2, 0xed, 0x40, 0x10, 0x0e ]
+shifts_words_right = refl
+
+multiplies_halves :
+    assemble true [ M.vpmuldq M.zmm20 M.zmm9 M.zmm31 ]
+    ≡ some [ 0x62, 0x82, 0xb5, 0x48, 0x28, 0xe7 ]
+multiplies_halves = refl
+
+signed_to_doubles :
+    assemble true [ M.vcvtqq2pd M.zmm17 M.zmm25 ]
+    ≡ some [ 0x62, 0x81, 0xfe, 0x48, 0xe6, 0xc9 ]
+signed_to_doubles = refl
+
+unsigned_to_doubles :
+    assemble true [ M.vcvtuqq2pd M.zmm1 (M.at M.rdi 0) ]
+    ≡ some [ 0x62, 0xf1, 0xfe, 0x48, 0x7a, 0x0f ]
+unsigned_to_doubles = refl
+
+narrow_to_doubles :
+    assemble true [ M.vcvtudq2pd M.zmm30 (M.at M.rdi 0) ]
+    ≡ some [ 0x62, 0x61, 0x7e, 0x48, 0x7a, 0x37 ]
+narrow_to_doubles = refl
+
+takes_half : assemble true [ M.vcvtudq2pd M.zmm1 M.zmm2 ] ≡ none
+takes_half = refl
+
 needs_a_mask : assemble true [ M.vcmpltps M.zmm2 M.zmm0 M.zmm1 ] ≡ none
 needs_a_mask = refl
 

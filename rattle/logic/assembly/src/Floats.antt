@@ -12,7 +12,7 @@ from RattleIeee.Compare use eq, le, lt
 from RattleIeee.Convert use of_int, rounded
 from RattleIeee.Float use Float, Format, binary32, binary64, down, fin, is_nan, nan, neg, up
 from RattleIntegers.Integer use negsuc, pos
-from std.Bool use Bool, cond, not, true
+from std.Bool use Bool, cond, not, true, ◌&&◌
 from std.List use List, [], map, ◌∷◌
 
 abbrev pub format_of : Width → Format
@@ -111,11 +111,16 @@ converted from to (nan sign _ payload) =
     to_bits to (nan sign true (payload * quiet to / quiet from))
 converted _ to x = to_bits to (rounded to x)
 
+-- The nearest float to an integer, which is unsigned or in two's complement.
+abbrev pub of_integer : (is_signed : Bool) → Size → Width → ℕ → ℕ
+of_integer is_signed size w a =
+    to_bits (format_of w)
+      (of_int (format_of w)
+        (cond (is_signed && is_negative size a) (negsuc (invert size a)) (pos a)))
+
 abbrev pub of_float : OfFloat → Width → ℕ → ℕ
 of_float root w a = result w [ a ] (sqrt (format_of w) (value w a))
 of_float (whole way) w a = result w [ a ] (to_whole way (format_of w) (value w a))
-of_float from_integer w a =
-    to_bits (format_of w)
-      (of_int (format_of w) (cond (is_negative size32 a) (negsuc (invert size32 a)) (pos a)))
+of_float from_integer w a = of_integer true size32 w a
 of_float to_integer w a = truncated (value w a)
 of_float to_other_width w a = converted (format_of w) (format_of (other w)) (value w a)

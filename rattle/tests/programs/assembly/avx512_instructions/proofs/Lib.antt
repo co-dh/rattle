@@ -44,3 +44,14 @@ masks-asm-by_hand _ _ _ = record {
   is_only = λ _ _ _ allowed. (allowed, refl);
   computes = begin omega λ _ _. (refl, refl, tt);
 }
+
+pub numeric-asm-by_hand {𝓁} : assembly.numeric {𝓁}
+unfolding joined lane
+numeric-asm-by_hand _ _ _ = record {
+  result = 0x4703_fcd3_3e56_ee04;
+  left = tt;
+  is_valid = (omega, tt);
+  is_allowed = refl;
+  is_only = λ _ _ _ allowed. (allowed, refl);
+  computes = begin omega λ _ _. (refl, refl, tt);
+}

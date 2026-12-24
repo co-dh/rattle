@@ -127,6 +127,7 @@ is_plain_shuffle (SimdShuffle.shuffle _ (OrMmx.vec it) _) = is_plain_single it
 is_plain_shuffle (SimdShuffle.vshuf _ it _) = is_plain_pair it
 is_plain_shuffle (SimdShuffle.vperm _ _ it) = is_plain_pair it
 is_plain_shuffle (SimdShuffle.valign _ it _) = is_plain_pair it
+is_plain_shuffle (SimdShuffle.vpmultishiftqb it) = is_plain_pair it
 is_plain_shuffle (SimdShuffle.vblendm _ (Packed.evex Length.v512 _ _ _ (VecSource.reg _))) = true
 is_plain_shuffle (SimdShuffle.vbroadcast _ it) = is_unmasked_unary it
 is_plain_shuffle (SimdShuffle.vpbroadcastGpr _ Length.v512 Masking.none _ _) = true
