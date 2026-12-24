@@ -96,10 +96,12 @@ name_or_report number args =
       (eqb number (Sysno.number pwritev2) && has_report_form (map (argNat args) [ 0, 2, 3, 4, 5 ]))
       (some "report") (name_in number args)
 
--- The calls that carry out an operation of MIR.
+-- The calls that carry out an operation of MIR. A file is mapped only by `system_call "mmap"`, so a
+-- filter may refuse that to a program that has just a heap or threads.
 abbrev pub IsCallFor : Builtin → Sysno → (args : List U64) → Type 0
 IsCallFor (on_world (plain (map_pages _))) it args =
-    (it ≡ mmap) ⊎ (it ≡ madvise) × (is_page_advice (argNat args 2) ≡ true)
+    (it ≡ mmap) × (are_map_flags (argNat args 3) ≡ true)
+    ⊎ (it ≡ madvise) × (is_page_advice (argNat args 2) ≡ true)
 IsCallFor (on_world (plain (unmap_pages _ _))) it args =
     (it ≡ munmap) ⊎ (it ≡ madvise) × (argNat args 2 ≡ MADV_DONTNEED)
 IsCallFor (on_world (remap_pages _ _ _)) it _ = it ≡ mremap
@@ -107,7 +109,8 @@ IsCallFor (on_world (wait _ _ false)) it _ = it ≡ futex
 IsCallFor (on_world (wait _ _ true)) it _ = it ∈ [ futex, sched_yield ]
 IsCallFor (on_world (wake _ _)) it _ = it ≡ futex
 -- A thread gets a stack, and frees it when it ends.
-IsCallFor (spawn _ _) it _ = it ∈ [ mmap, clone, munmap, exit ]
+IsCallFor (spawn _ _) it args =
+    (it ≡ mmap) × (are_map_flags (argNat args 3) ≡ true) ⊎ (it ∈ [ clone, munmap, exit ])
 IsCallFor (system_call name _) it args =
     (name_or_report (Sysno.number it) args ≡ some name)
     × (are_clear (kinds_named name) (map toNat args) ≡ true)
