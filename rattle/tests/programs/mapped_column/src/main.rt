@@ -1,0 +1,36 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `mapped_column PATH` maps the file and writes its words to standard output, so `cmp` with the file
+//! checks each byte that the mapping shows.
+
+use mapped::MappedFile;
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
+
+#[unconfined]
+fn copy(path: &str) -> io::Result<()> {
+    let column = MappedFile::open(&File::open(path)?)?;
+    let mut output = BufWriter::new(io::stdout());
+    for word in column.words() {
+        output.write_all(&word.to_le_bytes())?;
+    }
+    output.flush()
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut arguments = std::env::args();
+    let _program = arguments.next();
+    let Some(path) = arguments.next() else {
+        eprintln!("usage: mapped_column PATH");
+        return 2;
+    };
+    match copy(&path) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("{path}: {error}");
+            1
+        }
+    }
+}
