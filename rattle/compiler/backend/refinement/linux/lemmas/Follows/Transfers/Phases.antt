@@ -8,13 +8,14 @@ from Rattle.linux.specs.Executable use is_at_most_sigpipe
 from Rattle.linux.specs.Lemmas.Follows.Calls use HasResult
 from Rattle.linux.specs.Lemmas.Follows.Follows use Becomes, Guards, Stay
 from Rattle.linux.specs.Lemmas.Follows.Group use Feels, Mood, calm, is_doomed
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use in_window
 from Rattle.linux.specs.Lemmas.Follows.Rules use
     as_last_step, assigned_own, own_moves, own_task, ◌◁◌
 from Rattle.linux.specs.Lemmas.Follows.Scene use
-    Accounts, Scene, Sees, Setup, ends_with, host_of, is_leaving, processor_of, sleeps_on
+    Accounts, Scene, Sees, Setup, ends_with, host_of, is_leaving, processor_of, shown_by, sleeps_on
 from Rattle.linux.specs.Lemmas.Follows.Signals.Pipe use is_transfer
 from Rattle.linux.specs.Lemmas.Follows.Table use Duty, is_checked, with_trace
-from Rattle.linux.specs.Observe use LinuxEvent, add_event, is_ordinary
+from Rattle.linux.specs.Observe use LinuxEvent, is_ordinary, shown_in
 from Rattle.x86_processor.specs.Instruction use Registers
 from RattleDenotation.Platform use Event
 from RattleLanguage.Syntax use i64
@@ -36,7 +37,7 @@ from std.Bool use Bool, false, false≢true, true, ◌&&◌
 from std.List use List, [], foldl
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, none-ne-some, some
-from std.Path use ap, refl, sym, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub record Caller : Type 0 where
   pub slot : ℕ
@@ -79,15 +80,16 @@ mod _ (setup : Setup) (caller : Caller) where
   mod _ (phase : Phase) (mood : Mood) (is_drained : Bool) (seen : Patch) {now : Scene setup}
       (sees : Sees caller.slot (during phase mood is_drained seen).local now) where
     pub enters_phase :
-        (next : Phase) (new_mood : Mood) (new_seen : Patch) (pins : List Buffer)
-        (trace : List Event) (events : List LinuxEvent) {labels : List Middle.Label}
+        ((address : ℕ) → in_window (task_in phase) address ≡ false)
+        → (next : Phase) (new_mood : Mood) (new_seen : Patch) (pins : List Buffer)
+          (trace : List Event) (events : List LinuxEvent) {labels : List Middle.Label}
         → (now.process.tasks caller.id ≡ task_in phase
             → ProcessSteps
                 (host_of setup)
                 now.process labels
                 (record (with_task now.process caller.id (task_in next)) { trace = trace }))
         → List.all events is_ordinary ≡ true
-        → trace ≡ foldl add_event [] events
+        → record (shown_by now) { trace = trace } ≡ shown_in events
         → (is_checked caller.duty ≡ true → now.process.trace ≡ trace)
         → Accounts now.process.ledger events now.kernel.allocHistory
         → Feels now.world caller.slot new_mood now.kernel.current
@@ -101,8 +103,8 @@ mod _ (setup : Setup) (caller : Caller) where
             (record (during phase mood is_drained seen) { pins = pins })
             now now.kernel events
             (during next new_mood is_drained new_seen).local
-    enters_phase next _ _ _ trace events steps ordinary same_trace if_checked more feels knows_bytes
-          guards =
+    enters_phase shows_none next _ _ _ trace events steps ordinary same_trace if_checked more feels
+          knows_bytes guards =
         let is_own = own_task sees refl in
         record {
           process = record (with_task now.process caller.id (task_in next)) { trace = trace };
@@ -123,7 +125,9 @@ mod _ (setup : Setup) (caller : Caller) where
           same_count = refl;
           table = with_trace if_checked;
           opens = λ _ _ _ found. inl found;
-          keeps_window = λ _ _ never. absurd (false≢true never);
+          keeps_window =
+              λ _ address inside. absurd (false≢true (sym (shows_none address) ∙ inside));
+          keeps_opened = λ _ _. inl;
           guards = guards;
         }
 
@@ -141,6 +145,7 @@ mod _ (setup : Setup) (caller : Caller) (is_drained : Bool) (seen : Patch) where
           now.process caller.id caller.registers
           (transfers caller.wants)
           phase next now.process
+      → ((address : ℕ) → in_window (task_in setup caller phase) address ≡ false)
       → ((buffer : Buffer)
           → buffer ∈ pins
           → Guards setup (task_in setup caller phase) buffer
@@ -149,8 +154,8 @@ mod _ (setup : Setup) (caller : Caller) (is_drained : Bool) (seen : Patch) where
           (record (during setup caller phase mood is_drained seen) { pins = pins })
           now now.kernel now.events
           (during setup caller next mood is_drained no_patch).local
-  moves_on phase next mood pins now sees step guards =
-      enters_phase setup caller phase mood is_drained seen sees next mood no_patch pins
+  moves_on phase next mood pins now sees step shows_none guards =
+      enters_phase setup caller phase mood is_drained seen sees shows_none next mood no_patch pins
         now.process.trace now.events
         (λ is_own. then_steps caller.id sees.scene.is_running (by_kernel is_own step) stays)
         sees.scene.ordinary sees.scene.trace (λ _. refl) sees.scene.ledger sees.knows.mood
@@ -177,5 +182,5 @@ mod _ (setup : Setup) (caller : Caller) (is_drained : Bool) (seen : Patch) where
               ◁ moves_on (copying wanted number) (answered number) mood [] now sees
                   (has_copied λ address inside.
                     sees.knows.seen.1 address (wanted address) (has_all address inside))
-                  λ _ member. elim member [ ],
+                  (λ _. refl) λ _ member. elim member [ ],
             (refl, no_race))))

@@ -25,7 +25,7 @@ from Rattle.x86_processor.specs.Lemmas.User.Executing use
     will_retry
 from Rattle.x86_processor.specs.Lemmas.User.Following use
     ChangesCalmly, IsFollowed, stands_still, takes_step
-from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
+from Rattle.x86_processor.specs.Lemmas.User.Matches use Aside, MemoryMatches
 from Rattle.x86_processor.specs.Lemmas.User.Memory use assigned_other, assigned_own
 from Rattle.x86_processor.specs.Lemmas.User.Modeled use
     EachExecutes, last_access_retires, patched_in_vain, update_is_calm
@@ -105,9 +105,9 @@ is_context {start} called low = record {
 }
 
 mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : Interface}
-    {κ : Type 0} {K : Kernel I κ} {real : UserMachine I κ} {frame_of : ℕ → ℕ} {is_spare : ℕ → Bool}
+    {κ : Type 0} {K : Kernel I κ} {real : UserMachine I κ} {frame_of : ℕ → ℕ} {aside : Aside}
     {seat : ℕ → Option ThreadId} {now : Process (x86 machine abi)} {slot : ℕ} {id : ThreadId}
-    (tied : IsTied machine abi host K real frame_of is_spare seat now slot id) where
+    (tied : IsTied machine abi host K real frame_of aside seat now slot id) where
   abbrev Runs : Regs → Bool → Prog Regs → Task (x86 machine abi) → Bool → Type 0
   Runs = IsRunning machine abi host frame_of now.mapped (now.stable id)
 
@@ -148,7 +148,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
         λ never. cc never
   follows_beginning core r {resumes} ordinary may is_task none asks =
       let task : Task (x86 machine abi) = Task.executing (registers_with resumes r.user) [] in
-      let held : HasStablePages machine abi host frame_of is_spare now.mapped now.mapped = record {
+      let held : HasStablePages machine abi host frame_of aside now.mapped now.mapped = record {
         are_valid = tied.has_pages.are_valid;
         are_mapped = λ _ mapped. mapped;
       } in
@@ -637,7 +637,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : In
           had_retired
       → label.0 ≢ Activity.signal slot
       → (label.1 ≡ none)
-        × Follows machine abi host K frame_of is_spare seat now slot id had_retired label.0 new
+        × Follows machine abi host K frame_of aside seat now slot id had_retired label.0 new
             new_memory
   follows_user_step step = by_task step _ refl
     where

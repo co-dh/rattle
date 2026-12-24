@@ -9,7 +9,7 @@ from Rattle.x86_processor.specs.Lemmas.Entry use clobber_is_harmless
 from Rattle.x86_processor.specs.Lemmas.User.Alone use granted_has_right
 from Rattle.x86_processor.specs.Lemmas.User.Executing use
     HasStablePages, alone_has_rights, code_has_rights
-from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, has_right
+from Rattle.x86_processor.specs.Lemmas.User.Matches use Aside, AreValid, has_right
 from Rattle.x86_processor.specs.Lemmas.User.Thread use
     InAttempt, InUserMode, IsBetween, IsRunning, Needs, after_last_access, before_instruction,
     before_retry, for_entry, for_instruction, in_entry, in_instruction, is_between, pages_of
@@ -50,10 +50,10 @@ with_frames new same inside = record {
 
 stable_pages :
     (machine : Host) (abi : Abi) (host : Executable (x86 machine abi)) (frame_of : ℕ → ℕ)
-    (is_spare mapped : ℕ → Bool) {stable : ℕ → Bool}
-    → AreValid (pages_of machine abi host frame_of is_spare mapped)
+    (aside : Aside) (mapped : ℕ → Bool) {stable : ℕ → Bool}
+    → AreValid (pages_of machine abi host frame_of aside mapped)
     → ((address : ℕ) → stable address ≡ true → mapped address ≡ true)
-    → HasStablePages machine abi host frame_of is_spare mapped stable
+    → HasStablePages machine abi host frame_of aside mapped stable
 stable_pages _ _ _ _ _ _ valid within = record { are_valid = valid; are_mapped = within }
 
 mod _ (machine : Host) (abi : Abi) (host : Executable (x86 machine abi)) where
@@ -95,10 +95,10 @@ mod _ (machine : Host) (abi : Abi) (host : Executable (x86 machine abi)) where
             (λ address kept. remain address kept (within address (shrinks address kept)))
             λ rights bytes alone. retries rights bytes (alone_before alone)
 
-      mod _ (is_spare : ℕ → Bool)
-          (valid : AreValid (pages_of machine abi host frame_of is_spare mapped))
-          (new_spare : ℕ → Bool)
-          (new_valid : AreValid (pages_of machine abi host new_frame_of new_spare new_mapped))
+      mod _ (aside : Aside)
+          (valid : AreValid (pages_of machine abi host frame_of aside mapped))
+          (new_aside : Aside)
+          (new_valid : AreValid (pages_of machine abi host new_frame_of new_aside new_mapped))
           (unmoved : (address : ℕ)
             → host.is_loaded address || mapped address ≡ true
             → host.is_loaded address || new_mapped address ≡ true
@@ -123,12 +123,12 @@ mod _ (machine : Host) (abi : Abi) (host : Executable (x86 machine abi)) where
                         (λ address may.
                           unmoved address
                             ((alone_has_rights
-                                (stable_pages machine abi host frame_of is_spare mapped valid
+                                (stable_pages machine abi host frame_of aside mapped valid
                                   within)
                                 (alone_before alone)).to_read
                               address may)
                             ((alone_has_rights
-                                (stable_pages machine abi host new_frame_of new_spare new_mapped
+                                (stable_pages machine abi host new_frame_of new_aside new_mapped
                                   {stable = new_stable} new_valid
                                   λ other kept.
                                     remain other kept (within other (shrinks other kept)))
@@ -170,21 +170,21 @@ mod _ (machine : Host) (abi : Abi) (host : Executable (x86 machine abi)) where
         let kept = clobber_is_harmless u junk ordinary in
         before_retry kept.0 (kept.1 _ may) within retries
 
-  mod _ {frame_of : ℕ → ℕ} {is_spare : ℕ → Bool} {now : Process (x86 machine abi)} {id : ThreadId}
+  mod _ {frame_of : ℕ → ℕ} {aside : Aside} {now : Process (x86 machine abi)} {id : ThreadId}
       (sound : IsSound host now id)
-      (valid : AreValid (pages_of machine abi host frame_of is_spare now.mapped)) where
+      (valid : AreValid (pages_of machine abi host frame_of aside now.mapped)) where
     -- With `HasPages.looks_up`, the kernel finds the page that the thread faulted on.
     pub needed_is_mapped :
         {u : UserRegs} {kind : AccessKind} {address : ℕ} (task : Task (x86 machine abi))
         → now.tasks id ≡ task
         → Needs machine abi host (now.stable id) kind address task
         → IsBetween machine abi host frame_of now.mapped (now.stable id) u task
-        → has_right (pages_of machine abi host frame_of is_spare now.mapped) kind address ≡ true
+        → has_right (pages_of machine abi host frame_of aside now.mapped) kind address ≡ true
     needed_is_mapped {kind} {address} _ _ (for_entry may) _ =
         granted_has_right (code_has_rights valid) kind address may
     needed_is_mapped {kind} {address} _ is_task (for_instruction may) (before_retry _ _ within _) =
         let witness = sound.instruction _ _ is_task in
         granted_has_right
           (alone_has_rights
-            (stable_pages machine abi host frame_of is_spare now.mapped valid within) witness.2)
+            (stable_pages machine abi host frame_of aside now.mapped valid within) witness.2)
           kind address (may _ _ witness.2)

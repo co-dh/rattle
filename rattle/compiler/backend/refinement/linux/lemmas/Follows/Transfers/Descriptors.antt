@@ -32,7 +32,8 @@ from Rattle.linux.specs.Lemmas.Follows.Transfers.Usual use
     passes_silent, resending, returns, sends, sends_as_is, serves_silent, unsent, usual_is_sturdy,
     works
 from Rattle.linux.specs.Lemmas.Follows.Waiters use is_waiting
-from Rattle.linux.specs.Observe use LinuxEvent, add_event, request_of, sizes_stack, waits_after
+from Rattle.linux.specs.Observe use
+    LinuxEvent, add_event, request_of, shown_in, sizes_stack, waits_after
 from RattleDenotation.Platform use Event, SystemRequest, replied, requested
 from RattleLinuxDescriptors.Proofs.Steps use times_in
 from RattleLinuxDescriptors.Table use given, is_close_of
@@ -189,7 +190,7 @@ mod _ (setup : Setup) (slot : ℕ) where
         → IsBalancedAt setup.inherited slot others
             (doing asked listed)
             group
-            (add_event (trace_of events) (Interface.request slot it))
+            (add_event (shown_in events).opened (trace_of events) (Interface.request slot it))
     after_sending listed group events _ others (inl same) it = rw (← same) (
         by_cases (is_waiting slot (trace_of events)) (λ waits. rw (is_traced, waits) it)
           λ is_new.
@@ -310,7 +311,10 @@ mod _ (setup : Setup) (slot : ℕ) where
                 (λ i.
                   cond (sym is_traced i || sym is_first i) before
                     (before ++ [ requested slot asked ]))
-                ∙ ap (λ (sent : Request). add_event before (Interface.request slot sent)) same
+                ∙ ap
+                    (λ (sent : Request).
+                      add_event (shown_in now.events).opened before (Interface.request slot sent))
+                    same
                 ∙ with_last now.events (Interface.request slot it) in
               checks stay clear (doing asked listed) (Runs (next tt)) (Runs (hearing (next tt)))
                 is_unchecked sees refl refl (table_is_unseen (starts now.kernel))

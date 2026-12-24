@@ -11,7 +11,8 @@ from RattleLanguage.Bytes use Range, in_range
 from RattleLanguage.Options use any, is_some
 from RattleLanguage.Syntax use StaticId
 from RattleLanguage.Value use BlockId, byte, no_provenance
-from RattleMemory.Memory use Block, Memory, ThreadId, is_stack, is_thread_local, stack, thread_local
+from RattleMemory.Memory use
+    Block, Memory, ThreadId, is_file, is_stack, is_thread_local, stack, thread_local
 from RattleThreads.Buffers use Store
 from RattleThreads.Build use Build, Region, locals_in, setting_of
 from RattleThreads.Proofs.Landing.Laws use held_is_calm, lands_reshaped
@@ -25,7 +26,7 @@ from RattleThreads.Proofs.Sharing.Invariant use Core, Global, Others, Settled, l
 from RattleThreads.Proofs.Sharing.Space use
     KeepsPage, LiesAs, Map, Space, both_true, byte_is_not_aside, byte_of, is_aside, is_sane,
     locals_are_off_stack, locals_owner, of_local, of_pages, of_stack, of_static, one_stack,
-    owns_own_stack
+    owns_own_stack, pages_of
 from RattleThreads.Proofs.SharingLaws use Local, cache_of
 from RattleThreads.Runs use is_buffered
 from native.List use length
@@ -296,6 +297,14 @@ mod _ {processor : Processor} (build : Build processor) (g : Global processor) (
                   writes_to (g.held thread) other address ≡ true → it.writable ≡ true)
                 (λ _. grind_qf only (birth.sane, birth.is_mine))
                 (λ other _. core.held_writable thread other address) other;
+          files = λ address other is_filed is_mapped.
+              replaced_each birth.replaces
+                (λ other (it : Block).
+                  g.chart.owner address ≡ pages_of other → is_file it.kind ≡ true)
+                (λ owned. absurd (false≢true (
+                  sym (ap (λ (it : Block). is_file it.kind) (block_past g.memory block birth.is_fresh))
+                  ∙ core.files address block is_filed is_mapped owned)))
+                (λ other _. core.files address other is_filed is_mapped) other;
           unborn = core.unborn;
         }
 
@@ -504,6 +513,12 @@ mod _ {processor : Processor} (build : Build processor) (g : Global processor) (
           real_bytes = core.real_bytes;
           held_writable = λ thread other address wrote.
               (loss_keeps other).1 ∙ core.held_writable thread other address wrote;
+          files = λ address other is_filed is_mapped.
+              replaced_each loss.replaces
+                (λ other (it : Block).
+                  g.chart.owner address ≡ pages_of other → is_file it.kind ≡ true)
+                (core.files address block is_filed is_mapped)
+                (λ other _. core.files address other is_filed is_mapped) other;
           unborn = core.unborn;
         }
 

@@ -7,7 +7,7 @@ from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^�
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use Opens
 from Rattle.linux.specs.Lemmas.Follows.Space use
     Growth, HasVdso, IsLayout, IsPlaced, IsUnclaimed, Layout, Loading, Reservations, frame_for,
-    fresh_is_not_read_only, is_read_only, pages_of, stack_page, writable_is_not_read_only
+    fresh_is_not_read_only, is_lost, is_read_only, pages_of, stack_page, writable_is_not_read_only
 from Rattle.x86_processor.specs.Lemmas.User.Matches use has_right
 from RattleLanguage.Bytes use in_range
 from RattleLanguage.Options use is_some
@@ -39,7 +39,7 @@ pub record Rewrites (part : PageRange) (entry : ℕ → Option UserPage) (old ne
       → PageRange.contains part page ≡ false
       → Table.get new.exact page ≡ Table.get old.exact page
 
-keeps_vdso : {loading : Loading} {part : PageRange} {entry : ℕ → Option UserPage} {old new : Layout}
+pub keeps_vdso : {loading : Loading} {part : PageRange} {entry : ℕ → Option UserPage} {old new : Layout}
     → HasVdso loading old
     → Rewrites part entry old new
     → ((page : ℕ)
@@ -86,6 +86,10 @@ with_reserved old slot next_frame part = record {
   page_of =
       λ frame. cond (leb next_frame frame) (part.first + frame - next_frame) (old.page_of frame);
   first_spare = next_frame + part.count;
+  is_ready = λ page. not (PageRange.contains part page) && old.is_ready page;
+  is_filling = λ page. not (PageRange.contains part page) && old.is_filling page;
+  written = old.written;
+  opened = old.opened;
 }
 
 abbrev pub with_released : Reservations → PageRange → Reservations
@@ -116,6 +120,17 @@ reserved_grants_nothing AccessKind.read _ = refl
 reserved_grants_nothing AccessKind.write _ = refl
 reserved_grants_nothing AccessKind.execute _ = refl
 reserved_grants_nothing _ _ = refl
+
+pub mapping_is_not_lost : (frame : ℕ)
+    → (is_lost (some (mappingOf readWrite frame PageState.normal)) ≡ false)
+      × (is_lost (some (mappingOf readWrite frame PageState.inTransition)) ≡ false)
+unfolding x86_user-specs-Proofs-Unfold-all
+mapping_is_not_lost _ = (refl, refl)
+
+stack_is_not_lost :
+    (frame : ℕ) (executable : Bool) → is_lost (some (stack_page frame executable)) ≡ false
+unfolding x86_user-specs-Proofs-Unfold-all
+stack_is_not_lost _ _ = refl
 
 mapping_grants : (frame : ℕ)
     → (frame_for AccessKind.read (some (mappingOf readWrite frame PageState.normal)) ≡ some frame)
@@ -159,9 +174,11 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
     present = it.present;
     rights = it.rights;
     held = it.held;
+    unwritten = it.unwritten;
     spare_is_early = it.spare_is_early;
     unclaimed = λ first. rw (same first) (it.unclaimed first);
     is_low = it.is_low;
+    none_lost = it.none_lost;
     has_vdso = it.has_vdso;
   }
 
@@ -188,6 +205,7 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
               grind_qf only (had, is_an_entry kind _ had, inside, entry (address / 4096),
                 was.free (address / 4096));
           held = λ page is_held. absurd (true≢false (sym is_held ∙ was.none_held page));
+          unwritten = it.unwritten;
           spare_is_early = rw frames.2 it.spare_is_early;
           unclaimed = λ _. record {
             first_low = was.first_low;
@@ -205,6 +223,8 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
           };
           is_low =
               λ page exists. grind_qf only (exists, entry page, it.is_low page, was.bounds, inside);
+          none_lost = λ page. grind_qf only (entry page, it.none_lost page,
+              stack_is_not_lost (reserved.first_spare + page) was.executable);
           has_vdso =
               keeps_vdso it.has_vdso change
                 λ page found. grind_qf only (rw contains_is at found, inside, was.free page);
@@ -263,9 +283,12 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
             stack_grants (reserved.first_spare + address / 4096) was.executable,
             it.is_loading.image_is_constant address, it.is_loading.writable_is_loaded address);
         held = λ page is_held. absurd (true≢false (sym is_held ∙ was.none_held page));
+        unwritten = λ place unused. grind_qf only (unused, it.unwritten place, it.spare_is_early,
+            was.none_held (with_gained.page_of (place / 4096)));
         spare_is_early = omega;
         unclaimed = λ never. absurd (true≢false never);
         is_low = it.is_low;
+        none_lost = it.none_lost;
         has_vdso = it.has_vdso;
       }
 
@@ -316,15 +339,21 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
             (was, is_elsewhere _ (is_an_entry kind _ was), change.pages (address / 4096));
       held = λ page is_held.
           by_cases (PageRange.contains part page)
-            (λ inside. (is_placed page inside, grind_qf only (inside, change.pages page)))
+            (λ inside. (is_placed page inside, grind_qf only (inside, change.pages page),
+              λ filling. grind_qf only (inside, filling)))
             λ outside.
               let was = it.held page (grind_qf only (outside, is_held)) in
-              (stays_placed page outside was.0, grind_qf only (outside, was.1, change.pages page));
+              (stays_placed page outside was.0, grind_qf only (outside, was.1, change.pages page),
+                λ filling. grind_qf only (outside, filling, was.2));
+      unwritten = λ place unused. grind_qf only (unused, it.unwritten place, it.spare_is_early,
+          contains_is part (after.page_of (place / 4096)));
       spare_is_early = omega more_frames;
       unclaimed = λ never. absurd (true≢false (sym claimed ∙ never));
       is_low = λ page exists.
           grind_qf only
             (exists, change.pages page, contains_is part page, free.in_bounds, it.is_low page);
+      none_lost = λ page. grind_qf only (change.pages page, it.none_lost page,
+          (mapping_is_not_lost (old.next_frame + page - part.first)).1);
       has_vdso =
           keeps_vdso it.has_vdso change λ page inside. ap is_read_only (free.is_empty page inside);
     }
@@ -378,7 +407,8 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
         rights = promised_rights;
         held = λ page still_held.
             let was = it.held page (grind_qf only still_held) in
-            (was.0, grind_qf only (still_held, was.1, change.pages page));
+            (was.0, grind_qf only (still_held, was.1, change.pages page), was.2);
+        unwritten = λ place unused. it.unwritten place (grind_qf only unused);
         spare_is_early = omega (no_fewer, it.spare_is_early);
         unclaimed = λ never. absurd (true≢false (sym claimed ∙ never));
         is_low = λ page exists.
@@ -386,9 +416,11 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
               (λ inside.
                 let placed = (it.held page (is_held page inside)).0 in (placed.0, placed.1))
               λ outside. it.is_low page (grind_qf only (exists, outside, change.pages page));
+        none_lost = λ page. grind_qf only (change.pages page, it.none_lost page, is_ready page,
+            (mapping_is_not_lost (reserved.frame_of page)).0);
         has_vdso = keeps_vdso it.has_vdso change λ page inside.
             ap is_read_only (it.held page (is_held page inside)).1
-            ∙ fresh_is_not_read_only (reserved.frame_of page) PageState.inTransition;
+            ∙ fresh_is_not_read_only (reserved.frame_of page) _;
       }
 
     mod _
@@ -400,6 +432,9 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
         (is_gone : (page : ℕ)
           → is_some (entry page) ≡ true
           → is_some (Table.get old.pages page) ≡ true)
+        (stays_there : (page : ℕ)
+          → PageRange.contains part page ≡ true
+          → is_lost (entry page) ≡ false)
         (claimed : has_stack ≡ true) where
       is_ours : (page : ℕ)
           → PageRange.contains part page ≡ true
@@ -432,10 +467,12 @@ mod _ {loading : Loading} {old : Layout} {reserved : Reservations} {mapped : ℕ
         rights = remaining_rights;
         held = λ page is_held.
             let was = it.held page is_held in
-            (was.0, grind_qf only (is_held, was.1, change.pages page, is_ours page));
+            (was.0, grind_qf only (is_held, was.1, change.pages page, is_ours page), was.2);
+        unwritten = it.unwritten;
         spare_is_early = omega (no_fewer, it.spare_is_early);
         unclaimed = λ never. absurd (true≢false (sym claimed ∙ never));
         is_low =
             λ page exists. it.is_low page (grind_qf only (exists, is_gone page, change.pages page));
+        none_lost = λ page. grind_qf only (change.pages page, it.none_lost page, stays_there page);
         has_vdso = keeps_vdso it.has_vdso change λ page inside. (is_ours page inside).0;
       }

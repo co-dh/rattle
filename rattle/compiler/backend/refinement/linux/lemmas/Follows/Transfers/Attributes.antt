@@ -362,7 +362,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (fill
                     ∙ no_bad_pointer setup (caller wants) sees operands have_bytes
                         (λ _ inside. grind_qf only inside) λ _ inside. inside),
             (_,
-            enters_phase setup (caller wants) entered calm false no_patch sees
+            enters_phase setup (caller wants) entered calm false no_patch sees (λ _. refl)
               (holding (sent_from old wants)) calm (part_of wants.filled old) pins now.process.trace
               now.events
               (λ is_own. then_steps id sees.scene.is_running (by_kernel is_own gathers) stays)

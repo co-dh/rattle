@@ -128,7 +128,7 @@ mod _ {processor : Processor} (host : Host processor) where
   pub record MayRemap (now : Process processor) (part : Range) (size : ℕ) : Type 0 where
     pub is_mapped : (address : ℕ)
         → in_range (whole_pages part) address ≡ true
-        → now.mapped address && not (in_range now.main_stack address) ≡ true
+        → now.mapped address && not (in_range now.main_stack address || now.filed address) ≡ true
     -- With five levels of paging, Linux could otherwise grow it in place past 2^47.
     pub stays_low :
         (part.start + size + 8192 ≤ 2 ^ 47)
@@ -193,7 +193,7 @@ mod _ {processor : Processor} (host : Host processor) where
     pub discarding : (registers : processor.Registers) (part : Range) (address : ℕ)
         → now.tasks id ≡ in_kernel registers (discards part) entered
         → in_range (whole_pages part) address ≡ true
-        → now.mapped address && not (in_range now.main_stack address) ≡ true
+        → now.mapped address && not (in_range now.main_stack address || now.filed address) ≡ true
     -- No other thread unmaps them meanwhile.
     pub still_leaving : (registers : processor.Registers) (part : Range) (address : ℕ)
         → now.tasks id ≡ in_kernel registers (discards part) working
@@ -202,6 +202,8 @@ mod _ {processor : Processor} (host : Host processor) where
     pub remapping : (registers : processor.Registers) (part : Range) (size : ℕ)
         → now.tasks id ≡ in_kernel registers (remaps part size) entered
         → MayRemap now part size
+    -- No other thread unmaps what the call has got before it returns.
+    pub keeps_new : (address : ℕ) → is_new (now.tasks id) address ≡ true → now.mapped address ≡ true
     pub uses_delivered : (address : ℕ)
         → is_pinned (now.tasks id) address || is_waiting_on (now.tasks id) address ≡ true
         → IsDelivered now id address

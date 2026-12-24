@@ -11,7 +11,7 @@ from RattleLanguage.Bytes use Range, end_of, in_range
 from RattleLanguage.Options use any, is_some
 from RattleLanguage.Value use BlockId
 from RattleMemory.Memory use
-    Block, BlockKind, Memory, ThreadId, has_address, pages, stack, static, thread_local
+    Block, BlockKind, Memory, ThreadId, file_pages, has_address, pages, stack, static, thread_local
 from RattleThreads.Buffers use Store
 from RattleThreads.Build use ArePages, Build, Region, in_region, setting_of
 from RattleThreads.Kernel use whole_pages
@@ -21,7 +21,7 @@ from RattleThreads.Proofs.Sharing.Aside use Aside, aside_along
 from RattleThreads.Proofs.Sharing.Blocks use Becomes, becomes_itself, becomes_then, block_at
 from RattleThreads.Proofs.Sharing.Invariant use Core, Global, Others, Present, Settled, ledger_of
 from RattleThreads.Proofs.Sharing.Space use
-    IsRegionOf, LiesAs, Map, Owner, Regions, Space, both_true, byte_is_seen, byte_of, executable,
+    IsRegionOf, LiesAs, Map, Owner, OwnsPages, Regions, Space, both_true, byte_is_seen, byte_of, executable,
     is_backed, is_empty_mapping, is_outside, is_unseen, locals_owner, nobody, of_local, of_pages,
     of_stack, of_static, owns_own_stack, pages_of, region_of, slots, spare_of, stack_owner
 from RattleThreads.Proofs.SharingLaws use Local, cache_of, without_pages
@@ -159,7 +159,11 @@ mod _ {processor : Processor} (build : Build processor) where
           λ outside. rw outside
 
     pub core_zeroed :
-        Core build (record g { real.ram = zeroed area g.real.ram; flat = zeroed area g.flat })
+        Core build (record g {
+          real.ram = zeroed area g.real.ram;
+          flat = zeroed area g.flat;
+          filed = λ address. not (area address) && g.filed address;
+        })
     core_zeroed =
         let in_image : (address : ℕ)
             → is_outside build address ≡ true
@@ -204,6 +208,8 @@ mod _ {processor : Processor} (build : Build processor) where
             in_buffers = core.real_bytes.in_buffers;
           };
           held_writable = core.held_writable;
+          files = λ address block is_filed.
+              core.files address block (both_true (not (area address)) _ is_filed).1;
           unborn = core.unborn;
         }
 
@@ -269,6 +275,10 @@ mod _ {processor : Processor} (build : Build processor) where
         → giver ≡ spare_of id
         → g.real.buffers id ≡ []
     pub keeps_kept : LeavesKept g regions spares
+    pub is_unfiled : (address : ℕ) (block : BlockId)
+        → area address ≡ true
+        → heir ≡ pages_of block
+        → g.filed address ≡ false
 
   mod _ (g : Global processor) (core : Core build g) (area : ℕ → Bool) (giver heir : Owner)
       (regions : ThreadId → Option Region) (spares : ThreadId → Option Reserve) (mapped : ℕ → Bool)
@@ -374,6 +384,19 @@ mod _ {processor : Processor} (build : Build processor) where
             ∙ uses))
     ]
 
+    still_owns : (block : BlockId)
+        → (block_at g.memory block).live ≡ true
+        → OwnsPages build g.chart block (block_at g.memory block).addresses (block_at g.memory block).holes
+        → OwnsPages build new_chart block (block_at g.memory block).addresses
+            (block_at g.memory block).holes
+    still_owns block live lies address neighbor inside is_there same_page =
+        let owned = lies address neighbor inside is_there same_page in
+        by_test (area neighbor)
+          (λ given. absurd (
+            it.is_vacant block (sym (it.was_owned neighbor given) ∙ owned) address neighbor
+              (inl (grind_qf only (live, inside, is_there))) same_page given))
+          λ outside. rw outside owned
+
     still_lies : (block : BlockId) (kind : BlockKind)
         → (block_at g.memory block).kind ≡ kind
         → (block_at g.memory block).live ≡ true
@@ -391,13 +414,8 @@ mod _ {processor : Processor} (build : Build processor) where
         λ address inside.
           let old = lies.1 address inside in
           (keeps_owner _ it.not_fixed.0 address old.0, old.1, old.2))
-    still_lies block pages _ live lies = λ address neighbor inside is_there same_page.
-        let owned = lies address neighbor inside is_there same_page in
-        by_test (area neighbor)
-          (λ given. absurd (
-            it.is_vacant block (sym (it.was_owned neighbor given) ∙ owned) address neighbor
-              (inl (grind_qf only (live, inside, is_there))) same_page given))
-          λ outside. rw outside owned
+    still_lies block pages _ live lies = still_owns block live lies
+    still_lies block file_pages _ live lies = still_owns block live lies
     still_lies block stack is_kind live (id, region, had, lies) =
         (id, region, still_housed block id region is_kind (ap₂ ◌&&◌ live lies) had, lies)
     still_lies block (thread_local _ id) is_kind live
@@ -457,6 +475,17 @@ mod _ {processor : Processor} (build : Build processor) where
           ];
       real_bytes = core.real_bytes;
       held_writable = core.held_writable;
+      files = λ address block is_filed is_mapped owned.
+          by_test (area address)
+            (λ inside.
+              absurd (false≢true (
+                sym (it.is_unfiled address block inside (
+                  sym (ap (λ test. cond test heir (g.chart.owner address)) inside) ∙ owned))
+                ∙ is_filed)))
+            λ outside.
+              core.files address block is_filed
+                (sym (it.mapped_outside address outside) ∙ is_mapped)
+                (sym (ap (λ test. cond test heir (g.chart.owner address)) outside) ∙ owned);
       unborn = λ id late. core.unborn id (omega (late, it.more_threads));
     }
 
@@ -476,6 +505,7 @@ mod _ {processor : Processor} (build : Build processor) where
   granted g part heir spares = record g {
     real.ram = zeroed (in_range (whole_pages part)) g.real.ram;
     flat = zeroed (in_range (whole_pages part)) g.flat;
+    filed = λ address. not (in_range (whole_pages part) address) && g.filed address;
     chart = record {
       owner = handed_to heir (in_range (whole_pages part)) g.chart.owner;
       regions = g.chart.regions;
@@ -527,7 +557,12 @@ mod _ {processor : Processor} (build : Build processor) where
         → Core build (granted g part heir spares)
     core_granted heir spares free is_dynamic each_spare keeps_kept =
         let area = in_range (whole_pages part) in
-        core_handed_over (record g { real.ram = zeroed area g.real.ram; flat = zeroed area g.flat })
+        core_handed_over
+          (record g {
+            real.ram = zeroed area g.real.ram;
+            flat = zeroed area g.flat;
+            filed = λ address. not (area address) && g.filed address;
+          })
           (core_zeroed g core area (free_is_nobodys free)) area nobody heir g.chart.regions spares
           (λ address. area address || g.mapped address) g.count
           (record {
@@ -550,6 +585,8 @@ mod _ {processor : Processor} (build : Build processor) where
             keeps_region = λ _ _ had. inl had;
             spare_is_drained = λ _ _ _ never. absurd (grind_qf only never);
             keeps_kept = keeps_kept;
+            is_unfiled = λ address _ inside _.
+                ap (λ test. not test && g.filed address) inside;
           })
 
     pub core_revoked :
@@ -599,6 +636,7 @@ mod _ {processor : Processor} (build : Build processor) where
             keeps_region = keeps_region;
             spare_is_drained = spare_is_drained;
             keeps_kept = keeps_kept;
+            is_unfiled = λ _ _ _ never. absurd (grind_qf only never);
           })
       where
         shrinks : (does : Bool) (address : ℕ)

@@ -23,6 +23,7 @@ from X86.Machine.Memory use BufferEntry, BufferEntry-bytes, Memory, eqAgent
 from native.Bool use leb
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], map, ◌∷◌
+from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
@@ -58,8 +59,13 @@ mod _ (source target : Range) where
           × (new_address (old_address address) ≡ address)
     pub was_spare : (address : ℕ)
         → is_gained address ≡ true
-        → old.is_spare (new.frame_of (address / 4096)) ≡ true
-    pub fewer_spare : (frame : ℕ) → new.is_spare frame ≡ true → old.is_spare frame ≡ true
+        → (old.aside.is_spare (new.frame_of (address / 4096)) ≡ true)
+          × (old.aside.written (place_of new address) ≡ 0)
+    pub fewer_spare : (frame : ℕ) → new.aside.is_spare frame ≡ true → old.aside.is_spare frame ≡ true
+    pub same_fillers : (frame slot : ℕ)
+        → (old.aside.filler frame ≡ some slot → new.aside.filler frame ≡ some slot)
+          × (new.aside.filler frame ≡ some slot → old.aside.filler frame ≡ some slot)
+    pub same_written : new.aside.written ≡ old.aside.written
 
   stays_empty : after_move source target none no_patch ≡ no_patch
   stays_empty = λ i address. each address i
@@ -130,17 +136,27 @@ mod _ {source target : Range} {old new : Pages} (moved : HaveMoved source target
         is_unordered = right.is_unordered;
       }
 
-  buffer_is_moved : {entries : List BufferEntry} {queue : List Store}
+  buffer_is_moved : {slot : ℕ} {entries : List BufferEntry} {queue : List Store}
       → AreValid new
-      → BufferMatches old entries queue
-      → BufferMatches new entries (map (moved_store source target) queue)
+      → BufferMatches old slot entries queue
+      → BufferMatches new slot entries (map (moved_store source target) queue)
   buffer_is_moved _ both_empty = both_empty
-  buffer_is_moved valid (same_store first rest) =
-      same_store (store_is_moved valid first) (buffer_is_moved valid rest)
-  buffer_is_moved {entries} valid (leftover {rest = queue} rest) =
+  buffer_is_moved valid (same_store (inl first) rest) =
+      same_store (inl (store_is_moved valid first)) (buffer_is_moved valid rest)
+  buffer_is_moved {slot} valid (same_store (inr first) rest) =
+      same_store
+        (inr (record {
+          shows_nothing =
+              ap (after_move source target none) first.shows_nothing ∙ stays_empty source target;
+          is_aside = λ it listed. (moved.same_fillers _ slot).0 (first.is_aside it listed);
+          is_ordered = first.is_ordered;
+          is_unordered = first.is_unordered;
+        }))
+        (buffer_is_moved valid rest)
+  buffer_is_moved {slot} {entries} valid (leftover {rest = queue} rest) =
       subst⁻¹
         (λ patch.
-          BufferMatches new entries
+          BufferMatches new slot entries
             (record { patch = patch; is_unordered = true } ∷ map (moved_store source target) queue))
         (stays_empty source target) (leftover (buffer_is_moved valid rest))
 
@@ -167,7 +183,8 @@ mod _ {source target : Range} {old new : Pages} (moved : HaveMoved source target
                 let frame : place_of new address / 4096 ≡ new.frame_of (address / 4096) = omega in
                 let is_zero : 0 ≡ ram address = grind_qf only gained in
                 matches.spare_frames (place_of new address)
-                  (ap old.is_spare frame ∙ moved.was_spare address gained)
+                  (ap old.aside.is_spare frame ∙ (moved.was_spare address gained).0)
+                ∙ (moved.was_spare address gained).1
                 ∙ is_zero)
               λ kept.
                 let (was, same) = moved.has_origin address present kept in
@@ -192,5 +209,10 @@ mod _ {source target : Range} {old new : Pages} (moved : HaveMoved source target
         free_slots = matches.free_slots;
         devices = matches.devices;
         unseated = λ id nowhere. ap (map (moved_store source target)) (matches.unseated id nowhere);
-        spare_frames = λ it spare. matches.spare_frames it (moved.fewer_spare _ spare);
+        spare_frames = λ it spare.
+            matches.spare_frames it (moved.fewer_spare _ spare)
+            ∙ sym (ap (λ written. written it) moved.same_written);
+        filled_frames = λ it slot filled.
+            matches.filled_frames it slot ((moved.same_fillers _ slot).1 filled)
+            ∙ sym (ap (λ written. written it) moved.same_written);
       }

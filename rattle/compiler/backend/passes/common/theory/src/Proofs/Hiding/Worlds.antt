@@ -10,10 +10,11 @@ from RattleDenotation.Operations use
     plain, remap_pages, wait, wake
 from RattleDenotation.Platform use
     Buffer, Event, Exchange, Footprint, OpenCall, SystemCall, SystemRequest, requested
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use Bytes, from_list, overwrite, range, read_number
 from RattleLanguage.Layout.Scalars use is_byte
 from RattleLanguage.MemoryOp use
-    MemoryAnswer, MemoryOp, allocate_stack, load, map_pages, store, unmap_pages
+    MemoryAnswer, MemoryOp, allocate_stack, expose, load, map_pages, store, unmap_pages
 from RattleLanguage.Options use all, is_some
 from RattleLanguage.Syntax use Ordering, acquire_release, seq_cst
 from RattleLanguage.Target use Target, signed_word
@@ -23,13 +24,13 @@ from RattleMachine.History use
     Access, History, Message, after_fence, insert_message, join, learn, message_at_age, messages_at,
     record_access, same_location, set_messages
 from RattleMachine.World use
-    RequestChoice, World, access_at, atomic_answer, before_seq_cst, fill_buffers, may_write,
-    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, refusals,
-    send_buffers, skips_nothing_fenced, start_call, written
+    RequestChoice, World, access_at, atomic_answer, before_seq_cst, fill_buffers, map_file,
+    may_write, needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads,
+    refusals, send_buffers, skips_nothing_fenced, start_call, written
 from RattleMemory.Memory use
-    Block, BlockKind, Memory, MemoryChoice, allocate, is_stack, new_block, perform_memory,
-    pointer_into, store_bytes
-from RattleMemory.Result use Result, assume, assumed, done, require, required, ◌>>=◌
+    Block, BlockKind, Memory, MemoryChoice, allocate, block_id, is_stack, mark_file, new_block,
+    perform_memory, pointer_into, store_bytes
+from RattleMemory.Result use Result, assume, assumed, done, require, required, ◌>>=◌, ◌>>◌
 from RattleMemory.ThreadLocals use is_copy_of, own_copy
 from RattleMirOptimizer.BlockIds use CallsIgnoreIds, KeepsApart, in_byte, in_footprint, map_some
 from RattleMirOptimizer.Proofs.BlockIds.Renumbering use
@@ -40,8 +41,8 @@ from RattleMirOptimizer.Proofs.Hiding.Known use
 from RattleMirOptimizer.Proofs.Hiding.Later use
     Answer, EndsBlock, Later, after_answer, both_store, later_still, unchanged, weaker, with_memory
 from RattleMirOptimizer.Proofs.Hiding.Memories use
-    After, Holds, KeepsPrivate, SameButPrivate, allocating, hidden_allocation, loading, same_find,
-    same_operation
+    After, Holds, KeepsPrivate, SameButPrivate, allocating, hidden_allocation, loading,
+    marking_file, same_find, same_maps, same_operation
 from RattleMirOptimizer.Proofs.Hiding.Relation use
     AreNamed, Known, KnowsAtomic, KnowsBytes, KnowsMemoryOp, KnowsPointer, KnowsReply, KnowsRequest,
     KnowsValues, ends_storage
@@ -50,7 +51,7 @@ from RattleMirOptimizer.Proofs.Hiding.Tidy use
     found_is_known, place_is_known, plain_bytes, replaced, same_messages, tidy_within, was_assumed,
     was_found, when_done, written_is_known
 from RattleMirOptimizer.Proofs.Programs.Histories use
-    Mirrors, both_done, mirrors_after, mirrors_bind
+    Mirrors, both_done, either_way, mirrors_after, mirrors_bind, mirrors_require, target_impossible
 from native.Bool use eqb, leb
 from native.List use drop, get_or, length
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
@@ -411,6 +412,61 @@ mod _ (chip : Target) (me : ℕ) where
                   (hidden_filled rest (drop 1 received) first.more w' m' first.same first.tidy
                     (named_within known first.more first.within rest named.1))
 
+  hidden_mapped : (received : List (List ℕ)) (result : ℤ) (known : Known) (w : World) (m : Memory)
+      → SameButPrivate known w.memory m
+      → Tidy known w.history
+      → Mirrors
+          (Later known m)
+          (map_file chip me received result w)
+          (map_file chip me received result (with_memory w m))
+  hidden_mapped [] _ _ w _ same tidy = both_done _ _ (unchanged same w w.history tidy)
+  hidden_mapped [ numbers ] (pos address) known w m same tidy =
+      let bytes = map {B = Byte} (λ n. byte n no_provenance) numbers in
+      let size = length bytes in
+      mirrors_after (assume (all is_byte bytes)) _ _ λ _.
+        after_answer (memory_reply (map_pages size))
+          (hidden_plain chip me w m same tidy (map_pages size) (some address) (inl tt)) _ _
+          λ found w1 m1 mapped is_new. when_done (assumed found) _ _ λ start is.
+            let is_named : KnowsPointer mapped.more start =
+              subst (λ it. KnowsReply mapped.more (memory_reply (map_pages size) it))
+                (was_assumed found start is) is_new in
+            after_answer (λ (_ : Unit {0}). no_reply)
+              (hidden_plain chip me w1 m1 mapped.same mapped.tidy
+                (store start size 1 (from_list bytes)) tt
+                (inl (is_named, plain_bytes mapped.more numbers)))
+              _ _
+              λ _ w2 m2 stored _.
+                let still = pointer_within mapped.more stored.more stored.within start is_named in
+                let marked = λ (it : Unit {0} × World).
+                  done (record it.1 { memory = mark_file (block_id start) it.1.memory }) in
+                after_answer (λ (_ : Unit {0}). no_reply)
+                  (hidden_plain chip me w2 m2 stored.same stored.tidy (expose start) tt (inl still))
+                  marked marked
+                  λ _ w3 _ exposed _.
+                    let (alike, keeps) =
+                      marking_file chip exposed.same start
+                        (pointer_within stored.more exposed.more exposed.within start still) in
+                    both_done _ _ (
+                      later_still {w' = record w3 { memory = mark_file (block_id start) w3.memory }}
+                        (later_still mapped (later_still stored exposed))
+                        (record {
+                          same_rest = refl;
+                          more = exposed.more;
+                          within = λ _ p. p;
+                          only_new = λ _ _. refl;
+                          same = alike;
+                          keeps = keeps;
+                          tidy = exposed.tidy;
+                        }))
+  hidden_mapped [ _ ] (negsuc _) _ _ _ _ _ = target_impossible _
+  hidden_mapped (_ ∷ _ ∷ _) _ _ _ _ _ _ = target_impossible _
+
+same_checked : {C D : Type 0} {Q : C → D → Type 0} {a b : Bool} {r : Result C} {r' : Result D}
+    → a ≡ b
+    → Mirrors Q r r'
+    → Mirrors Q (require (not a) >> r) (require (not b) >> r')
+same_checked same = mirrors_require _ _ _ _ λ p. ap not same ∙ p
+
 mod _ (chip : Target) (me : ℕ) {known : Known} (w : World) (m : Memory)
     (same : SameButPrivate known w.memory m) (tidy : Tidy known w.history) where
   hidden_remap : (pointer : Pointer) (size new_size address : ℕ)
@@ -419,7 +475,7 @@ mod _ (chip : Target) (me : ℕ) {known : Known} (w : World) (m : Memory)
           (Answer (memory_reply (map_pages new_size)) known m)
           (perform chip me (remap_pages pointer size new_size) (some address) w)
           (perform chip me (remap_pages pointer size new_size) (some address) (with_memory w m))
-  hidden_remap pointer size new_size address named =
+  hidden_remap pointer size new_size address named = same_checked (same_maps same pointer named) (
       after_answer bytes_reply
         (hidden_plain chip me w m same tidy (load pointer size 1) tt (inl named)) _ _
         λ bytes w1 m1 loaded is_known.
@@ -445,7 +501,7 @@ mod _ (chip : Target) (me : ℕ) {known : Known} (w : World) (m : Memory)
                     _ _
                     λ _ _ _ stored _. both_done _ _ (refl,
                       later_still loaded (later_still since stored),
-                      pointer_within mapped.more stored.more stored.within moved is_named)
+                      pointer_within mapped.more stored.more stored.within moved is_named))
 
   pub hidden_request : (request : Request) (choice : RequestChoice request)
       → KnowsRequest known request ⊎ EndsBlock request
@@ -517,7 +573,11 @@ mod _ (chip : Target) (me : ℕ) {known : Known} (w : World) (m : Memory)
         received = received;
         result = result;
       } in
-      mirrors_bind (hidden_filled chip me call.filled received known w m same tidy named) _ _
+      mirrors_bind
+        (either_way (Mirrors (Later known m)) (call.row.maps && eqb (length call.filled) 0) _ _ _ _
+          (hidden_mapped chip me received result known w m same tidy)
+          (hidden_filled chip me call.filled received known w m same tidy named))
+        _ _
         λ _ _ it.
           mirrors_after (assume (fits (signed_word chip) result && call.row.allows w.trace whole)) _
             _

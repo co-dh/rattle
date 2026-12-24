@@ -10,7 +10,7 @@ from Rattle.object.specs.Object use Definition
 use Rattle.runtime.crate.needs {𝓁} as goal
 from Rattle.runtime.specs.Lemmas.Lists use any_back, any_front
 from Rattle.runtime.specs.Object use
-    HasAllowedCalls, IsCall, IsReport, breakpoint, ignore_action, routine_for, wanted_by
+    HasAllowedCalls, IsCall, IsMapFile, IsReport, breakpoint, ignore_action, routine_for, wanted_by
 from RattleLemmas.Proofs.Rules use elements
 from RattleLinux.Proofs use call_table
 from RattleLinux.SystemCalls use allowed
@@ -42,8 +42,9 @@ pub with_start-returns : goal.with_start-returns-goal
 with_start-returns known = λ _ meets counts.
     let first = known.vec!from_array-definitions.ensures.value 1 in
     let report = known.report_if_wanted.result in
-    rw (known.new.ensures.value, known.append-2.ensures.elements, known.append.ensures.elements,
-        known.vec!from_array-definitions.ensures.value)
+    let map_file = known.map_file_if_wanted.result in
+    rw (known.new.ensures.value, known.append-3.ensures.elements, known.append-2.ensures.elements,
+        known.append.ensures.elements, known.vec!from_array-definitions.ensures.value)
       (record {
         tables = known.args.tables;
         has_page = known.requires.1;
@@ -71,10 +72,15 @@ with_start-returns known = λ _ meets counts.
         remap = (9, known.vec!routine-10.result, omega, refl,
             known.vec!routine-10.ensures.value _ known.vec!remap.ensures.value);
         report = λ is_wanted.
-            any_front IsReport (first ++ report) known.system_calls.result
-              (any_back IsReport first report (known.report_if_wanted.ensures.value is_wanted));
+            any_front IsReport ((first ++ report) ++ map_file) known.system_calls.result
+              (any_front IsReport (first ++ report) map_file
+                (any_back IsReport first report (known.report_if_wanted.ensures.value is_wanted)));
+        map_file = λ is_wanted.
+            any_front IsMapFile ((first ++ report) ++ map_file) known.system_calls.result
+              (any_back IsMapFile (first ++ report) map_file
+                (known.map_file_if_wanted.ensures.value is_wanted));
         calls =
-            after_others (wanted_by known.args.calls.now) (first ++ report)
+            after_others (wanted_by known.args.calls.now) ((first ++ report) ++ map_file)
               known.system_calls.result known.system_calls.ensures.value;
         settings = (10, known.vec!settings.result, omega, refl, known.vec!settings.ensures.value);
         input_bounds = (11, known.vec!bounds.result, omega, refl, known.vec!bounds.ensures.value);

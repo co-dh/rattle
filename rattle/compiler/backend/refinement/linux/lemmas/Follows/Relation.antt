@@ -319,8 +319,8 @@ mod _ {setup : Setup} {slot : ℕ} {now later : Scene setup} (shifts : Shifts sl
     user_stays _ _ (id, task, knows, mode) = (id, task, keeps _ knows,
         still_in_user_mode setup.chip setup.abi (host_of setup) (later.process.stable id)
           (shifts.less_stable id knows.seat) (pages_in later).frame_of later.process.mapped
-          (shifts.keeps_stable id) (pages_in now).is_spare shifts.are_valid.0
-          (pages_in later).is_spare shifts.are_valid.1 same_place mode)
+          (shifts.keeps_stable id) (pages_in now).aside shifts.are_valid.0
+          (pages_in later).aside shifts.are_valid.1 same_place mode)
 
     kernel_stays : {pins : Pins} {rest : M UserRegs}
         → InKernel now slot pins rest

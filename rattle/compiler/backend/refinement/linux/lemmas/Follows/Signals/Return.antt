@@ -464,6 +464,7 @@ mod _ {setup : Setup} {slot : ℕ} (registers : Registers) (service : Service) w
             keeps_memory = first.moves.keeps_memory;
             keeps_stable = first.moves.keeps_stable;
             keeps_ending = first.moves.keeps_ending;
+            keeps_opened = first.moves.keeps_opened;
             keeps_held = first.moves.keeps_held;
             keeps_others = λ other theirs differ earlier.
                 let knows = first.moves.keeps_others other theirs differ earlier in
@@ -495,6 +496,7 @@ mod _ {setup : Setup} {slot : ℕ} (registers : Registers) (service : Service) w
           table = first.table;
           opens = λ _ _ _ found. inl found;
           keeps_window = λ never. absurd (true≢false never);
+          keeps_opened = λ never. absurd (true≢false never);
           guards = λ _ member. elim member [ ];
         },
         (refl, no_race))

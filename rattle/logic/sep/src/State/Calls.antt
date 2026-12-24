@@ -29,7 +29,8 @@ from RattleSep.Script {𝓁} use update_at, without_world, ◌▸◌
 from RattleSep.State.Accessing {𝓁} use trimmed
 from RattleSep.State.Buffers {𝓁} use
     AllSpelled, Held, Includes, MayAnswer, Sent, all_sent, call_step, completed, filled_in,
-    heap_reply, heap_request, incoming, outgoing, reply_step, request_for
+    heap_request, incoming, outgoing, reply_step, request_for
+from RattleSep.State.Files {𝓁} use brought, heap_reply
 from RattleSep.State.Interpretation {𝓁} use at_most_objective
 from RattleSep.State.Setbacks {𝓁} use count_setback, spend_setback
 from RattleSep.State.Steps {𝓁} use despite_update
@@ -263,7 +264,7 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ ⦃D : Declarations⦄ ⦃L : Logic�
         exists
           λ (z : (received : List (List ℕ)) × (trace : List Event) × MayAnswer call trace received
                 code).
-            (filled_in call.filled old z.0 ∗ U (completed call z.0 code))
+            ((filled_in call.filled old z.0 ∗ brought call z.0 code) ∗ U (completed call z.0 code))
             ∗ setback_bound_after bound (M.outside.sets_back (completed call z.0 code))
 
     abbrev waiting : Assertion
@@ -285,11 +286,10 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ ⦃D : Declarations⦄ ⦃L : Logic�
                 ⨾ under (
                     call_defined c.thread w (replied c.thread (completed call z.0 z.1))
                       (λ (answer : ℤ). (z.1 ≡ answer) × MayAnswer call w.trace z.0 z.1)
-                      (filled_in call.filled old z.0 ∗ T)
+                      ((filled_in call.filled old z.0 ∗ brought call z.0 z.1) ∗ T)
                       (perform D.target c.thread (await_reply call) z w)))
 
-    mod _
-        (step : (trace : List Event) (received : List (List ℕ)) (code : ℤ)
+    mod _ (step : (trace : List Event) (received : List (List ℕ)) (code : ℤ)
           → MayAnswer call trace received code
           → Logs trace
               (replied c.thread (completed call received code))
@@ -305,7 +305,7 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ ⦃D : Declarations⦄ ⦃L : Logic�
       on_reply w n r left counted = by do
         begin [ "state", "mine" ]
         let it = completed call r.choice.0 r.choice.1
-        let B = filled_in call.filled old it.received
+        let B = filled_in call.filled old it.received ∗ brought call it.received it.result
         have [ "state" ] [ "heap", "sleep", "log", "setbacks" ] itself
         have [ "mine" ] [ "mine", "bound" ] (at_split _ _ _)
         update [ "heap", "mine" ] [ "after" ]

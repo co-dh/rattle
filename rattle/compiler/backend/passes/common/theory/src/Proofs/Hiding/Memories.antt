@@ -14,9 +14,9 @@ from RattleLanguage.Proofs.Options use index_in_bounds
 from RattleLanguage.Target use Target, address_space
 from RattleLanguage.Value use BlockId, Byte, Pointer, byte, no_provenance, to_block, uninit
 from RattleMemory.Memory use
-    Block, BlockKind, Memory, MemoryChoice, access, allocate, cast_pointer, exposes, find_block,
-    has_address, holds_static, is_clear_of, is_stack, load_bytes, mark_exposed, new_block, pages,
-    perform_memory, pointer_into, stack, static, store_bytes
+    Block, BlockKind, Memory, MemoryChoice, access, allocate, block_id, cast_pointer, exposes,
+    file_pages, find_block, has_address, holds_static, is_clear_of, is_file, is_stack, load_bytes,
+    maps_file, mark_file, new_block, pages, perform_memory, pointer_into, stack, static, store_bytes
 from RattleMemory.Result use
     Result, assume, done, impossible, require, required, undefined, ◌>>=◌, ◌>>◌
 from RattleMirOptimizer.Proofs.BlockIds.Renumbering use Reply, memory_reply, no_reply, pointer_reply
@@ -61,6 +61,12 @@ KeepsPrivate known before after =
     → known.has id ≡ false
     → Holds before id contents
     → Holds after id contents
+
+abbrev change_block : BlockId → (Block → Block) → Memory → Memory
+change_block id change memory = elim (get_elem? memory id) [
+  | some block ↦ set memory id (change block)
+  | none ↦ memory
+]
 
 abbrev Pair : Known → BlockId → (new old : Block) → Type 0
 Pair known id new old =
@@ -210,6 +216,21 @@ mod _ {known : Known} {target source : Memory} (same : SameButPrivate known targ
       → (new : Block) × (get_elem? target id ≡ some new)
   in_target id old p =
       found_below target id (omega only (index_in_bounds source id old p, same.same_count))
+
+  same_known :
+      (id : BlockId) → known.has id ≡ true → get_elem? target id ≡ get_elem? source id
+  same_known id is_known =
+      let (old, q) = found_below source id (same.exist id is_known) in
+      let (new, p) = in_target id old q in
+      p ∙ ap some ((same.each id new old p q).1 is_known) ∙ sym q
+
+  pub same_maps :
+      (pointer : Pointer)
+      → KnowsPointer known pointer
+      → maps_file target pointer ≡ maps_file source pointer
+  same_maps record { address = _; provenance = to_block id } is_known = λ i.
+      elim (same_known id is_known i) [ some block ↦ is_file block.kind | none ↦ false ]
+  same_maps _ _ = refl
 
   pub same_self : SameButPrivate known target target
   same_self = record {
@@ -441,21 +462,31 @@ mod _ (chip : Target) {known : Known} {target source : Memory}
                 (refl, λ _. refl, λ never. absurd (grind_qf only never), λ _. blank more),
               λ id _ _ (b, p, q). (b, snoc_old source id b block p, q)))
 
-  exposing : (id : BlockId)
+  -- Both change a block that code may name, in a way that leaves its contents alone.
+  changing_known : (id : BlockId) (change : Block → Block)
+      → ((block : Block) → (change block).contents ≡ block.contents)
       → known.has id ≡ true
-      → Changed (mark_exposed (some id) target) (mark_exposed (some id) source)
-  exposing id is_known =
+      → Changed (change_block id change target) (change_block id change source)
+  changing_known id change leaves is_known =
       let (old, q) = found_below source id (same.exist id is_known) in
-      let (new, p) = in_target same id old q in
-      let it = same.each id new old p q in
-      let marked = λ (memory : Memory) (found : Option Block). elim found as (λ _. Memory) [
-        | some block ↦ set memory id (record block { exposed = true })
+      let changed = λ (memory : Memory) (found : Option Block). elim found as (λ _. Memory) [
+        | some block ↦ set memory id (change block)
         | none ↦ memory
       ] in
-      coe 1 0 (i. Changed (marked target ((p ∙ ap some (it.1 is_known)) i)) (marked source (q i)))
+      let p = same_known same id is_known ∙ q in
+      coe 1 0 (i. Changed (changed target (p i)) (changed source (q i)))
         (after_set same id _ _
-            (refl, λ _. refl, λ never. absurd (false≢true (sym never ∙ is_known)), it.3),
-          λ other held _. held_after_set source id other old _ held q λ _. refl)
+            (refl, λ _. refl, λ never. absurd (false≢true (sym never ∙ is_known)),
+              λ _. subst (KnowsBytes known) (sym (leaves old))
+                ((same.each id old old p q).3 is_known)),
+          λ other held _. held_after_set source id other old _ held q λ _. leaves old)
+
+  pub marking_file : (pointer : Pointer)
+      → KnowsPointer known pointer
+      → Changed (mark_file (block_id pointer) target) (mark_file (block_id pointer) source)
+  marking_file record { address = _; provenance = to_block id } is_known =
+      changing_known id (λ block. record block { kind = file_pages }) (λ _. refl) is_known
+  marking_file _ _ = unchanged
 
   ending : (o : MemoryOp) (choice : MemoryChoice o)
       → ends_storage o ≡ true
@@ -544,7 +575,7 @@ mod _ (chip : Target) {known : Known} {target source : Memory}
       same_access same pointer size _ _ λ id old contents _ found.
         both_check _ λ _. both_done _ _ (marking id old contents _ _ found))
   known_operation (expose record { address = _; provenance = to_block id }) _ knows =
-      let it = exposing id knows in
+      let it = changing_known id (λ block. record block { exposed = true }) (λ _. refl) knows in
       both_done _ _ (refl, known, λ _ p. p, λ _ _. refl, tt, it.0, it.1)
   known_operation (expose _) _ _ =
       both_done _ _ (refl, known, λ _ p. p, λ _ _. refl, tt, unchanged.0, unchanged.1)

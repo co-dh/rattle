@@ -11,7 +11,7 @@ from Rattle.linux.specs.Lemmas.Follows.Mapping.Steps use
     wp_allocate, wp_checked
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Updates use not_lifted, rest_of
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use Opens
-from Rattle.linux.specs.Lemmas.Follows.Rules use
+from Rattle.linux.specs.Lemmas.Follows.Rules use assigned_twice,
     accounts_allocation, as_last_step, assigned_own, own_task, wp_bind, wp_chance, wp_demand,
     wp_fail, wp_fail_if, wp_get, wp_pure, wp_request, wp_same, wp_weaken, wp_when, ◌◁◌
 from Rattle.linux.specs.Lemmas.Follows.Scene use Accounts, Scene, Sees, Setup, allocator_of, host_of
@@ -62,10 +62,6 @@ from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, ap₂, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
-
-assigned_twice : {A : Type 0} (table : ThreadId → A) (id : ThreadId) (first second : A)
-    → assigned (assigned table id first) id second ≡ assigned table id second
-assigned_twice table id first second = fun_ext λ other. grind_qf
 
 found_between : (test : ℕ → Bool) (left page : ℕ)
     → (page ≤ findFrom test page left) × (findFrom test page left ≤ page + left)
@@ -133,6 +129,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (regi
             as_last_step
               ◁ changes_space (at_phase working) sees now.kernel.mm
                   (record (no_change now) { tasks = assigned now.process.tasks id task }) task none
+                  (λ _ it. it)
                   (then_steps id sees.scene.is_running
                     (by_kernel (own_task sees refl) (has_advised _)) stays)
                   (new_task (at_phase working) sees task refl refl refl refl)
@@ -156,7 +153,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (regi
                       tasks = assigned now.process.tasks id task;
                       ledger = ledger;
                     })
-                    task none
+                    task none (λ _ it. it)
                     (subst
                       (λ tasks.
                         ProcessSteps (host_of setup) now.process [ other_step, other_step ]
@@ -193,7 +190,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (regi
     is_probed : After nowhere entered
     unfolding nowhere
     is_probed =
-        changes_space (at_phase entered) sees _ (no_change now) _ none stays
+        changes_space (at_phase entered) sees _ (no_change now) _ none (λ _ it. it) stays
           (same_tasks (at_phase entered) sees) sees.knows.task (refl, refl, refl)
           (opens_none cause nowhere now.kernel.mm setup.loading now.kernel.vdsoMap found)
           (λ _ _ never. absurd (false≢true never)) (same_rest cause nowhere now.kernel.mm found)
@@ -212,7 +209,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (regi
             tasks = assigned now.process.tasks id task;
             ledger = charged now.process.ledger (advises region);
           })
-          task none
+          task none (λ _ it. it)
           (then_steps id sees.scene.is_running (by_kernel (own_task sees refl) takes_advice) stays)
           (new_task (at_phase entered) sees task refl refl refl refl)
           (inl (assigned_own now.process.tasks id task)) (refl, refl, refl)

@@ -3,19 +3,19 @@
 
 -- What a successful `unmap` has found.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌
 from RattleDenotation.Coroutine use inside
 from RattleLanguage.Bytes use end_of, is_inside, overlap, range
 from RattleLanguage.MemoryOp use unmap_pages
 from RattleLanguage.Options use any
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use BlockId, Pointer
-from RattleMemory.Memory use Memory, block_id, pages, perform_memory
+from RattleMemory.Memory use Memory, block_id, is_file, is_pages, perform_memory
 from RattleMemory.Result use done, impossible
 from RattleThreads.Proofs.Sharing.Blocks use Replaces, block_at, block_cases, set_replaces
 from native.Bool use ltb
 from native.List use set
-from std.Bool use false, true, ◌&&◌
+from std.Bool use false, not, true, ◌&&◌, ◌||◌
 from std.List use ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
@@ -25,7 +25,10 @@ pub record Cutting (memory : Memory) (pointer : Pointer) (size : ℕ) (after : M
   pub block : BlockId
   pub has_block : block_id pointer ≡ some block
   pub is_live : (block_at memory block).live ≡ true
-  pub is_mapping : (block_at memory block).kind ≡ pages
+  pub is_mapping : is_pages (block_at memory block).kind ≡ true
+  -- A large part of a file's mapping stays, so no routine may give its pages up.
+  pub is_small :
+      is_file (block_at memory block).kind ≡ true → size < 262144
   pub is_within : is_inside (range pointer.address size) (block_at memory block).addresses ≡ true
   pub is_whole : any (overlap (range pointer.address size)) (block_at memory block).holes ≡ false
   pub is_aligned : pointer.address % 4096 ≡ 0
@@ -60,7 +63,8 @@ mod _ (memory : Memory) (pointer : Pointer) (size : ℕ) where
               live = it.live && ltb size it.addresses.size;
             } in
             let parts : (it.live ≡ true)
-                × (it.kind ≡ pages)
+                × (is_pages it.kind ≡ true)
+                × (not (is_file it.kind) || ltb size 262144 ≡ true)
                 × (is_inside hole it.addresses ≡ true)
                 × (any (overlap hole) it.holes ≡ false)
                 × (pointer.address % 4096 ≡ 0)
@@ -72,12 +76,13 @@ mod _ (memory : Memory) (pointer : Pointer) (size : ℕ) where
               has_block = named.1;
               is_live = parts.0;
               is_mapping = parts.1;
-              is_within = parts.2;
-              is_whole = parts.3;
-              is_aligned = parts.4;
-              ends_a_page = parts.5;
+              is_small = λ is_filed. grind_qf only (parts.2, is_filed);
+              is_within = parts.3;
+              is_whole = parts.4;
+              is_aligned = parts.5;
+              ends_a_page = parts.6;
               replaces =
-                  subst (Replaces memory named.0 cut) parts.6
+                  subst (Replaces memory named.0 cut) parts.7
                     (set_replaces memory named.0 cut inside);
             }
       ]

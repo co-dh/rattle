@@ -28,7 +28,8 @@ from RattleLemmas.Quantifiers use All
 from RattleLemmas.Text use codes
 from RattleLinux.Proofs use Row, all_rows, call_of, call_table, kinds_of, rows
 from RattleLinux.Row use narrow_bits, routine_of
-from RattleLinux.SystemCalls use address_at, allowed, exit_operands, is_joined, may_take
+from RattleLinux.SystemCalls use
+    address_at, allowed, exit_operands, is_joined, map_operands, may_take
 from RattleLinux.Translation use
     Form, Kind, add_operand, add_operands, any_bytes, buffer_at, ends_at_first_zero, has_forms,
     input, is_missing, keeps_apart, may_be_null, may_lend, narrow, number_at, output, path, size_of,
@@ -104,6 +105,21 @@ pub which_exit : (operands : List Value) (footprint : Footprint)
     → IsExit operands footprint
 which_exit [ int u8 (pos code) ] _ found = subst (IsExit _) (cc only found) (is_exit code)
 which_exit _ _ found = cc only found
+
+pub data IsMapping : List Value → Footprint → Type 0 where
+  is_mapping : (file size : ℕ)
+      → 0 < size
+      → IsMapping
+          [ int u32 (pos file), int u64 (pos size) ]
+          (record { arguments = [ file, size ]; sent = []; filled = [] })
+
+pub which_mapping : (operands : List Value) (footprint : Footprint)
+    → map_operands operands ≡ some footprint
+    → IsMapping operands footprint
+which_mapping [ int u32 (pos file), int u64 (pos size) ] _ found =
+    let (has_size, same) = only_if_found (ltb 0 size) _ found in
+    subst (IsMapping _) same (is_mapping file size (grind_qf only has_size))
+which_mapping _ _ found = absurd (cc only found)
 
 -- A register holds the operand. The upper half of a `u32`'s may be anything.
 abbrev pub IsHeldAs : Memory → (word : ℕ) → Value → Type 0

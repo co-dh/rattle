@@ -264,6 +264,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (cloc
             is_traced = is_traced (sent_args args);
             row = call_of its_row;
             has_row = is_in_table;
+            gives_no_pages = refl;
             allows = λ _ answer holds.
                 let event = reply_shown (λ it. it) answer (request_for wanted []) in
                 (is_allowed false
@@ -355,7 +356,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (cloc
         let asks_with = λ (last : List Buffer).
           wp_weaken
             (wp_on_table_with (clock_caller last) row now.kernel given allowed args
-              (λ answer. IsFinal answer.result) sees.scene.plain.9.0 (is_traced (sent_args args))
+              (λ answer. IsFinal answer.result) sees.scene.plain.8.0 (is_traced (sent_args args))
               (subst (λ asked. Suits asked given allowed args FdUse.keeps) (sym is_named)
                 (refl, λ _. refl))
               (wp_same _ (is_never_cut is_basic allowed) (asks allowed only_zero last known)))

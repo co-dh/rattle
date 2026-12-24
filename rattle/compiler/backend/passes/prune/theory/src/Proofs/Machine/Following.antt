@@ -8,9 +8,10 @@ from Prim.Native.String use String
 from RattleDenotation.Operations use
     AtomicOp, Request, atomic, await_reply, fence, find_thread_local, plain, remap_pages, wait, wake
 from RattleDenotation.Platform use Buffer
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use Bytes, from_list, overwrite, range, read_number
 from RattleLanguage.Layout.Scalars use is_byte
-from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, load, map_pages, store, unmap_pages
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, expose, load, map_pages, store, unmap_pages
 from RattleLanguage.Options use all, is_some
 from RattleLanguage.Syntax use acquire_release, seq_cst
 from RattleLanguage.Target use Target, signed_word
@@ -19,10 +20,11 @@ from RattleMachine.History use
     Access, History, Message, insert_message, join, learn, message_at_age, messages_at,
     record_access, set_messages
 from RattleMachine.World use
-    RequestChoice, World, access_at, before_seq_cst, fill_buffers, may_write, needs_a_number,
-    perform, perform_atomic, perform_plain, plain_access, reads, send_buffers, skips_nothing_fenced,
-    start_call, written
-from RattleMemory.Memory use MemoryChoice, ThreadId, load_bytes, perform_memory, store_bytes
+    RequestChoice, World, access_at, before_seq_cst, fill_buffers, map_file, may_write,
+    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, send_buffers,
+    skips_nothing_fenced, start_call, written
+from RattleMemory.Memory use
+    MemoryChoice, ThreadId, block_id, load_bytes, maps_file, mark_file, perform_memory, store_bytes
 from RattleMemory.Result use Result, assume, assumed, done, require, required, ◌>>=◌
 from RattleMemory.ThreadLocals use own_copy
 from RattlePruning.Proofs.Code.Encoding use overwrite_is_live
@@ -32,7 +34,8 @@ from RattlePruning.Proofs.Live use
 from RattlePruning.Proofs.Machine.Calls use footprint_is_live, header_is_live, list_is_live
 from RattlePruning.Proofs.Machine.Memory use load_is_live
 from RattlePruning.Proofs.Machine.Restoring use
-    beside, memory_op_follows, own_copy_follows, restore, same_load, store_follows
+    beside, marks_too, memory_op_follows, own_copy_follows, restore, same_load, same_maps,
+    store_follows
 from RattlePruning.Proofs.Machine.Results use
     Follows, anyway, follows_after, follows_any, follows_either, follows_with, if_required
 from RattlePruning.Proofs.Machine.Worlds use
@@ -43,7 +46,7 @@ from native.List use drop, get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use refl, ◌≡◌
+from std.Path use ap, refl, ◌≡◌
 
 mod _ (scene : Scene) where
   abbrev pub there : {A : Type 0} → A × World → A × World
@@ -208,6 +211,33 @@ mod _ (scene : Scene) where
                 λ stored later.
                   fill_follows rest (drop 1 received) stored.1 later.1 (every_tail named)
 
+    map_follows : (received : List (List ℕ)) (result : ℤ) (world : World)
+        → LiveWorld scene world
+        → Follows
+            (back scene)
+            (map_file target me received result world)
+            (map_file target me received result (back scene world))
+    map_follows [] _ _ _ = refl
+    map_follows [ numbers ] (pos address) world live =
+        let bytes = map (λ n. byte n no_provenance) numbers in
+        let size = length bytes in
+        follows_any (back scene) (assume (all is_byte bytes)) _ _ λ _.
+          after_plain (back scene) (map_pages size) (some address) world _ live tt λ mapped a.
+            follows_with (back scene) _ (assumed mapped.0) _ _ _ refl
+              (assumed_is_live scene target me mapped.0 a.0)
+              λ start is_live.
+                let at = is_clear scene start is_live in
+                after_plain (back scene) (store start size 1 (from_list bytes)) tt mapped.1 _ a.1
+                  (at, numbers_are_live scene numbers)
+                  λ stored b.
+                    let marked = λ (it : Unit {0} × World).
+                      done (record it.1 { memory = mark_file (block_id start) it.1.memory }) in
+                    after_plain (back scene) (expose start) tt stored.1 marked b.1 at λ exposed c.
+                      ap (λ memory. done (record (back scene exposed.1) { memory = memory }))
+                        (marks_too scene exposed.1.memory c.1.0 start at)
+    map_follows [ _ ] (negsuc _) _ _ = tt
+    map_follows (_ ∷ _ ∷ _) _ _ _ = tt
+
     pub system_call_follows : (name : String) (operands : List Value) (junk : ℕ → ℕ) (world : World)
         → LiveWorld scene world
         → Every (LiveValue scene) operands
@@ -252,14 +282,16 @@ mod _ (scene : Scene) where
     request_follows (remap_pages _ _ _) none _ _ _ = refl
     request_follows (remap_pages pointer size new_size) (some address) world live holds =
         let at = is_clear scene pointer holds in
-        after_plain there (load pointer size 1) tt world _ live at λ loaded a.
-          after_plain there (unmap_pages pointer size) tt loaded.1 _ a.1 at λ freed b.
-            after_plain there (map_pages new_size) (some address) freed.1 _ b.1 tt λ mapped c.
-              follows_with there _ (assumed mapped.0) _ _ _ refl
-                (assumed_is_live scene target me mapped.0 c.0)
-                λ moved is_live.
-                  after_plain there (store moved new_size 1 loaded.0) tt mapped.1 _ c.1
-                    (is_clear scene moved is_live, a.0) λ _ _. refl
+        rw (same_maps scene world.memory live.0 pointer at) (
+          follows_any there (require (not (maps_file world.memory pointer))) _ _ λ _.
+            after_plain there (load pointer size 1) tt world _ live at λ loaded a.
+              after_plain there (unmap_pages pointer size) tt loaded.1 _ a.1 at λ freed b.
+                after_plain there (map_pages new_size) (some address) freed.1 _ b.1 tt λ mapped c.
+                  follows_with there _ (assumed mapped.0) _ _ _ refl
+                    (assumed_is_live scene target me mapped.0 c.0)
+                    λ moved is_live.
+                      after_plain there (store moved new_size 1 loaded.0) tt mapped.1 _ c.1
+                        (is_clear scene moved is_live, a.0) λ _ _. refl)
     request_follows (atomic acquire_release o pointer size) age world live holds =
         follows_after there there (λ _. Unit) (perform_atomic target me o pointer size age world) _
           _ _ (atomic_follows o pointer size age world live (is_clear scene pointer holds.0))
@@ -293,8 +325,14 @@ mod _ (scene : Scene) where
     request_follows (wake _ _) _ _ _ _ = refl
     request_follows (await_reply call) (received, result) world live named =
         follows_after there (back scene) (λ _. Unit)
-          (fill_buffers target me call.filled received world) _ _ _
-          (fill_follows call.filled received world live named) (anyway _)
+          (cond (call.row.maps && eqb (length call.filled) 0)
+            (map_file target me received result world)
+            (fill_buffers target me call.filled received world))
+          _ _ _
+          (follows_either (back scene) (call.row.maps && eqb (length call.filled) 0) _ _ _ _
+            (map_follows received result world live)
+            (fill_follows call.filled received world live named))
+          (anyway _)
           λ _ _.
             follows_any there
               (assume (

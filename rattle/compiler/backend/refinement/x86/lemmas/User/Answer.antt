@@ -16,7 +16,7 @@ from Rattle.x86_processor.specs.Lemmas.User.Control use
     keeps_privileged, stays_canonical, stays_ordinary
 from Rattle.x86_processor.specs.Lemmas.User.Executing use
     HasStablePages, alone_has_rights, attempt_is_safe, code_has_rights
-from Rattle.x86_processor.specs.Lemmas.User.Matches use IsPatchFor, MemoryMatches, Pages, has_right
+from Rattle.x86_processor.specs.Lemmas.User.Matches use Aside, IsPatchFor, MemoryMatches, Pages, has_right
 from Rattle.x86_processor.specs.Lemmas.User.Memory use
     after_fence, fence_matches, fetch_matches, patch_for, patch_for_is_right, patch_has_bytes,
     patch_is_held, store_matches, update_matches, view_matches
@@ -126,18 +126,18 @@ entering_keeps_control _ _ (Prog.exit _) never = absurd never
 entering_keeps_control _ _ (Prog.ask _ _) entering = entering.0
 
 mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {I : Interface}
-    {κ : Type 0} {K : Kernel I κ} {real : UserMachine I κ} {frame_of : ℕ → ℕ} {is_spare : ℕ → Bool}
+    {κ : Type 0} {K : Kernel I κ} {real : UserMachine I κ} {frame_of : ℕ → ℕ} {aside : Aside}
     {seat : ℕ → Option ThreadId} {now : Process (x86 machine abi)} {slot : ℕ} {id : ThreadId}
-    (tied : IsTied machine abi host K real frame_of is_spare seat now slot id) where
+    (tied : IsTied machine abi host K real frame_of aside seat now slot id) where
   abbrev pub tied_pages : Pages
-  tied_pages = pages_of machine abi host frame_of is_spare now.mapped
+  tied_pages = pages_of machine abi host frame_of aside now.mapped
 
   pub tied_is_sound : IsSound host now id
   tied_is_sound = tied.stays_sound [] now ProcessSteps.stays tied.is_running
 
   pub held_pages :
       ((address : ℕ) → now.stable id address ≡ true → now.mapped address ≡ true)
-      → HasStablePages machine abi host frame_of is_spare now.mapped (now.stable id)
+      → HasStablePages machine abi host frame_of aside now.mapped (now.stable id)
   held_pages within = record { are_valid = tied.has_pages.are_valid; are_mapped = within }
 
   -- Some attempt has got to this request, and may make it.

@@ -1,0 +1,340 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Mapping a file. MIR maps zeros, writes the file's bytes and then marks the block as a file's. The
+-- real pages show with the bytes in them.
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
+from RattleFunction.Agreement use Encodes
+from RattleFunction.Processor use Processor
+from RattleFunction.Proofs.Blocks use by_test
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use from_list, in_range, overwrite, range
+from RattleLanguage.MemoryOp use expose
+from RattleLanguage.Options use all
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use BlockId, Pointer, byte, no_provenance
+from RattleMachine.World use World, map_file, perform_plain
+from RattleMemory.Memory use
+    Block, Memory, ThreadId, block_id, file_pages, mark_exposed, mark_file, new_block, pages,
+    pointer_into
+from RattleMemory.Result use Result, assume, done, undefined, ◌>>=◌
+from RattleThreads.Buffers use Buffered
+from RattleThreads.Build use Build, Region, setting_of
+from RattleThreads.Kernel use bytes_in, whole_pages
+from RattleThreads.Machine use with_bytes
+from RattleThreads.Proofs.Protocol use Reserve
+from RattleThreads.Proofs.Sharing.Blocks use
+    Replaces, SameShape, append_length, append_replaces, becomes_then, block_at, block_cases,
+    set_length, set_replaces
+from RattleThreads.Proofs.Sharing.Buffers use are_bytes, as_bytes, byte_listed, bytes_length
+use RattleThreads.Proofs.Sharing.Filling
+from RattleThreads.Proofs.Sharing.Halves use SecondHalf, mapping, second_half, zero_pages
+from RattleThreads.Proofs.Sharing.Invariant use Global, Shared, ghost_of, global_of
+from RattleThreads.Proofs.Sharing.Pages use goes_away, mapping_succeeds
+from RattleThreads.Proofs.Sharing.Regions use AreFree, free_is_nobodys
+from RattleThreads.Proofs.Sharing.Remapping use nobody_stores
+from RattleThreads.Proofs.Sharing.Repainting use Repaint, same_as_itself, through_nothing
+from RattleThreads.Proofs.Sharing.Space use in_whole_pages, owns_own_stack, pages_of
+from RattleThreads.Proofs.Sharing.Sync use Away, acquire_holding, released
+from RattleThreads.Proofs.SharingLaws use
+    Agrees, AreFreePages, Local, OnceMapped, Whole, cache_of, with_file
+from RattleThreads.Runs use is_buffered
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length, set
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Marking the block
+
+abbrev marked : (Block → Block) → Memory → BlockId → Memory
+marked change memory id = elim (get_elem? memory id) [
+  | some block ↦ set memory id (change block)
+  | none ↦ memory
+]
+
+mod _ {memory after : Memory} {id : BlockId} {new : Block} (replaces : Replaces memory id new after)
+    (inside : id < length memory) where
+  marked_replaces :
+      (change : Block → Block) → Replaces memory id (change new) (marked change after id)
+  marked_replaces change = elim (block_cases after id) [
+    | inr (_, _, past) ↦ absurd (omega (past, inside, replaces.grows))
+    | inl (found, within) ↦
+        let here : block_at after id ≡ new = elim (replaces.at id) [
+          | inl (_, is_new) ↦ is_new
+          | inr (differs, _) ↦ absurd (differs refl)
+        ] in
+        let is_set : marked change after id ≡ set after id (change new) =
+          ap
+            (λ (it : Option Block). elim it [
+              | some block ↦ set after id (change block)
+              | none ↦ after
+            ])
+            found
+          ∙ ap (λ it. set after id (change it)) here in
+        subst (Replaces memory id (change new)) (sym is_set)
+          let once = set_replaces after id (change new) within in
+            record {
+              at = λ other. elim (once.at other) [
+                | inl is_it ↦ inl is_it
+                | inr (differs, kept) ↦ elim (replaces.at other) [
+                  | inl (same, _) ↦ absurd (differs same)
+                  | inr (_, was) ↦ inr (differs, kept ∙ was)
+                ]
+              ];
+              grows = omega (once.grows, replaces.grows);
+            }
+  ]
+
+-- What the new block was before doesn't matter.
+over_another : (memory : Memory) (first second : Block) {new : Block} {after : Memory}
+    → Replaces (memory ++ [ first ]) (length memory) new after
+    → Replaces (memory ++ [ second ]) (length memory) new after
+over_another memory first second replaces = record {
+  at = λ other. elim (replaces.at other) [
+    | inl is_it ↦ inl is_it
+    | inr (differs, kept) ↦
+        let is_old = λ (it : Block).
+          elim ((append_replaces memory it).at other)
+            as (λ _. block_at (memory ++ [ it ]) other ≡ block_at memory other) [
+              | inl (same, _) ↦ absurd (differs same)
+              | inr (_, was) ↦ was
+            ] in
+        inr (differs, kept ∙ is_old first ∙ sym (is_old second))
+  ];
+  grows = omega (replaces.grows, append_length memory [ first ], append_length memory [ second ]);
+}
+
+bytes_are_small : (contents : ℕ → ℕ) (start size : ℕ)
+    → ((address : ℕ) → contents address < 256)
+    → all (λ n. ltb n 256) (bytes_in contents start size) ≡ true
+bytes_are_small _ _ zero _ = refl
+bytes_are_small contents start (suc size) small =
+    grind_qf only (small start, bytes_are_small contents (suc start) size small)
+
+byte_in : (contents : ℕ → ℕ) (start size index : ℕ)
+    → index < size
+    → get_or (bytes_in contents start size) index 0 ≡ contents (start + index)
+byte_in _ _ zero _ less = absurd (omega less)
+byte_in contents start (suc _) zero _ = ap contents omega
+byte_in contents start (suc size) (suc index) less =
+    byte_in contents (suc start) size index (omega less) ∙ ap contents omega
+
+-- ## The pages with the bytes in them
+
+mod _ (id : ThreadId) (start : ℕ) (bytes : List ℕ) where
+  abbrev size : ℕ
+  size = length bytes
+
+  abbrev shown : Block
+  shown = record (new_block file_pages (range start size) λ _. byte 0 no_provenance) {
+    contents = overwrite (range start size) (from_list (as_bytes bytes)) λ _. byte 0 no_provenance;
+    exposed = true;
+  }
+
+  is_shape : SameShape (zero_pages id size start file_pages) shown
+  is_shape = record { kind = refl; addresses = refl; live = refl; writable = refl; holes = refl }
+
+  is_blank : (address : ℕ)
+      → in_range (range start size) address ≡ false
+      → shown.contents address ≡ byte 0 no_provenance
+  is_blank address outside = rw outside
+
+  abbrev finishing : Pointer → Unit {0} × World → Result World
+  finishing pointer stored = perform_plain x86_64 id (expose pointer) tt stored.1 >>= λ exposed.
+      done (record exposed.1 { memory = mark_file (block_id pointer) exposed.1.memory })
+
+  mod _ {processor : Processor} (build : Build processor) (g : Global processor)
+      (locals : ThreadId → Option (Local processor)) (region : Region) (spare : Option Reserve)
+      (away : Away build g locals id region spare)
+      (free : AreFree build g.mapped (range start (max 1 size))) (contents : ℕ → ℕ)
+      (small : (address : ℕ) → contents address < 256) (same : bytes_in contents start size ≡ bytes)
+      (half : SecondHalf id size start shown g.memory g.history) where
+    abbrev area : ℕ → Bool
+    area = in_range (whole_pages (range start (max 1 size)))
+
+    abbrev stored : Global processor
+    stored =
+        Filling.stored build g locals id region spare away size start free shown refl is_shape
+          is_blank half
+
+    abbrev real : Buffered
+    real = record g.real {
+      ram = with_bytes (whole_pages (range start (max 1 size))) contents g.real.ram;
+    }
+
+    abbrev flat : ℕ → ℕ
+    flat = with_bytes (whole_pages (range start (max 1 size))) contents g.flat
+
+    is_new : (address : ℕ)
+        → area address ≡ true
+        → stored.chart.owner address ≡ pages_of (length g.memory)
+    is_new address inside = rw inside
+
+    paint : Repaint build stored id area real flat
+    paint =
+        let calm = λ (address : ℕ) (inside : area address ≡ true).
+          nobody_stores build g locals id region spare away address
+            (free_is_nobodys build g away.core (range start (max 1 size)) free address inside) in
+        record {
+          same_stores = λ other. same_as_itself area (g.real.buffers other);
+          same_bytes = λ address outside. (rw outside, rw outside);
+          is_seen = λ address inside.
+              let is_calm =
+                by_test (is_buffered g.real id address)
+                  (λ waiting. absurd (calm address inside id waiting)) λ it. it in
+              ap (λ test. cond test (contents address) (g.flat address)) inside
+              ∙ sym (
+                  through_nothing (g.real.buffers id) real.ram address is_calm
+                  ∙ ap (λ test. cond test (contents address) (g.real.ram address)) inside);
+          buffered = λ other address inside waiting. absurd (calm address inside other waiting);
+          is_held = λ block address inside.
+              Filling.filled_is_held build g locals id region spare away size start free shown refl
+                is_shape is_blank half block address (inr (is_new address inside));
+          is_heap = λ address inside. inr (length g.memory, is_new address inside);
+          real_bytes = record {
+            in_ram = λ address.
+                by_test (area address)
+                  (λ inside. subst (λ it. it < 256) (sym (rw inside)) (small address))
+                  λ outside.
+                    subst (λ it. it < 256) (sym (rw outside)) (away.core.real_bytes.in_ram address);
+            in_buffers = away.core.real_bytes.in_buffers;
+          };
+        }
+
+    abbrev filed : ℕ → Bool
+    filed address = area address || g.filed address
+
+    files : (address : ℕ)
+        → filed address ≡ true
+        → (stored.filed address ≡ true)
+          ⊎ ((true ≡ true) × (stored.chart.owner address ≡ pages_of (length g.memory)))
+    files address is_filed =
+        by_test (area address) (λ inside. inr (refl, is_new address inside))
+          λ outside. inl (grind_qf only (outside, is_filed))
+
+    abbrev arrived : Global processor
+    arrived = record stored { real = real; flat = flat; filed = filed }
+
+    encodes : (address : ℕ)
+        → in_range (range start size) address ≡ true
+        → Encodes
+            ((cache_of build).Describes g.tables)
+            half.memory
+            (shown.contents address)
+            (flat address)
+    encodes address inside =
+        let less : address - start < size = grind_qf only inside in
+        let on_page = in_whole_pages (range start (max 1 size)) address (grind_qf only inside) in
+        let is_byte : shown.contents address ≡ byte (contents address) no_provenance =
+          rw inside
+          ∙ byte_listed bytes (address - start) less
+          ∙ ap (λ n. byte n no_provenance)
+              (ap (λ list. get_or list (address - start) 0) (sym same)
+                ∙ byte_in contents start size (address - start) less
+                ∙ ap contents (grind_qf only inside)) in
+        subst (λ it. Encodes ((cache_of build).Describes g.tables) half.memory it (flat address))
+          (sym is_byte) (rw on_page, tt)
+
+-- ## The law
+
+mod _ {processor : Processor} (build : Build processor) (whole : Whole processor) (id : ThreadId)
+    (own : Local processor) (shared : Shared build whole) (is_local : whole.locals id ≡ some own)
+    (agrees : Agrees build own) (bytes : List ℕ) (start : ℕ) (contents : ℕ → ℕ) where
+  abbrev pub Shows : ℕ → Type 0
+  Shows room =
+      AreFreePages build whole (range start room)
+      → (block : BlockId) × (world : World) × (map_file x86_64 id [ bytes ] (pos start) whole.world
+          ≡ done world)
+        × (world.sleepers ≡ whole.world.sleepers)
+        × OnceMapped build (Shared build)
+            (record (with_file build whole (range start room) contents) { world = world }) id own
+            block (range start (length bytes))
+
+  mod _ (positive : 0 < length bytes) (small : (address : ℕ) → contents address < 256)
+      (same : bytes_in contents start (length bytes) ≡ bytes)
+      (defined : ¬ (map_file x86_64 id [ bytes ] (pos start) whole.world ≡ undefined)) where
+    shows : Shows (max 1 (length bytes))
+    shows free =
+        let g = global_of whole shared.ghost in
+        let before = released build g id in
+        let away = goes_away build whole id own shared is_local agrees in
+        let block = length whole.world.memory in
+        let new = from_list (as_bytes bytes) in
+        let mapped : map_file x86_64 id [ bytes ] (pos start) whole.world
+            ≡ mapping id (length bytes) start (finishing id start bytes) new whole.world =
+          ap
+            (λ test. assume test >>= λ _.
+              mapping id (length (as_bytes bytes)) start (finishing id start bytes) new whole.world)
+            (are_bytes bytes
+              ∙ ap (all λ n. ltb n 256) (sym same)
+              ∙ bytes_are_small contents start (length bytes) small)
+          ∙ ap (λ size. mapping id size start (finishing id start bytes) new whole.world)
+              (bytes_length bytes) in
+        let second =
+          second_half id (length bytes) start (finishing id start bytes) new whole.world positive
+            (λ never. defined (mapped ∙ never))
+            (mapping_succeeds build before whole.locals id own.region own.spare away (length bytes)
+              start free) in
+        let zeros = zero_pages id (length bytes) start in
+        let memory = mark_file (some block) (mark_exposed (some block) second.0.memory) in
+        let half : SecondHalf id (length bytes) start (shown id start bytes) whole.world.memory
+            whole.world.history =
+          record {
+            once_mapped = second.0.once_mapped;
+            history = second.0.history;
+            memory = memory;
+            has_mapped = second.0.has_mapped;
+            has_stored = second.0.has_stored;
+            replaces =
+                let inside : block < length (whole.world.memory ++ [ zeros file_pages ]) =
+                  omega (append_length whole.world.memory [ zeros file_pages ]) in
+                marked_replaces
+                  (marked_replaces
+                    (over_another whole.world.memory (zeros pages) (zeros file_pages)
+                      second.0.replaces)
+                    inside λ it. record it { exposed = true })
+                  inside λ it. record it { kind = file_pages };
+          } in
+        let world = record whole.world { memory = memory; history = second.0.history } in
+        (block, world, mapped ∙ second.1, refl,
+          acquire_holding build
+            (record (with_file build whole (range start (max 1 (length bytes))) contents) {
+              world = world;
+            })
+            (ghost_of (
+              arrived id start bytes build before whole.locals own.region own.spare away free
+                contents small same half))
+            id own block (range start (length bytes))
+            (Filling.has_arrived build before whole.locals id own.region own.spare away
+              (length bytes) start free (shown id start bytes) refl (is_shape id start bytes)
+              (is_blank id start bytes) half _ _ _
+              (paint id start bytes build before whole.locals own.region own.spare away free
+                contents small same half)
+              _
+              (files id start bytes build before whole.locals own.region own.spare away free
+                contents small same half))
+            (Filling.away_filled build before whole.locals id own.region own.spare away
+              (length bytes) start free (shown id start bytes) refl (is_shape id start bytes)
+              (is_blank id start bytes) half _ _ _
+              (paint id start bytes build before whole.locals own.region own.spare away free
+                contents small same half)
+              _
+              (files id start bytes build before whole.locals own.region own.spare away free
+                contents small same half)
+              (encodes id start bytes build before whole.locals own.region own.spare away free
+                contents small same half))
+            (becomes_then (setting_of build own.region) (shared.present id own is_local).becomes
+              (owns_own_stack shared.core.space id own.region away.settled.has_region)
+              (Filling.becomes_filled build before whole.locals id own.region own.spare away
+                (length bytes) start free (shown id start bytes) refl (is_shape id start bytes)
+                (is_blank id start bytes) half _ _ _
+                (paint id start bytes build before whole.locals own.region own.spare away free
+                  contents small same half))))
+
+    pub on_file : Shows (length bytes)
+    on_file =
+        let one : max 1 (length bytes) ≡ length bytes = omega only positive in subst Shows one shows

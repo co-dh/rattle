@@ -32,6 +32,8 @@ pub mod Buffers
 pub mod Clear
 pub mod Repainting
 pub mod Halves
+pub mod Filling
 pub mod Remapping
+pub mod MappedFile
 pub mod Delivery
 pub mod Laws

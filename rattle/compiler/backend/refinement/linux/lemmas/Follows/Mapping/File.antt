@@ -1,0 +1,1404 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `mmap` gives a private copy of a file. The process sees the pages once the file's bytes are in them.
+--
+-- This restates a few lines of the model's `Linux/Mm/Mmap.antt`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.linux.specs.Lemmas.Follows.Calls use HasResult, entering
+from Rattle.linux.specs.Lemmas.Follows.Follows use Becomes, Stay, Then, Wp
+from Rattle.linux.specs.Lemmas.Follows.Group use Feels, dying
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Content use
+    HoldsRead, ends_file, length_of_zeros, reads_more, shows_zeros, zero_bytes
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Filing use
+    becomes_as, mark_fixes, mark_rewrites, none_is_lost, none_past, showing, showing_fixes,
+    showing_rewrites
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Layouts use
+    IsFree, Rewrites, after_promising, by_cases, contains_is, opens_no_part, opens_only_part,
+    reserved_grants_nothing, was_absent, with_released, with_reserved
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Movable use
+    FixesFrom, fixes_none, still_leaving, still_movable
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Placing use
+    address_is_result, sets_aside, still_opened
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Readied use
+    after_readying, file_is_movable, filled_are_movable, is_first_or_later, readying_spares_leaving,
+    staged_are_movable, with_stage
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Steps use
+    IsEmptied, KeepsHidden, Repages, changes_call, changes_hidden, changes_space, has_claimed,
+    loose_in, loose_is_mapped, new_task, no_change, page_span, same_pages, same_tasks, stays_hidden
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Updates use
+    changes_state, page_updates, rest_of, state_rewrites, with_state
+from Rattle.linux.specs.Lemmas.Follows.Rules use
+    accounts_log, all_snoc, as_last_step, assigned_own, assigned_twice, logs, own_task, trace_snoc,
+    wp_await, wp_bind, wp_demand, wp_fail, wp_get_modify, wp_pure, wp_request, ◌◁◌
+from Rattle.linux.specs.Lemmas.Follows.Scene use Accounts, Scene, Sees, Setup, host_of, shown_by
+from Rattle.linux.specs.Lemmas.Follows.Signals.Quiet use some_is_some
+from Rattle.linux.specs.Lemmas.Follows.Signals.Steps use learns
+from Rattle.linux.specs.Lemmas.Follows.Space use
+    AreMovable, Filling, Held, Reservations, fresh_is_not_read_only, growth_of, is_fixed,
+    keeps_page, layout_of, layout_with, pages_of
+from Rattle.linux.specs.Lemmas.Follows.Table use
+    Balances, Counts, Duty, assign_duty, clear, doing, same_table
+from Rattle.linux.specs.Lemmas.Follows.Transfers.Descriptors.Checks use shows_if_idle
+from Rattle.linux.specs.Lemmas.Follows.Transfers.Descriptors.Events use
+    after_replying, after_requesting
+from Rattle.linux.specs.Lemmas.Follows.Transfers.Grants use begins_plainly, ends_plainly
+from Rattle.linux.specs.Lemmas.Follows.Transfers.Words use
+    length_of_bytes_in, length_of_numbers, offset_address
+from Rattle.linux.specs.Lemmas.Follows.Waiters use awaits_reply, is_waiting
+from Rattle.linux.specs.Observe use
+    LinuxEvent, Opening, Shown, add_mapped, asks_for_thread, is_ordinary, not_mapped, numbers,
+    opening_of, reads, show_event, with_opening, with_zeros
+from Rattle.x86_processor.specs.Instruction use Registers
+from RattleDenotation.Platform use Event, Exchange, SystemCall, SystemRequest, replied, requested
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Bytes use end_of, in_range, range
+from RattleLanguage.Options use all, is_some
+from RattleLinuxDescriptors.Proofs.Steps use times_in
+from RattleLinuxDescriptors.Table use given
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use assigned, seen_by
+from RattleThreads.Kernel use
+    Transfer, bytes_in, filled_with, request_for, sent_from, transfers, whole_pages
+use RattleThreads.Machine as Middle
+from RattleThreads.Machine use
+    Phase, answered, asking, by_kernel, entered, gathers, has_refused, holding, in_kernel,
+    maps_file, other_step, refuses_file, sends, with_bytes, working
+from RattleThreads.Runs use ProcessSteps, stays, then_steps
+from X86.Base.Bits use Byte, ofNat, toNat
+from X86.Base.Prelude use compareNat, ◌≤ᵇ◌
+use X86.Base.Table
+from X86.Init use !◌, if◌then◌else◌, ◌#◌, ◌∈◌
+use X86.Std.BitVec
+from X86.Std.BitVec use BitVec
+use X86.Std.List
+use X86.Std.Option
+from X86User.Abi.Errno use EINTR
+from X86User.Abi.Flags use MAP_PRIVATE, PROT_EXEC, PROT_WRITE, has
+from X86User.Linux.Interface use ExitStatus, Request, mapped, openMapping, readMapping
+use X86User.Linux.Mm.FileMap
+from X86User.Linux.Mm.FileMap use State-cannotRun, invalidatePrivateMaps
+from X86User.Linux.Mm.Mmap use
+    MmState-stillFilled, addFileMap, mapFile, mapNamed, markFileBacked, populateFromFile, readChunk,
+    readFile
+use X86User.Linux.Mm.PageRange
+from X86User.Linux.Mm.PageRange use nowhere, pageOf, pagesFor
+from X86User.Linux.Mm.Pages use MmState-frame, mappingOf, readWrite, setPageState, setProt
+from X86User.Linux.Monad use M, askWorld, fail, getModifyMm, negErrno, notify
+from X86User.Linux.State use FileMap, MmState, PageRange, PageState, ProcessState, onMm
+use X86User.Machine.Interface
+from X86User.Machine.Interface use OrError, U64, notice
+from X86User.Machine.KernelProg use KernelReq, ◌>>◌
+from X86User.Proofs.Basics use all_of_forall, mem_range'
+from X86User.Proofs.Unfold use all as x86_user-specs-Proofs-Unfold-all
+from native.Bool use eqb, ltb
+from native.List use length, length-append, replicate
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, get_or, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The call asks for a copy of this file, and the row of the call allows either reply.
+pub record MapsFile (setup : Setup) (size file : U64) (wants : Transfer) : Type 0 where
+  pub row : SystemCall
+  pub is_listed : (host_of setup).system_calls wants.name ≡ some row
+  pub has_size : wants.maps ≡ some (toNat size)
+  pub has_bytes : 0 < toNat size
+  pub uses_nothing : (wants.sent ≡ []) × (wants.filled ≡ []) × (wants.lent ≡ none)
+  pub asks : request_for wants [] ≡ (opening_of size file).request
+  pub may_refuse :
+      (trace : List Event) → row.allows trace (not_mapped (opening_of size file).request) ≡ true
+  pub may_map : (trace : List Event) (bytes : List ℕ) (start : ℕ)
+      → length bytes ≡ toNat size
+      → all (λ n. ltb n 256) bytes ≡ true
+      → start % 4096 ≡ 0
+      → 4096 ≤ start
+      → start + toNat size < 2 ^ 47
+      → row.allows trace (record {
+        request = (opening_of size file).request;
+        received = [ bytes ];
+        result = pos start;
+      })
+        ≡ true
+
+pub is_alive : (ending : Option ExitStatus) → Option.isSome ending ≡ false → ending ≡ none
+is_alive none _ = refl
+is_alive (some _) never = absurd (false≢true (sym never))
+
+-- A request that names no descriptor to close leaves the kernel's table as it is, as does its reply.
+mod _ {setup : Setup} (slot : ℕ) (group : ProcessState) {trace : List Event} where
+  counts_request : (request : SystemRequest)
+      → is_waiting slot trace ≡ false
+      → Counts setup.inherited slot group group trace
+          (trace ++ [ requested slot request ])
+          clear
+          (doing request [])
+  counts_request request is_idle = record {
+    if_unchecked = λ never. absurd (false≢true (sym never));
+    if_checked = λ _. (refl,
+        λ others it.
+          subst
+            (λ held.
+              Balances setup.inherited held (trace ++ [ requested slot request ])
+                (assign_duty slot (doing request []) others))
+            (sym it.has_table)
+            (after_requesting slot clear others it it.table request [] [] is_idle (inl refl)
+              (begins_plainly slot request it.table)));
+  }
+
+  counts_reply : (call : Exchange)
+      → given call ≡ []
+      → is_waiting slot trace ≡ true
+      → Counts setup.inherited slot group group trace
+          (trace ++ [ replied slot call ])
+          (doing call.request [])
+          clear
+  counts_reply call gives_none waits = record {
+    if_unchecked = λ never. absurd (false≢true (sym never));
+    if_checked = λ _. (refl,
+        λ others it.
+          subst
+            (λ held.
+              Balances setup.inherited held (trace ++ [ replied slot call ])
+                (assign_duty slot clear others))
+            (sym it.has_table)
+            (after_replying slot (doing call.request []) others it it.table clear call [] refl waits
+              (ends_plainly slot call it.table
+                λ number. omega only (ap (times_in number) gives_none))));
+  }
+
+bytes_in_are_small : (bytes : ℕ → ℕ)
+    → ((address : ℕ) → bytes address < 256)
+    → (start size : ℕ) → all (λ n. ltb n 256) (bytes_in bytes start size) ≡ true
+bytes_in_are_small _ _ _ zero = refl
+bytes_in_are_small bytes small start (suc size) =
+    grind_qf only (small start, bytes_in_are_small bytes small (suc start) size)
+
+mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size file : U64)
+    (wants : Transfer) (is_file : MapsFile setup size file wants) where
+  abbrev pub during : Phase → Duty → Option Held → (is_drained has_stored : Bool) → Stay setup
+  during phase duty held is_drained has_stored =
+      record (entering setup id (in_kernel registers (transfers wants) phase)) {
+        local.duty = duty;
+        local.reserved = held;
+        local.is_drained = is_drained;
+        may_have_stored = has_stored;
+      }
+
+  abbrev pub holds : PageRange → Option Filling → Option Held
+  holds part filling =
+      some (record { pages = part; filling = filling; opening = some (opening_of size file) })
+
+  abbrev pub the_request : Request
+  the_request = openMapping size (3 # 64) MAP_PRIVATE file (0 # 64)
+
+  abbrev pub the_opening : Opening
+  the_opening = opening_of size file
+
+  names_none : (received : List (List ℕ)) (result : ℤ)
+      → given (record { request = the_opening.request; received = received; result = result }) ≡ []
+  unfolding given
+  names_none _ (pos _) = refl
+  names_none _ (negsuc _) = refl
+
+  -- What the call does until it returns.
+  mod _ {phase : Phase} {duty : Duty} {held : Option Held} {is_drained has_stored : Bool}
+      {now : Scene setup}
+      (sees : Sees slot (during phase duty held is_drained has_stored).local now) where
+    waits_if :
+        is_waiting slot now.process.trace
+        ≡ awaits_reply (during phase duty held is_drained has_stored).local.task
+    waits_if =
+        ap (λ (it : Shown). is_waiting slot it.trace) sees.scene.trace
+        ∙ shows_if_idle setup slot sees.scene sees.waiters sees.knows
+
+  abbrev pub asked_duty : Duty
+  asked_duty = doing the_opening.request []
+
+  -- Linux tells what it has read, which the trace shows once the pages are there.
+  pub hears :
+      {part : PageRange} {filling : Option Filling} {was : Opening} {is_drained has_stored : Bool}
+      {now : Scene setup}
+      (sees : Sees slot
+        (during
+          (asking [])
+          asked_duty
+          (some (record { pages = part; filling = filling; opening = some was }))
+          is_drained has_stored).local
+        now)
+      (event : LinuxEvent) (later : Opening)
+      → is_ordinary event ≡ true
+      → asks_for_thread event ≡ false
+      → show_event (shown_by now) event ≡ record {
+        trace = now.process.trace;
+        opened = with_opening now.reserved.opened slot (some later);
+      }
+      → Becomes slot
+          (during
+            (asking [])
+            asked_duty
+            (some (record { pages = part; filling = filling; opening = some was }))
+            is_drained has_stored)
+          now now.kernel
+          (now.events ++ [ event ])
+          (during
+            (asking [])
+            asked_duty
+            (some (record { pages = part; filling = filling; opening = some later }))
+            is_drained has_stored).local
+  hears {part} {filling} {was} {is_drained} {has_stored} {now} sees event later usual asks_nothing
+        shows =
+      let before =
+        during (asking []) asked_duty
+          (some (record { pages = part; filling = filling; opening = some was })) is_drained
+          has_stored in
+      changes_call before sees now.kernel.mm (no_change now) before.local.task
+        (some (record { pages = part; filling = filling; opening = some later }))
+        (with_opening now.reserved.opened slot (some later)) now.process.trace
+        (now.events ++ [ event ]) asked_duty
+        (all_snoc is_ordinary now.events event sees.scene.ordinary usual)
+        (sym shows ∙ trace_snoc now.events event sees.scene.trace)
+        (λ other differ. grind_qf only differ) same_table (λ _ it. inl it) stays
+        (same_tasks before sees) sees.knows.task (refl, refl, refl) (λ _ _ _ found. inl found)
+        (λ _ _ it. it) refl (same_pages before sees refl λ _. refl)
+        (λ opening known. grind_qf only known, sees.knows.reserved.1)
+        (accounts_log sees.scene.ledger event asks_nothing)
+
+  abbrev pub holding_at :
+      PageRange → (frame : ℕ) (is_ready is_buffered : Bool) → (ℕ → ℕ) → Opening → Option Held
+  holding_at part frame is_ready is_buffered bytes opening = some (record {
+    pages = part;
+    filling =
+        some
+          (record { frame = frame; is_ready = is_ready; is_buffered = is_buffered; bytes = bytes });
+    opening = some opening;
+  })
+
+  pub sets_pages_aside :
+      {now : Scene setup}
+      (sees : Sees slot (during (asking []) asked_duty (holds nowhere none) false true).local now)
+      (mm : MmState) (part : PageRange)
+      → rest_of mm ≡ rest_of now.kernel.mm
+      → IsFree (layout_of now.kernel) part
+      → Rewrites part
+          (λ page.
+            some (
+              mappingOf readWrite
+                (now.kernel.nextFrame + page - part.first)
+                PageState.inTransition))
+          (layout_of now.kernel)
+          (layout_with now.kernel.vdsoMap mm)
+      → FixesFrom
+          (now.kernel.nextFrame + part.count)
+          (layout_of now.kernel)
+          (layout_with now.kernel.vdsoMap mm)
+      → Accounts now.process.ledger now.events mm.allocHistory
+      → Becomes slot
+          (during (asking []) asked_duty (holds nowhere none) false true)
+          now
+          (record now.kernel { mm = mm })
+          now.events
+          (during
+            (asking [])
+            asked_duty
+            (holding_at part now.kernel.nextFrame false false (λ _. 0) the_opening)
+            false true).local
+  sets_pages_aside {now} sees mm part same_rest free rewrites fixes counted =
+      let before = during (asking []) asked_duty (holds nowhere none) false true in
+      let claimed = has_claimed before sees refl (ap is_some is_file.has_size) in
+      changes_hidden before sees mm
+        (record (no_change now) {
+          reserved = with_reserved now.reserved slot now.kernel.nextFrame part;
+        })
+        before.local.task (holding_at part now.kernel.nextFrame false false (λ _. 0) the_opening)
+        (λ page was. inl (still_opened sees mm part free rewrites fixes claimed page was)) stays
+        (same_tasks before sees) sees.knows.task (refl, refl, refl)
+        (opens_no_part setup.loading rewrites λ kind _. reserved_grants_nothing kind _)
+        (λ _ _ it. it) same_rest (sets_aside sees mm part free rewrites fixes claimed)
+        (sees.knows.reserved.0,
+          λ page inside. (rw inside, (rw inside, rw inside,
+            rw inside (grind_qf only (inside, contains_is part page)),
+            λ address same. sees.scene.layout.unwritten _ (
+              grind_qf only
+                (inside, contains_is part page, same, sees.scene.layout.spare_is_early)))))
+        counted
+
+  -- The call holds pages that Linux has given to it, or is about to.
+  mod _ {part : PageRange} {frame : ℕ} {is_ready is_buffered : Bool} {bytes : ℕ → ℕ}
+      {opening : Opening} {is_drained has_stored : Bool} {now : Scene setup}
+      (sees : Sees slot
+        (during
+          (asking [])
+          asked_duty
+          (holding_at part frame is_ready is_buffered bytes opening)
+          is_drained has_stored).local
+        now) where
+    abbrev staged : Bool → Reservations
+    staged = with_stage now.reserved part
+
+    abbrev holds_it : Stay setup
+    holds_it =
+        during (asking []) asked_duty (holding_at part frame is_ready is_buffered bytes opening)
+          is_drained has_stored
+
+    is_held :
+        (page : ℕ) → PageRange.contains part page ≡ true → is_some (now.reserved.holder page) ≡ true
+    is_held page inside = ap is_some (sees.knows.reserved.1 page inside).0
+
+    in_order : (page : ℕ)
+        → PageRange.contains part page ≡ true
+        → now.reserved.frame_of page ≡ frame + (page - part.first)
+    in_order page inside = (sees.knows.reserved.1 page inside).1.2
+
+    has_stack : now.process.has_stack ≡ true
+    has_stack = has_claimed holds_it sees refl (ap is_some is_file.has_size)
+
+    entry_of : (page : ℕ)
+        → PageRange.contains part page ≡ true
+        → Table.get now.kernel.pages page
+          ≡ some (
+              mappingOf readWrite
+                (now.reserved.frame_of page)
+                (cond is_ready PageState.normal PageState.inTransition))
+    entry_of page inside =
+        let same = (sees.knows.reserved.1 page inside).1.0 in
+        (sees.scene.layout.held page (is_held page inside)).1
+        ∙ ap
+            (λ ready. some (
+              mappingOf readWrite (now.reserved.frame_of page)
+                (cond ready PageState.normal PageState.inTransition)))
+            same
+
+    starts_at : 0 < part.count → MmState-frame now.kernel.mm part.first ≡ frame
+    unfolding MmState-frame mappingOf
+    starts_at has_pages =
+        let is_first : PageRange.contains part part.first ≡ true =
+          grind_qf only (contains_is part part.first, has_pages) in
+        rw (entry_of part.first is_first) (in_order part.first is_first ∙ omega)
+
+    -- Linux changes the pages, and the call's hold on them.
+    restages : (is_filling : Bool) (mm : MmState)
+        → Rewrites part
+            (λ page. some (mappingOf readWrite (now.reserved.frame_of page) PageState.normal))
+            (layout_of now.kernel)
+            (layout_with now.kernel.vdsoMap mm)
+        → now.kernel.nextFrame ≤ mm.nextFrame
+        → AreMovable
+            (layout_with now.kernel.vdsoMap mm)
+            (staged is_filling)
+            (λ address. now.process.mapped address && not (now.process.filed address))
+            now.process.has_stack now.process.main_stack
+        → ((at : ℕ)
+            → PageRange.contains (record { first = frame; count = part.count }) at ≡ false
+            → is_fixed (layout_with now.kernel.vdsoMap mm) at ≡ is_fixed (layout_of now.kernel) at)
+        → ((one : FileMap)
+            → one ∈ mm.files
+            → (one ∈ now.kernel.mm.files)
+              ⊎ (FileMap.frames one ≡ record { first = frame; count = part.count }))
+        → KeepsHidden
+            (IsEmptied now.seats now.process.memory)
+            (pages_of setup.loading now.reserved now.process.mapped).aside
+            (pages_of setup.loading (staged is_filling) now.process.mapped).aside
+        → Repages slot now
+            (layout_with now.kernel.vdsoMap mm)
+            (staged is_filling)
+            now.process.mapped now.process.leaving now.process.filed now.process.stable
+            now.process.memory.ram now.process.has_stack now.process.main_stack
+            (growth_of mm)
+    restages is_filling mm change no_fewer movable fixes files aside = record {
+      is_layout = after_readying sees.scene.layout is_held is_filling change no_fewer has_stack;
+      movable = movable;
+      leaving =
+          readying_spares_leaving sees.scene.layout is_held frame in_order
+            (staged is_filling).is_ready (staged is_filling).is_filling sees.scene.leaving
+            (λ page outside. change.pages page ∙ rw outside refl) no_fewer fixes files;
+      keeps_memory = record {
+        same_bytes = λ _ _. refl;
+        same_frames = λ _ _ _. refl;
+        new_pages = λ _ off on. absurd (false≢true (sym off ∙ on));
+        aside = aside;
+        less_stable = λ _ _ it. it;
+      };
+      keeps_stable = λ _ _ _ it. it;
+      keeps_holders = λ page _ differ is_held.
+          let outside : PageRange.contains part page ≡ false =
+            grind_qf only (differ, is_held, sees.knows.reserved.1 page) in
+          record {
+            same_holder = refl;
+            same_stage = (rw outside refl, rw outside refl);
+            same_frame = refl;
+            same_bytes = λ _ _. refl;
+          };
+      same_opened = refl;
+    }
+
+    is_restaged : (is_filling : Bool) (mm : MmState)
+        → Rewrites part
+            (λ page. some (mappingOf readWrite (now.reserved.frame_of page) PageState.normal))
+            (layout_of now.kernel)
+            (layout_with now.kernel.vdsoMap mm)
+        → rest_of mm ≡ rest_of now.kernel.mm
+        → mm.allocHistory ≡ now.kernel.allocHistory
+        → Repages slot now
+            (layout_with now.kernel.vdsoMap mm)
+            (staged is_filling)
+            now.process.mapped now.process.leaving now.process.filed now.process.stable
+            now.process.memory.ram now.process.has_stack now.process.main_stack
+            (growth_of mm)
+        → Becomes slot holds_it now
+            (record now.kernel { mm = mm })
+            now.events
+            (during
+              (asking [])
+              asked_duty
+              (holding_at part frame true is_filling bytes opening)
+              is_drained has_stored).local
+    is_restaged is_filling mm change same_rest same_history repages =
+        changes_hidden holds_it sees mm (record (no_change now) { reserved = staged is_filling })
+          holds_it.local.task (holding_at part frame true is_filling bytes opening)
+          (λ page was. inl (grind_qf only was)) stays (same_tasks holds_it sees) sees.knows.task
+          (refl, refl, refl)
+          (opens_only_part setup.loading change
+            (λ page _. fresh_is_not_read_only (now.reserved.frame_of page) PageState.normal)
+            λ address inside.
+              (grind_qf only (sees.scene.layout.present address, is_held (address / 4096) inside),
+                grind_qf only (inside, sees.knows.reserved.1 (address / 4096) inside)))
+          (λ _ _ it. it) same_rest repages (sees.knows.reserved.0,
+            λ page inside.
+              let (holds, (_, _, places, written)) = sees.knows.reserved.1 page inside in
+              (holds, (rw inside refl, rw inside refl, places, written)))
+          (rw same_history sees.scene.ledger)
+
+  mod _ {part : PageRange} {frame : ℕ} {bytes : ℕ → ℕ} {opening : Opening}
+      {is_drained has_stored : Bool} {now : Scene setup} where
+    -- Linux has the pages, but the process doesn't have them yet.
+    pub readies :
+        (sees : Sees slot
+          (during
+            (asking [])
+            asked_duty
+            (holding_at part frame false false bytes opening)
+            is_drained has_stored).local
+          now)
+        → Becomes slot
+            (during
+              (asking [])
+              asked_duty
+              (holding_at part frame false false bytes opening)
+              is_drained has_stored)
+            now
+            (record now.kernel {
+              mm = setPageState part [ PageState.inTransition ] PageState.normal now.kernel.mm;
+            })
+            now.events
+            (during
+              (asking [])
+              asked_duty
+              (holding_at part frame true true bytes opening)
+              is_drained has_stored).local
+    readies sees =
+        let mm = setPageState part [ PageState.inTransition ] PageState.normal now.kernel.mm in
+        let fields : (rest_of mm ≡ rest_of now.kernel.mm)
+            × (mm.nextFrame ≡ now.kernel.nextFrame)
+            × (mm.allocHistory ≡ now.kernel.allocHistory)
+            × (mm.immovable ≡ now.kernel.immovable)
+            × (mm.initialFrames ∷ mm.stack.frames
+                ≡ now.kernel.initialFrames ∷ now.kernel.stack.frames)
+            × (mm.files ≡ now.kernel.files) =
+          unfold page_updates in (refl, refl, refl, refl, refl, refl) in
+        let was = λ (page : ℕ) (inside : PageRange.contains part page ≡ true).
+          (sees.knows.reserved.1 page inside).1 in
+        let change =
+          becomes_as
+            (λ page inside.
+              ap (with_state [ PageState.inTransition ] PageState.normal)
+                (entry_of {has_stored = has_stored} sees page inside)
+              ∙ (changes_state (now.reserved.frame_of page)).1)
+            (state_rewrites now.kernel.vdsoMap part [ PageState.inTransition ] PageState.normal
+              now.kernel.mm) in
+        is_restaged sees true mm change fields.0 fields.2 (
+          restages {has_stored = has_stored} sees true mm change (omega fields.1)
+            (staged_are_movable sees.scene.layout (is_held {has_stored = has_stored} sees) frame
+              (in_order {has_stored = has_stored} sees) (loose_is_mapped now) sees.scene.movable
+              (fields.3, fields.4) (omega fields.1) true
+              (λ page both. (was page (grind_qf only both)).0) fields.5)
+            (λ at _.
+              ap (λ (ranges : List PageRange). List.any ranges λ range. PageRange.contains range at)
+                fields.3)
+            (λ one listed. inl (subst (λ files. one ∈ files) fields.5 listed))
+            (record {
+              was_spare = λ _ spare. (refl, inl (grind_qf only spare));
+              still_filled = λ _. inr λ _ found. grind_qf only found;
+              was_filled = λ place _ found.
+                  let page = now.reserved.page_of (place / 4096) in
+                  (refl,
+                    by_cases (PageRange.contains part page)
+                      (λ inside.
+                        inr (grind_qf only (found, inside, was page inside, is_held sees page)))
+                      λ outside. inl (grind_qf only (found, outside)));
+            }))
+
+    -- Linux notes that the pages have a file's frames, so it won't move them.
+    backs :
+        (sees : Sees slot
+          (during
+            (asking [])
+            asked_duty
+            (holding_at part frame true true bytes opening)
+            is_drained has_stored).local
+          now)
+        → 0 < part.count
+        → Becomes slot
+            (during
+              (asking [])
+              asked_duty
+              (holding_at part frame true true bytes opening)
+              is_drained has_stored)
+            now
+            (record now.kernel { mm = markFileBacked part now.kernel.mm })
+            now.events
+            (during
+              (asking [])
+              asked_duty
+              (holding_at part frame true true bytes opening)
+              is_drained has_stored).local
+    backs sees has_pages =
+        let mm = markFileBacked part now.kernel.mm in
+        let fields = mark_fixes part now.kernel.mm in
+        let held = is_held {has_stored = has_stored} sees in
+        let order = in_order {has_stored = has_stored} sees in
+        let entry = entry_of {has_stored = has_stored} sees in
+        let was = λ (page : ℕ) (inside : PageRange.contains part page ≡ true).
+          (sees.knows.reserved.1 page inside).1 in
+        let same_stage : staged {has_stored = has_stored} sees true ≡ now.reserved = λ i.
+          record now.reserved {
+            is_ready = λ page.
+                (by_cases
+                    {A = PageRange.contains part page || now.reserved.is_ready page
+                      ≡ now.reserved.is_ready page}
+                    (PageRange.contains part page) (λ inside. rw (inside, (was page inside).0) refl)
+                    λ outside. rw outside refl)
+                  i;
+            is_filling = λ page.
+                (by_cases
+                    {A = cond (PageRange.contains part page) true (now.reserved.is_filling page)
+                      ≡ now.reserved.is_filling page}
+                    (PageRange.contains part page) (λ inside. rw (inside, (was page inside).1) refl)
+                    λ outside. rw outside refl)
+                  i;
+          } in
+        let more : mm.immovable ≡ record { first = frame; count = part.count }
+              ∷ now.kernel.immovable =
+          fields.3
+          ∙ ap (λ (it : ℕ). record { first = it; count = part.count } ∷ now.kernel.immovable)
+              (starts_at {has_stored = has_stored} sees has_pages) in
+        let change = becomes_as entry (mark_rewrites now.kernel.vdsoMap part now.kernel.mm) in
+        is_restaged {has_stored = has_stored} sees true mm change fields.0 fields.2 (
+          restages {has_stored = has_stored} sees true mm change (omega fields.1)
+            (subst
+              (λ reserved.
+                AreMovable (layout_with now.kernel.vdsoMap mm) reserved (loose_in now)
+                  now.process.has_stack now.process.main_stack)
+              (sym same_stage)
+              (filled_are_movable sees.scene.layout held frame order (loose_is_mapped now)
+                sees.scene.movable (λ page inside. (was page inside).0) (more, fields.4, fields.5)
+                (omega fields.1)))
+            (λ at outside.
+              ap (λ (ranges : List PageRange). List.any ranges λ range. PageRange.contains range at)
+                more
+              ∙ rw outside refl)
+            (λ one listed. inl (subst (λ files. one ∈ files) fields.5 listed))
+            (subst
+              (λ reserved.
+                KeepsHidden (IsEmptied now.seats now.process.memory)
+                  (pages_of setup.loading now.reserved now.process.mapped).aside
+                  (pages_of setup.loading reserved now.process.mapped).aside)
+              (sym same_stage) (stays_hidden _)))
+
+  -- Linux knows that the pages show the file, and no store to them waits any more.
+  settles :
+      {one : FileMap} {bytes : ℕ → ℕ} {opening : Opening} {has_stored : Bool} {now : Scene setup}
+      (sees : Sees slot
+        (during
+          (asking [])
+          asked_duty
+          (holding_at one.pages one.frame true true bytes opening)
+          true has_stored).local
+        now)
+      → 0 < one.pages.count
+      → (one.shared ≡ false) × (one.neverWritable ≡ false)
+      → Becomes slot
+          (during
+            (asking [])
+            asked_duty
+            (holding_at one.pages one.frame true true bytes opening)
+            true has_stored)
+          now
+          (record now.kernel { mm = showing one now.kernel.mm })
+          now.events
+          (during
+            (asking [])
+            asked_duty
+            (holding_at one.pages one.frame true false bytes opening)
+            true has_stored).local
+  settles {one} {has_stored} {now} sees has_pages is_private =
+      let part = one.pages in
+      let mm = showing one now.kernel.mm in
+      let fields = showing_fixes one now.kernel.mm is_private.0 in
+      let held = is_held {has_stored = has_stored} sees in
+      let order = in_order {has_stored = has_stored} sees in
+      let was = λ (page : ℕ) (inside : PageRange.contains part page ≡ true).
+        (sees.knows.reserved.1 page inside).1 in
+      let change =
+        showing_rewrites one now.kernel.mm is_private.0 now.kernel.vdsoMap now.reserved.frame_of
+          (entry_of {has_stored = has_stored} sees) in
+      let emptied : IsEmptied now.seats now.process.memory slot =
+        (id, sees.knows.seat, sees.knows.drained refl) in
+      is_restaged {has_stored = has_stored} sees false mm change fields.0 fields.2 (
+        restages {has_stored = has_stored} sees false mm change (omega fields.1)
+          (file_is_movable sees.scene.layout held one.frame order (loose_is_mapped now)
+            sees.scene.movable (fields.3, fields.4) (omega fields.1) one
+            (fields.5, refl, refl, is_private.0, is_private.1) has_pages
+            (has_stack {has_stored = has_stored} sees))
+          (λ at _.
+            ap (λ (ranges : List PageRange). List.any ranges λ range. PageRange.contains range at)
+              fields.3)
+          (λ each listed. elim (is_first_or_later (subst (λ files. each ∈ files) fields.5 listed)) [
+            | inl same ↦ inr (ap FileMap.frames same)
+            | inr before ↦ inl before
+          ])
+          (record {
+            was_spare = λ place spare.
+                let page = now.reserved.page_of (place / 4096) in
+                (refl,
+                  by_cases (PageRange.contains part page)
+                    (λ inside.
+                      by_cases (ltb (place / 4096) now.reserved.first_spare)
+                        (λ early. inr (slot,
+                          grind_qf only (spare, early, inside, was page inside,
+                            sees.knows.reserved.1 page inside),
+                          emptied))
+                        λ late. inl (grind_qf only late))
+                    λ outside. inl (grind_qf only (spare, outside)));
+            still_filled = λ other.
+                by_cases (eqb other slot)
+                  (λ own. inl (
+                    subst (IsEmptied now.seats now.process.memory) (sym (grind_qf only own))
+                      emptied))
+                  λ differs. inr λ frame found.
+                    grind_qf only
+                      (found, differs, sees.knows.reserved.1 (now.reserved.page_of frame));
+            was_filled = λ place _ found. (refl, inl (grind_qf only found));
+          }))
+
+  -- The process gets the pages, with the file's bytes in them.
+  mod _ {part : PageRange} {frame : ℕ} {bytes : ℕ → ℕ} {read : List ℕ} {has_stored : Bool}
+      {now : Scene setup}
+      (sees : Sees slot
+        (during
+          (asking [])
+          asked_duty
+          (holding_at part frame true false bytes (record the_opening { read = some read }))
+          true has_stored).local
+        now)
+      (is_count : part.count ≡ pagesFor (toNat size))
+      (in_bounds : 0 < part.first × part.first + part.count < 2 ^ 35)
+      (is_small : (address : ℕ) → bytes address < 256)
+      (are_shown : bytes_in bytes (part.first * 4096) (toNat size)
+        ≡ with_zeros (toNat size) read) where
+    abbrev shown_before : Stay setup
+    shown_before =
+        during (asking []) asked_duty
+          (holding_at part frame true false bytes (record the_opening { read = some read })) true
+          has_stored
+
+    abbrev start : ℕ
+    start = part.first * 4096
+
+    abbrev content : List ℕ
+    content = with_zeros (toNat size) read
+
+    is_long : length content ≡ toNat size
+    is_long = ap length (sym are_shown) ∙ length_of_bytes_in bytes start (toNat size)
+
+    abbrev in_file : (address : ℕ) → Bool
+    in_file = in_range (whole_pages (range start (length content)))
+
+    in_part : (address : ℕ) → in_file address ≡ PageRange.contains part (address / 4096)
+    in_part address =
+        page_span part start (length content) address refl (is_count ∙ ap pagesFor (sym is_long))
+
+    abbrev is_mapping : Exchange
+    is_mapping = record {
+      request = the_opening.request;
+      received = [ content ];
+      result = pos start;
+    }
+
+    holds_page :
+        (page : ℕ) → PageRange.contains part page ≡ true → is_some (now.reserved.holder page) ≡ true
+    holds_page = is_held {has_stored = has_stored} sees
+
+    same_layout :
+        Rewrites part
+          (λ page. some (mappingOf readWrite (now.reserved.frame_of page) PageState.normal))
+          (layout_of now.kernel)
+          (layout_of now.kernel)
+    same_layout =
+        becomes_as (entry_of {has_stored = has_stored} sees)
+          (record { same_vdso = refl; pages = λ page. grind_qf; exact = λ _ _. refl })
+
+    is_absent : (address : ℕ)
+        → in_file address ≡ true
+        → setup.loading.is_loaded address || now.process.mapped address ≡ false
+    is_absent =
+        was_absent sees.scene.layout same_layout omega in_file in_part holds_page λ _ _. refl
+
+    isnt_leaving : (address : ℕ) → now.process.leaving address ≡ true → in_file address ≡ false
+    isnt_leaving address left =
+        grind_qf only
+          ((sees.scene.leaving.each address left).1, in_part address, holds_page (address / 4096))
+
+    gives_pages :
+        Repages slot now
+          (layout_of now.kernel)
+          (with_released now.reserved part)
+          (λ address. in_file address || now.process.mapped address)
+          now.process.leaving
+          (λ address. in_file address || now.process.filed address)
+          now.process.stable
+          (with_bytes (whole_pages (range start (length content))) bytes now.process.memory.ram)
+          now.process.has_stack now.process.main_stack
+          (growth_of now.kernel.mm)
+    gives_pages =
+        let nothing_new = fixes_none (refl, refl, refl) omega in
+        record {
+          is_layout =
+              after_promising sees.scene.layout same_layout omega in_file in_part holds_page
+                (λ _ _. refl) (has_stack {has_stored = has_stored} sees);
+          movable =
+              still_movable sees.scene.layout (loose_is_mapped now) sees.scene.movable
+                (with_released now.reserved part).holder _ nothing_new
+                (λ _ found. grind_qf only found) λ _ held. grind_qf only held;
+          leaving =
+              still_leaving _ _ _ sees.scene.leaving nothing_new
+                (λ address left.
+                  let outside = isnt_leaving address left in
+                  (left, refl, λ found. grind_qf only (found, outside), λ held. grind_qf only held))
+                λ _ held. inl (grind_qf only held, refl);
+          keeps_memory = record {
+            same_bytes = λ address found. grind_qf only (found, is_absent address);
+            same_frames = λ _ _ _. refl;
+            new_pages = λ address off on.
+                let page = address / 4096 in
+                let inside : in_file address ≡ true = grind_qf only (off, on) in
+                let (holds, (_, unfilled, _, written)) =
+                  sees.knows.reserved.1 page (sym (in_part address) ∙ inside) in
+                let placed = (sees.scene.layout.held page (ap is_some holds)).0 in
+                (grind_qf only (holds, unfilled, placed), rw inside (sym (written address refl)));
+            aside = record {
+              was_spare = λ _ spare. (refl, inl (grind_qf only spare));
+              still_filled = λ _. inr λ frame found.
+                  grind_qf only (found, sees.knows.reserved.1 (now.reserved.page_of frame));
+              was_filled = λ _ _ found. (refl, inl (grind_qf only found));
+            };
+            less_stable = λ _ _ it. it;
+          };
+          keeps_stable = λ _ _ _ found. grind_qf only found;
+          keeps_holders = λ page _ differ is_held.
+              let kept = keeps_page now.reserved page in
+              record {
+                same_holder = grind_qf only (differ, is_held, sees.knows.reserved.1 page);
+                same_stage = kept.same_stage;
+                same_frame = kept.same_frame;
+                same_bytes = kept.same_bytes;
+              };
+          same_opened = refl;
+        }
+
+    abbrev has_mapped : (number : ℕ) → LinuxEvent
+    has_mapped number = notice slot (mapped (some (number, PageRange.address part)))
+
+    is_shown : (number : ℕ)
+        → show_event (shown_by now) (has_mapped number) ≡ record {
+          trace = now.process.trace ++ [ replied slot is_mapping ];
+          opened = now.reserved.opened;
+        }
+    is_shown _ = λ i. record {
+      trace =
+          (ap
+                (λ asked.
+                  add_mapped now.process.trace slot asked (some (toNat (PageRange.address part))))
+                (sees.knows.reserved.0 _ refl)
+              ∙ ap
+                  (λ result.
+                    now.process.trace
+                    ++ [ replied slot (record {
+                      request = the_opening.request;
+                      received = [ content ];
+                      result = result;
+                    }) ])
+                  (address_is_result part (omega in_bounds.1)))
+            i;
+      opened = now.reserved.opened;
+    }
+
+    shows : (number : ℕ)
+        → Becomes slot shown_before now now.kernel
+            (now.events ++ [ has_mapped number ])
+            (during (answered (pos start)) clear none true has_stored).local
+    shows number =
+        let task = (during (answered (pos start)) clear none true has_stored).local.task in
+        let own_seat = sees.scene.seating.own_seat slot id sees.knows.seat in
+        let ends_low : end_of (whole_pages (range start (length content))) + 4096 ≤ 2 ^ 47 =
+          unfold pagesFor in omega (in_bounds.1, is_count, is_long) in
+        changes_call shown_before sees now.kernel.mm
+          (record (no_change now) {
+            tasks = assigned now.process.tasks id task;
+            mapped = λ address. in_file address || now.process.mapped address;
+            filed = λ address. in_file address || now.process.filed address;
+            ram =
+                with_bytes (whole_pages (range start (length content))) bytes
+                  now.process.memory.ram;
+            reserved = with_released now.reserved part;
+          })
+          task none now.reserved.opened (now.process.trace ++ [ replied slot is_mapping ])
+          (now.events ++ [ has_mapped number ]) clear
+          (all_snoc is_ordinary now.events (has_mapped number) sees.scene.ordinary refl)
+          (sym (is_shown number) ∙ trace_snoc now.events (has_mapped number) sees.scene.trace)
+          (λ _ _. refl)
+          (counts_reply {setup = setup} slot now.kernel.current is_mapping
+            (names_none [ content ] (pos start)) (waits_if {has_stored = has_stored} sees))
+          (λ page was.
+            by_cases (PageRange.contains part page)
+              (λ inside. inr λ address at.
+                rw is_file.has_size
+                  (rw is_long at (in_part address) ∙ ap (PageRange.contains part) at ∙ inside))
+              λ outside. inl (grind_qf only (was, outside)))
+          (subst
+            (λ (at : ℕ).
+              ProcessSteps (host_of setup) now.process [ other_step ] (record now.process {
+                tasks = assigned now.process.tasks id task;
+                mapped = λ address. in_file address || now.process.mapped address;
+                filed = λ address. in_file address || now.process.filed address;
+                memory.ram =
+                    with_bytes (whole_pages (range start (length content))) bytes
+                      now.process.memory.ram;
+                trace = now.process.trace ++ [ replied at is_mapping ];
+              }))
+            (sym own_seat)
+            (then_steps id sees.scene.is_running
+              (by_kernel (own_task sees refl) (
+                maps_file is_file.row content start bytes is_mapping
+                  (λ i. record {
+                    request = sym is_file.asks i;
+                    received = [ content ];
+                    result = pos start;
+                  })
+                  (is_file.has_size ∙ ap some (sym is_long))
+                  (omega only (is_file.has_bytes, is_long)) is_file.is_listed
+                  (is_file.may_map now.process.trace content start is_long
+                    (ap (all λ n. ltb n 256) (sym are_shown)
+                      ∙ bytes_in_are_small bytes is_small start (toNat size))
+                    omega (omega in_bounds.0) unfold pagesFor in omega (in_bounds.1, is_count))
+                  (grind_qf only in_bounds.1) is_small
+                  (ap (bytes_in bytes start) is_long ∙ are_shown) (sees.knows.drained refl) omega
+                  (omega in_bounds.0) ends_low
+                  λ address inside.
+                    grind_qf only (inside, is_absent address, isnt_leaving address)))
+              stays))
+          (new_task shown_before sees task refl refl refl refl)
+          (inl (assigned_own now.process.tasks id task))
+          (let (no_sent, no_filled, no_lent) = is_file.uses_nothing in
+            rw (no_sent, no_filled, no_lent) (refl, refl, refl))
+          (λ _ _ _ found. inl found) (λ _ _ never. absurd (false≢true never)) refl gives_pages tt
+          (accounts_log sees.scene.ledger (has_mapped number) refl)
+
+  mod _ (source : U64) (part : PageRange) (frame : ℕ) where
+    -- The pages hold what the call has read so far.
+    abbrev pub reading :
+        (ℕ → ℕ) → (read : Option (List ℕ)) (is_drained has_stored : Bool) → Stay setup
+    reading bytes read =
+        during (asking []) asked_duty
+          (holding_at part frame true true bytes (record the_opening { read = read }))
+
+    abbrev pub Fails : ℕ → Stay setup → Type 0
+    Fails code = HasResult slot registers (transfers wants) (negErrno code)
+
+    mod _ {bytes : ℕ → ℕ} {read : Option (List ℕ)} {is_drained has_stored : Bool} where
+      fills_all : (size : ℕ) → (List.length (replicate {A = Byte} size (0 # 8)) ≤ᵇ size) ≡ true
+      unfolding replicate
+      fills_all zero = refl
+      fills_all (suc size) = grind_qf only (fills_all size)
+
+      -- The trace doesn't show it if Linux stops a thread that reads.
+      stops : {Returns : U64 → Stay setup → Type 0}
+          → Wp slot Returns Fails
+              (do notify (mapped none); fail EINTR)
+              (record (reading bytes (some (get_or read [])) is_drained has_stored) {
+                local.mood = dying;
+              })
+      unfolding notify
+      stops = wp_bind _ _ (
+          wp_request (KernelReq.notify (mapped none)) λ now sees. (_,
+            logs sees (Interface.notice slot (mapped none)) refl
+              (λ i. record {
+                trace =
+                    sym
+                      (ap (λ asked. add_mapped now.process.trace slot asked none)
+                        (sees.knows.reserved.0 _ refl))
+                      i;
+                opened = now.reserved.opened;
+              })
+              refl,
+            wp_fail _ (refl, inl refl)))
+
+      mod _ {Returns : U64 → Stay setup → Type 0} (offset at : U64) (left : ℕ) where
+        reads_chunk :
+            toNat at ≡ part.first * 4096 + length (get_or read [])
+            → length (get_or read []) + left ≤ part.count * 4096
+            → ((more : List Byte)
+                → List.length more ≤ left
+                → (more ≡ [] → left < 4096)
+                → Returns (ofNat 64 (List.length more)) (
+                    reading
+                      (filled_with [ range (toNat at) (List.length more) ] [ numbers more ] bytes)
+                      (some (get_or read [] ++ numbers more))
+                      false true))
+            → Wp slot Returns Fails
+                (readChunk source offset at left)
+                (reading bytes read is_drained has_stored)
+        unfolding Feels readChunk askWorld X86User.Machine.KernelOps.store
+            X86User.Machine.KernelOps.admitIf
+        reads_chunk places fits next = wp_bind _ _ (
+            wp_bind _ _ (
+              wp_request (KernelReq.send (readMapping source offset left) λ x. x) λ now sees. (_,
+                hears sees (Interface.request slot (readMapping source offset left))
+                  (record the_opening { read = some (get_or read []) }) refl refl
+                  λ i. record {
+                    trace = now.process.trace;
+                    opened = with_opening now.reserved.opened slot (
+                        (ap (λ asked. reads asked []) (sees.knows.reserved.0 _ refl)
+                            ∙ ap (λ list. some (record the_opening { read = some list }))
+                                (append-nil _))
+                          i);
+                  },
+                wp_await _ _ _ (λ _. rw (fills_all left) refl,
+                  λ now sees. (is_alive now.kernel.groupExit,
+                    λ over. (_,
+                      learns _ sees dying (sym (some_is_some now.kernel.groupExit) ∙ over), stops),
+                    λ more is_short given. (_,
+                      hears sees (Interface.reply slot (readMapping source offset left) more)
+                        (record the_opening { read = some (get_or read [] ++ numbers more) }) refl
+                        refl
+                        λ i. record {
+                          trace = now.process.trace;
+                          opened =
+                              with_opening now.reserved.opened slot
+                                (ap (λ asked. reads asked more) (sees.knows.reserved.0 _ refl) i);
+                        },
+                      wp_bind _ _ (
+                        wp_request (KernelReq.store at more) (
+                          inr (record {
+                            pages = part;
+                            filling = record {
+                              frame = frame;
+                              is_ready = true;
+                              is_buffered = true;
+                              bytes = bytes;
+                            };
+                            opening = some _;
+                            is_held = refl;
+                            no_pins = refl;
+                            is_asking = refl;
+                            inside = λ place found.
+                                grind_qf only
+                                  (found, places, fits, is_short, contains_is part (place / 4096));
+                            next = wp_pure (next more (grind_qf only is_short) given);
+                          })))))))))
+
+    -- What is there once the call has read enough: less than a page is missing, and that is past the
+    -- end of the file.
+    abbrev HasReadAll : (stop : U64) (bytes : ℕ → ℕ) (read : List ℕ) → Type 0
+    HasReadAll stop bytes read =
+        (toNat stop ≡ part.first * 4096 + length read)
+        × (length read ≤ part.count * 4096)
+        × (part.count * 4096 < length read + 4096)
+        × HoldsRead bytes (part.first * 4096) read
+
+    is_empty : (bytes : List Byte) → List.length bytes ≡ 0 → bytes ≡ []
+    is_empty [] _ = refl
+    is_empty (_ ∷ _) never = absurd omega
+
+    branches :
+        {A : Type 0} {Returns : A → Stay setup → Type 0} {Fails : ℕ → Stay setup → Type 0}
+        {stay : Stay setup} (test : Bool) (yes no : M A)
+        → (test ≡ true → Wp slot Returns Fails yes stay)
+        → (test ≡ false → Wp slot Returns Fails no stay)
+        → Wp slot Returns Fails (elim test [ true ↦ yes | false ↦ no ]) stay
+    branches true _ _ h _ = h refl
+    branches false _ _ _ h = h refl
+
+    reads_file : {Returns : U64 → Stay setup → Type 0}
+        → part.first + part.count < 2 ^ 35
+        → ((stop : U64) (bytes : ℕ → ℕ) (read : List ℕ) (is_drained has_stored : Bool)
+            → HasReadAll stop bytes read
+            → Returns stop (reading bytes (some read) is_drained has_stored))
+        → (chunks left : ℕ) (offset at : U64) (bytes : ℕ → ℕ) (read : Option (List ℕ))
+          (is_drained has_stored : Bool)
+        → toNat at ≡ part.first * 4096 + length (get_or read [])
+        → length (get_or read []) + left ≡ part.count * 4096
+        → left ≤ chunks
+        → (chunks ≡ 0 → read ≡ some (get_or read []))
+        → HoldsRead bytes (part.first * 4096) (get_or read [])
+        → Wp slot Returns Fails
+            (readFile source offset at left chunks)
+            (reading bytes read is_drained has_stored)
+    unfolding readFile
+    reads_file {Returns} _ next zero left _ at bytes read is_drained has_stored places fits short
+          has_read holds =
+        wp_pure (
+          subst (λ it. Returns at (reading bytes it is_drained has_stored)) (sym (has_read refl))
+            (next at bytes (get_or read []) is_drained has_stored
+              (places, omega (fits, short), omega (fits, short), holds)))
+    reads_file is_low next (suc chunks) left offset at bytes read is_drained has_stored places fits
+          short _ holds =
+        wp_bind _ _ (
+          reads_chunk offset at left places (omega fits) λ more is_short given.
+            let got = get_or read [] in
+            let now_read = got ++ numbers more in
+            let count = ofNat 64 (List.length more) in
+            let is_count : toNat count ≡ List.length more =
+              BitVec.toNat_ofNat 64 (List.length more) ∙ omega (is_short, fits, is_low) in
+            let longer : length now_read ≡ length got + List.length more =
+              length-append got (numbers more)
+              ∙ ap (λ n. length got + n) (length_of_numbers more) in
+            let later : toNat (BitVec.add at count) ≡ part.first * 4096 + length now_read =
+              offset_address at (List.length more) (omega (places, is_short, fits, is_low))
+              ∙ omega (places, longer) in
+            let held : HoldsRead _ (part.first * 4096) now_read =
+              subst
+                (λ start.
+                  HoldsRead (filled_with [ range start (List.length more) ] [ numbers more ] bytes)
+                    (part.first * 4096) now_read)
+                (sym places) (reads_more bytes (part.first * 4096) got more holds) in
+            let is_last : List.length more ≡ 0 → left < 4096 = λ none. given (is_empty more none) in
+            branches _ _ _
+              (λ over. wp_pure (
+                next _ _ now_read false true (later, omega (longer, is_short, fits),
+                  grind_qf only
+                    (over, is_count, BitVec.toNat_ofNat 64 0, longer, fits, is_last, is_short),
+                  held)))
+              λ goes_on.
+                reads_file is_low next chunks (left - toNat count) (BitVec.add offset count)
+                  (BitVec.add at count) _ (some now_read) false true later
+                  (omega (longer, is_short, fits, is_count))
+                  (grind_qf only (goes_on, is_count, BitVec.toNat_ofNat 64 0, short)) (λ _. refl)
+                  held)
+
+    is_read_write : 3 # 64 ≡ readWrite
+    unfolding readWrite x86_user-specs-Proofs-Unfold-all
+    is_read_write = refl
+
+    may_write : ! has (3 # 64) PROT_WRITE ≡ false
+    unfolding x86_user-specs-Proofs-Unfold-all
+    may_write = refl
+
+    cannot_run : has (3 # 64) PROT_EXEC ≡ false
+    unfolding x86_user-specs-Proofs-Unfold-all
+    cannot_run = refl
+
+    -- The record that Linux makes of the mapping.
+    abbrev made_from : MmState → FileMap
+    made_from mm = record {
+      number = mm.nextMapping;
+      file = source;
+      pages = part;
+      offset = pageOf (0 # 64);
+      frame = frame;
+      shared = false;
+      segment = false;
+      neverWritable = ! has (3 # 64) PROT_WRITE;
+    }
+
+    still_filled :
+        {bytes : ℕ → ℕ} {opening : Opening} {is_drained has_stored : Bool} {now : Scene setup}
+        (sees : Sees slot
+          (during
+            (asking [])
+            asked_duty
+            (holding_at part frame true true bytes opening)
+            is_drained has_stored).local
+          now)
+        → MmState-stillFilled now.kernel.mm (made_from now.kernel.mm) ≡ true
+    unfolding MmState-stillFilled mappingOf
+    still_filled {has_stored} sees = all_of_forall _ _ λ k listed.
+        let below : k < part.count = omega (mem_range' 0 part.count listed) in
+        let inside : PageRange.contains part (part.first + k) ≡ true =
+          grind_qf only (contains_is part (part.first + k), below) in
+        rw (entry_of {has_stored = has_stored} sees (part.first + k) inside)
+          (grind_qf only (in_order {has_stored = has_stored} sees (part.first + k) inside))
+
+    notes_file :
+        {bytes : ℕ → ℕ} {opening : Opening} {is_drained has_stored : Bool} {now : Scene setup}
+        (sees : Sees slot
+          (during
+            (asking [])
+            asked_duty
+            (holding_at part frame true true bytes opening)
+            is_drained has_stored).local
+          now)
+        (first : ℕ)
+        → PageRange.stop part ≤ first
+        → (if MmState-stillFilled now.kernel.mm (made_from now.kernel.mm)
+            then invalidatePrivateMaps (
+                onMm
+                  (λ x.
+                    setPageState
+                      (PageRange.span first (PageRange.stop part))
+                      [ PageState.normal ]
+                      PageState.pastEnd
+                      (setProt part (3 # 64) (addFileMap (made_from x) x)))
+                  now.kernel)
+            else now.kernel)
+          ≡ record now.kernel { mm = showing (made_from now.kernel.mm) now.kernel.mm }
+    unfolding onMm
+    notes_file {has_stored} {now} sees first over =
+        let one = made_from now.kernel.mm in
+        let kernel = record now.kernel { mm = showing one now.kernel.mm } in
+        let is_none : PageRange.stop part - first ≡ 0 = omega in
+        rw (still_filled {has_stored = has_stored} sees, is_none,
+            none_past first (setProt part (3 # 64) (addFileMap one now.kernel.mm)))
+          (subst
+            (λ rights.
+              invalidatePrivateMaps
+                (record now.kernel { mm = setProt part rights (addFileMap one now.kernel.mm) })
+              ≡ kernel)
+            (sym is_read_write)
+            (none_is_lost kernel sees.scene.plain.1 λ it listed.
+              elim (is_first_or_later
+                (subst (λ files. it ∈ files) (showing_fixes one now.kernel.mm refl).5 listed)) [
+                  | inl same ↦ ap (λ (it : FileMap). it.shared) same
+                  | inr before ↦ (sees.scene.movable.files it before).is_private.0
+                ]))
+
+    pub populates : {Returns : Unit {0} → Stay setup → Type 0}
+        → part.count ≡ pagesFor (toNat size)
+        → 0 < part.first × part.first + part.count < 2 ^ 35
+        → 0 < part.count
+        → Returns tt (during (answered (pos (part.first * 4096))) clear none true true)
+        → Wp slot Returns Fails
+            (populateFromFile
+              (PageRange.address part)
+              size
+              (3 # 64)
+              source
+              (0 # 64)
+              false false false)
+            (reading (λ _. 0) none false true)
+    unfolding populateFromFile getModifyMm X86User.Machine.KernelOps.store notify onMm
+    populates {Returns} is_count (is_placed, is_low) has_pages next =
+        let at = PageRange.address part in
+        let places : toNat at ≡ part.first * 4096 =
+          unfold PageRange.address in BitVec.toNat_ofNat 64 (part.first * 4096) ∙ omega is_low in
+        let the_page : toNat at / 4096 ≡ part.first = omega places in
+        let is_part : PageRange.of at size ≡ part =
+          unfold PageRange.of in λ i. record { first = the_page i; count = sym is_count i } in
+        rw is_part (
+          wp_bind _ _ (
+            wp_bind _ _ (
+              wp_get_modify _ λ now sees. (_, backs sees has_pages,
+                wp_pure (
+                  rw (starts_at {has_stored = true} sees has_pages) (
+                    wp_bind _ _ (
+                      reads_file is_low
+                        (λ stop bytes read is_drained has_stored has_read.
+                          let (stops_at, short, enough, holds) = has_read in
+                          let count = pagesFor (toNat stop) * 4096 - toNat stop in
+                          let is_whole : pagesFor (toNat stop) ≡ part.first + part.count =
+                            unfold pagesFor in omega (stops_at, short, enough) in
+                          let written =
+                            filled_with [ range (toNat stop) (List.length (zero_bytes count)) ]
+                              [ numbers (zero_bytes count) ] bytes in
+                          let (small, shown) =
+                            subst
+                              (λ after.
+                                let new =
+                                  filled_with [ range after (List.length (zero_bytes count)) ]
+                                    [ numbers (zero_bytes count) ] bytes in
+                                ((address : ℕ) → new address < 256)
+                                × (bytes_in new (part.first * 4096) (toNat size)
+                                    ≡ with_zeros (toNat size) read))
+                              (sym stops_at)
+                              (ends_file bytes (part.first * 4096) (toNat size) read count holds
+                                unfold pagesFor in omega (stops_at, short, enough, is_count)) in
+                          wp_bind _ _ (
+                            wp_request (KernelReq.store stop (zero_bytes count)) (
+                              inr (record {
+                                pages = part;
+                                filling = record {
+                                  frame = frame;
+                                  is_ready = true;
+                                  is_buffered = true;
+                                  bytes = bytes;
+                                };
+                                opening = some _;
+                                is_held = refl;
+                                no_pins = refl;
+                                is_asking = refl;
+                                inside = λ place found. grind_qf only (found, stops_at,
+                                    length_of_zeros count, is_whole, short,
+                                    contains_is part (place / 4096));
+                                next = wp_bind _ _ (
+                                    wp_request (KernelReq.flushCode State-cannotRun) (
+                                      wp_bind _ _ (
+                                        wp_get_modify _ λ old sees. (_,
+                                          subst
+                                            (λ kernel.
+                                              Becomes slot (reading written (some read) true true)
+                                                old kernel old.events
+                                                (during (asking []) asked_duty
+                                                  (holding_at part frame true false written
+                                                    (record the_opening { read = some read }))
+                                                  true true).local)
+                                            (sym (
+                                              notes_file {has_stored = true} sees
+                                                (pagesFor (toNat stop)) omega))
+                                            (settles {one = made_from old.kernel.mm} sees has_pages
+                                              (refl, may_write)),
+                                          wp_bind _ _ (
+                                            wp_demand _
+                                              (rw
+                                                (still_filled {has_stored = true} sees, cannot_run)
+                                                refl)
+                                              (wp_request (KernelReq.notify _) λ now sees. (_,
+                                                shows {has_stored = true} sees is_count
+                                                  (is_placed, is_low) small shown
+                                                  old.kernel.mm.nextMapping,
+                                                next)))))));
+                              }))))
+                        _ _ _ at (λ _. 0) none false true (omega places) omega omega
+                        (λ never. absurd omega) (λ _. omega, refl))))))))
+
+  mod _ {held : Option Held} {is_drained has_stored : Bool} {now : Scene setup}
+      (sees : Sees slot
+        (during (asking []) (doing the_opening.request []) held is_drained has_stored).local
+        now)
+      (event : LinuxEvent) where
+    abbrev pub IsRefusal : Type 0
+    IsRefusal =
+        (is_ordinary event ≡ true)
+        × (asks_for_thread event ≡ false)
+        × (show_event (shown_by now) event ≡ record {
+          trace = now.process.trace ++ [ replied slot (not_mapped the_opening.request) ];
+          opened = now.reserved.opened;
+        })
+
+    pub refuses :
+        IsRefusal
+        → Becomes slot
+            (during (asking []) (doing the_opening.request []) held is_drained has_stored)
+            now now.kernel
+            (now.events ++ [ event ])
+            (during working clear held is_drained has_stored).local
+    refuses (usual, asks_nothing, shows) =
+        let before = during (asking []) (doing the_opening.request []) held is_drained has_stored in
+        let task = (during working clear held is_drained has_stored).local.task in
+        let own_seat = sees.scene.seating.own_seat slot id sees.knows.seat in
+        changes_call before sees now.kernel.mm
+          (record (no_change now) { tasks = assigned now.process.tasks id task }) task held
+          now.reserved.opened
+          (now.process.trace ++ [ replied slot (not_mapped the_opening.request) ])
+          (now.events ++ [ event ]) clear
+          (all_snoc is_ordinary now.events event sees.scene.ordinary usual)
+          (sym shows ∙ trace_snoc now.events event sees.scene.trace) (λ _ _. refl)
+          (counts_reply {setup = setup} slot now.kernel.current (not_mapped the_opening.request)
+            (names_none [] (negsuc 0)) (waits_if {has_stored = has_stored} sees))
+          (λ _ it. inl it)
+          (subst (ProcessSteps (host_of setup) now.process [ other_step ])
+            (λ i. record now.process {
+              tasks = assigned now.process.tasks id task;
+              trace =
+                  now.process.trace
+                  ++ [ replied (sym own_seat i) (not_mapped the_opening.request) ];
+            })
+            (then_steps id sees.scene.is_running
+              (by_kernel (own_task sees refl) (
+                refuses_file is_file.row (not_mapped the_opening.request)
+                  (ap not_mapped (sym is_file.asks)) (ap is_some is_file.has_size) is_file.is_listed
+                  (is_file.may_refuse now.process.trace)))
+              stays))
+          (new_task before sees task refl refl refl refl)
+          (inl (assigned_own now.process.tasks id task)) (refl, refl, refl)
+          (λ _ _ _ found. inl found) (λ _ _ never. absurd (false≢true never)) refl
+          (same_pages before sees refl λ _. refl) sees.knows.reserved
+          (accounts_log sees.scene.ledger event asks_nothing)
+
+  mod _ {now : Scene setup}
+      (sees : Sees slot (during entered clear none false true).local now) where
+    abbrev pub asked : LinuxEvent
+    asked = Interface.request slot the_request
+
+    is_usual : is_ordinary asked ≡ true
+    unfolding X86.Std.BitVec.toNat X86.Std.BitVec.ofNat
+    is_usual = refl
+
+    abbrev sent : List (List ℕ)
+    sent = sent_from (seen_by now.process.memory id) wants
+
+    sent_nothing : sent ≡ []
+    sent_nothing = ap (map _) is_file.uses_nothing.0
+
+    pub is_asked :
+        Becomes slot
+          (during entered clear none false true)
+          now now.kernel
+          (now.events ++ [ asked ])
+          (during
+            (asking [])
+            (doing (opening_of size file).request [])
+            (holds nowhere none)
+            false true).local
+    unfolding nowhere PageRange.contains
+    is_asked =
+        let before = during entered clear none false true in
+        let task = (during (asking []) clear none false true).local.task in
+        let between = (during (holding sent) clear none false true).local.task in
+        let trace = now.process.trace ++ [ requested slot (opening_of size file).request ] in
+        let own_seat = sees.scene.seating.own_seat slot id sees.knows.seat in
+        changes_call before sees now.kernel.mm
+          (record (no_change now) { tasks = assigned now.process.tasks id task }) task
+          (holds nowhere none) (with_opening now.reserved.opened slot (some (opening_of size file)))
+          trace (now.events ++ [ asked ]) (doing (opening_of size file).request [])
+          (all_snoc is_ordinary now.events asked sees.scene.ordinary is_usual)
+          (trace_snoc now.events asked sees.scene.trace) (λ other differ. grind_qf only differ)
+          (counts_request {setup = setup} slot now.kernel.current (opening_of size file).request
+            (waits_if {has_stored = true} sees))
+          (λ _ it. inl it)
+          (subst (ProcessSteps (host_of setup) now.process [ other_step, other_step ])
+            (λ i. record now.process {
+              tasks =
+                  (assigned_twice now.process.tasks id between
+                        (in_kernel registers (transfers wants) (asking sent))
+                      ∙ ap
+                          (λ sent.
+                            assigned now.process.tasks id
+                              (in_kernel registers (transfers wants) (asking sent)))
+                          sent_nothing)
+                    i;
+              trace =
+                  now.process.trace
+                  ++ [ requested (sym own_seat i)
+                        ((ap (request_for wants) sent_nothing ∙ is_file.asks) i) ];
+            })
+            (then_steps id sees.scene.is_running (by_kernel (own_task sees refl) gathers) (
+              then_steps id sees.scene.is_running
+                (by_kernel (assigned_own now.process.tasks id between) sends) stays)))
+          (new_task before sees task refl refl refl refl)
+          (inl (assigned_own now.process.tasks id task)) (refl, refl, refl)
+          (λ _ _ _ found. inl found) (λ _ _ never. absurd (false≢true never)) refl
+          (same_pages before sees refl λ _. refl)
+          (λ opening known. grind_qf only known, λ _ never. absurd (grind_qf only never))
+          (accounts_log sees.scene.ledger asked refl)

@@ -17,7 +17,7 @@ from Rattle.object.types use
     symbol-Symbol as Symbol, symbol-Symbol as Symbols
 from Rattle.runtime.specs.Object use breakpoint
 from Rattle.runtime.specs.Routines use
-    MapCode, RemapCode, ReportCode, SpawnCode, UnmapCode, WaitCode, WakeCode
+    MapCode, MapFileCode, RemapCode, ReportCode, SpawnCode, UnmapCode, WaitCode, WakeCode
 from Rattle.runtime.specs.Vdso use CallCode
 from Rattle.runtime_theory.specs.Linux use HasClock, IsLinux
 from Rattle.x64_refinement.specs.Convention use CountsAgree, HasDescriptor, reserved_stack
@@ -102,6 +102,11 @@ pub record HasRoutines (linked : Linked) (system_call_id : String → ℕ) (rese
       → HasFragment linked
           (linked.address (Symbols.Runtime (Runtime.SystemCall (system_call_id "report"))))
           ReportCode
+  pub map_file :
+      has_call "mmap" ≡ true
+      → HasFragment linked
+          (linked.address (Symbols.Runtime (Runtime.SystemCall (system_call_id "mmap"))))
+          MapFileCode
 
 -- Where the routine's call of the vDSO ends.
 abbrev pub return_point :

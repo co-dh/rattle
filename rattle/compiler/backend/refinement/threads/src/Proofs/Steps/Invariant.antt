@@ -15,7 +15,7 @@ from RattleFunction.Frames use Frame
 from RattleFunction.Operations use at_builtin, is_readable, is_writable, resumed
 from RattleFunction.Processor use Processor, Rights, atomic, plain, updates, writes
 from RattleFunction.Simulation use InSync, IsValid, State, Synchronizes
-from RattleIntegers.Integer use pos, ℤ
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use Range, range
 from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use i64
@@ -47,21 +47,27 @@ from RattleThreads.Proofs.Steps.Accounts use Balances, Excuses, region_of
 from RattleThreads.Proofs.Steps.Mir use StaysSafe
 from RattleThreads.Proofs.Steps.Owing use Owes
 from RattleThreads.Proofs.Steps.Sleepers use Naps, naps_of, no_naps
-from RattleThreads.Stubs use Loads, transfer_of, with_built
+from RattleThreads.Stubs use Loads, heard, transfer_for, transfer_of, with_built
 from RattleTrees.Node use ret
 from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, true, ◌||◌
+from std.Bool use Bool, cond, false, not, true, ◌||◌
 from std.List use List, []
 from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use refl, ◌≡◌
+from std.Path use ap, refl, ◌≡◌
 
 -- The call gives no pages.
 abbrev pub is_plain_answer : Service → (result : ℤ) → Bool
 is_plain_answer (maps _) (pos _) = false
 is_plain_answer (remaps _ _) (pos _) = false
+is_plain_answer (transfers it) (pos _) = not (is_some it.maps)
 is_plain_answer (claims_stack _) _ = false
 is_plain_answer _ _ = true
+
+pub plain_unless_maps :
+    (it : Transfer) (result : ℤ) → it.maps ≡ none → is_plain_answer (transfers it) result ≡ true
+plain_unless_maps it (pos _) no_maps = ap (λ maps. not (is_some maps)) no_maps
+plain_unless_maps _ (negsuc _) _ = refl
 
 -- Here the main stack counts as loaded.
 abbrev pub IsSetUp : {processor : Processor} → Process processor → Type 0
@@ -103,6 +109,7 @@ pub record Scene : Type 0 where
   pub real : Buffered
   pub tags : Tags
   pub mapped : (address : ℕ) → Bool
+  pub filed : (address : ℕ) → Bool
   pub leaving : (address : ℕ) → Bool
   pub count : ℕ
   pub trace : List Event
@@ -114,6 +121,7 @@ mod _ {processor : Processor} where
     real = now.memory;
     tags = tags;
     mapped = now.mapped;
+    filed = now.filed;
     leaving = now.leaving;
     count = now.task_count;
     trace = now.trace;
@@ -137,6 +145,7 @@ mod _ {processor : Processor} where
     real = scene.real;
     tags = scene.tags;
     mapped = scene.mapped;
+    filed = scene.filed;
     tables = ghost.tables;
     kept = ghost.kept;
   }
@@ -288,13 +297,20 @@ mod _ {processor : Processor} (given : Premises processor) where
                 ⊎ (is_private (setting_of given.build region) now.memory address ≡ true))
           → ((bytes : ℕ → ℕ) (result : ℤ) (later : State processor)
               → SameBeside lent now.cpu.bytes bytes
-              → fits i64 result ≡ true
+              → (is_some (transfer_for row name footprint).maps || fits i64 result) ≡ true
               → Synchronizes processor
                   (setting_of given.build region)
-                  (record now { thread = resumed (next result) callers; cpu.bytes = bytes })
+                  (record now {
+                    thread =
+                        resumed
+                          (next (heard (transfer_for row name footprint).maps result))
+                          callers;
+                    cpu.bytes = bytes;
+                  })
                   later
               → MayResume unranked registers result later)
-          → Awaits registers now sent (transfers (transfer_with built loads lent name footprint))
+          → Awaits registers now sent
+              (transfers (transfer_with built loads lent row name footprint))
 
   mod _ (id : ThreadId) (delay : Delay given.protocol.Rank) (slice : Slice processor) where
     pub record IsReady (registers : processor.Registers) : Type 0 where
@@ -368,7 +384,7 @@ mod _ {processor : Processor} (given : Premises processor) where
 
     pub record IsCopying (registers : processor.Registers) (service : Service) (wanted : ℕ → ℕ)
         (result : ℤ) : Type 0 where
-      pub is_transfer : (it : Transfer) × (service ≡ transfers it)
+      pub is_transfer : (it : Transfer) × (service ≡ transfers it) × (it.maps ≡ none)
       pub region : Region
       pub spare : Spare
       pub final : State processor
@@ -436,12 +452,32 @@ mod _ {processor : Processor} (given : Premises processor) where
         × (slice.spare ≡ some (discarded part))
         × (slice.naps ≡ no_naps)
 
+    -- The trace has the refusal, and Linux has yet to settle which error the thread gets.
+    pub record IsRefused (registers : processor.Registers) (service : Service) : Type 0 where
+      pub is_transfer : (it : Transfer) × (service ≡ transfers it)
+      pub region : Region
+      pub spare : Spare
+      pub now : State processor
+      pub is_in : IsIn slice region spare now
+      pub awake : slice.naps ≡ no_naps
+      pub may_read : (address : ℕ)
+          → kernel_reads service address ≡ true
+          → is_readable (setting_of given.build region) now.memory now.touched address ≡ true
+      pub may_fill : (address : ℕ)
+          → kernel_writes service address ≡ true
+          → is_writable (setting_of given.build region) now.memory now.touched address ≡ true
+      pub in_sync : InSync processor (setting_of given.build region) now
+      pub goes_on : (error : ℕ)
+          → MayResume id region spare delay registers (negsuc error) (record now { touched = [] })
+
     abbrev pub IsLiving : (stable : ℕ → Bool) → Task processor → Type 0
     IsLiving _ (ready registers) = IsReady registers
     IsLiving stable (executing start log) = IsExecuting stable start log
     IsLiving _ (in_kernel registers service phase) = elim phase [
       | entered ↦ HasEntered registers service
-      | working ↦ IsAsking registers service ⊎ IsDiscarding registers service
+      | working ↦
+          IsAsking registers service
+          ⊎ (IsDiscarding registers service ⊎ IsRefused registers service)
       | asleep _ ↦
           (address expected : ℕ) × (timeout : Option Range) × (service ≡ Service.waits address
               expected timeout)

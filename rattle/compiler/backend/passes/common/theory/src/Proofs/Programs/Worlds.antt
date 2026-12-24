@@ -8,8 +8,9 @@ from Prim.Native.String use String
 from RattleDenotation.Operations use
     AtomicOp, Request, atomic, await_reply, fence, find_thread_local, plain, remap_pages, wait, wake
 from RattleDenotation.Platform use Buffer, SystemCall
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use Bytes, from_list, overwrite, range, read_number
-from RattleLanguage.MemoryOp use MemoryOp, load, map_pages, store, unmap_pages
+from RattleLanguage.MemoryOp use MemoryOp, expose, load, map_pages, store, unmap_pages
 from RattleLanguage.Options use all, is_some
 from RattleLanguage.Syntax use acquire_release, seq_cst
 from RattleLanguage.Target use Target
@@ -19,18 +20,19 @@ from RattleMachine.History use
     Access, History, Message, View, join, message_at_age, messages_at, same_location
 from RattleMachine.World use
     RequestChoice, World, access_at, after_seq_cst, before_seq_cst, fill_buffers, latest_writes,
-    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, send_buffers,
-    skips_nothing_fenced, start_call, written
-from RattleMemory.Memory use MemoryChoice, load_bytes
-from RattleMemory.Result use Result, assume, assumed, impossible, require, required, ◌>>=◌, ◌>>◌
+    map_file, needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads,
+    send_buffers, skips_nothing_fenced, start_call, written
+from RattleMemory.Memory use MemoryChoice, block_id, load_bytes, mark_file
+from RattleMemory.Result use
+    Result, assume, assumed, done, impossible, require, required, ◌>>=◌, ◌>>◌
 from RattleMirOptimizer.Proofs.Programs.Histories use
     Agree, Mirrors, SameMessage, SameView, agree_fence, agree_fenced, agree_learn, agree_messages,
     agree_wake, all_newer, both_access, both_done, either_way, mirrors_after, mirrors_assume,
     mirrors_bind, next_number, renumber_messages, same_at_age, same_if, same_insert, same_join,
     same_messages_at, same_place, source_undefined, target_impossible, with_floor
-from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Bool use eqb, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from native.List use drop, get_elem?-eq-none, get_or, length, take
-from std.Bool use Bool, false, not, true, ◌||◌
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌∷◌
 from std.Option use Option, none, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -320,14 +322,39 @@ mod _ {e : ℕ → ℕ} {floor : ℕ} (target : Target) (me : ℕ) where
           (perform target me (remap_pages pointer size new_size) choice w)
           (perform target me (remap_pages pointer size new_size) choice (with_history w k))
   same_remap _ _ _ none w k agree = both_done _ _ (answers _ w k agree)
-  same_remap pointer size new_size (some address) w k agree =
+  same_remap pointer size new_size (some address) w k agree = after_check _ _ _ (
       after_answer (same_plain w k agree target me (load pointer size 1) tt) _ _ λ bytes w k loaded.
         after_answer (same_plain w k loaded target me (unmap_pages pointer size) tt) _ _
           λ _ w k freed.
             after_answer (same_plain w k freed target me (map_pages new_size) (some address)) _ _
               λ found w k mapped. mirrors_after (assumed found) _ _ λ moved.
                 after_answer (same_plain w k mapped target me (store moved new_size 1 bytes) tt) _ _
-                  λ _ w k stored. both_done _ _ (answers _ w k stored)
+                  λ _ w k stored. both_done _ _ (answers _ w k stored))
+
+  same_mapped : (received : List (List ℕ)) (result : ℤ) (w : World) (k : History)
+      → Agree e floor w.history k
+      → Mirrors
+          (Worlds e floor)
+          (map_file target me received result w)
+          (map_file target me received result (with_history w k))
+  same_mapped [] _ w k agree = both_done _ _ (worlds w k agree)
+  same_mapped [ numbers ] (pos address) w k agree =
+      let bytes = map {B = Byte} (λ n. byte n no_provenance) numbers in
+      let size = length bytes in
+      after_check _ _ _ (
+        after_answer (same_plain w k agree target me (map_pages size) (some address)) _ _
+          λ found w k mapped. mirrors_after (assumed found) _ _ λ start.
+            after_answer (same_plain w k mapped target me (store start size 1 (from_list bytes)) tt)
+              _ _
+              λ _ w k stored.
+                let marked = λ (it : Unit {0} × World).
+                  done (record it.1 { memory = mark_file (block_id start) it.1.memory }) in
+                after_answer (same_plain w k stored target me (expose start) tt) marked marked
+                  λ _ w k exposed.
+                    both_done _ _ (
+                      worlds (record w { memory = mark_file (block_id start) w.memory }) k exposed))
+  same_mapped [ _ ] (negsuc _) _ _ _ = target_impossible _
+  same_mapped (_ ∷ _ ∷ _) _ _ _ _ = target_impossible _
 
   pub same_call :
       (found : Option SystemCall) (name : String) (operands : List Value) (junk : ℕ → ℕ) (w : World)
@@ -459,6 +486,8 @@ mod _ {e : ℕ → ℕ} {floor : ℕ} (target : Target) (me : ℕ) where
     same_request (wake address _) pick =
         (pick, both_done _ _ (answers _ _ _ (agree_wake agree me address)), λ _ _ _ _. refl)
     same_request (await_reply call) (received, result) = ((received, result),
-        after_world (same_filled call.filled received w k agree) _ _
-          λ w k filled. after_check _ _ _ (both_done _ _ (answers _ _ k filled)),
+        after_world
+          (either_way (Mirrors (Worlds e floor)) (call.row.maps && eqb (length call.filled) 0) _ _ _
+            _ (same_mapped received result w k agree) (same_filled call.filled received w k agree))
+          _ _ λ w k filled. after_check _ _ _ (both_done _ _ (answers _ _ k filled)),
         λ _ _ _ _. refl)

@@ -55,6 +55,7 @@ write = record {
   ];
   accepts = λ _. true;
   exits = false;
+  maps = false;
   allows = λ _ _. true;
   can_answer = λ _ _. (pos 0, refl, refl);
 }

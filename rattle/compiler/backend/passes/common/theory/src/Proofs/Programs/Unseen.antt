@@ -20,11 +20,14 @@ from RattleLanguage.Value use BlockId, Pointer, Value, byte, fits, no_provenance
 from RattleMachine.History use
     Access, History, Location, Message, View, after_wake, collide, conflict, insert_message, join,
     learn, message_at_age, messages_at, publish, record_access, sees_conflicts, set_messages
+from RattleMachine.Proofs.Invariants use remapping, replying, when_done
 from RattleMachine.World use
-    RequestChoice, World, access_at, before_seq_cst, fill_buffers, may_write, needs_a_number,
-    perform, perform_atomic, perform_plain, plain_access, reads, send_buffers, skips_nothing_fenced,
-    start_call, written
-from RattleMemory.Memory use Memory, MemoryChoice, load_bytes, perform_memory, store_bytes
+    RequestChoice, World, access_at, before_seq_cst, fill_buffers, map_file, may_write,
+    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, send_buffers,
+    skips_nothing_fenced, start_call, written
+from RattleMemory.Memory use
+    Memory, MemoryChoice, load_bytes, mark_file, perform_memory, store_bytes
+from RattleMemory.Proofs.Memory use PagesAt
 from RattleMemory.Result use Result, assume, assumed, done, require, required, ◌>>=◌
 from RattleMemory.ThreadLocals use own_copy
 from RattleMirOptimizer.Proofs.Discipline.Sleepers use done_parts
@@ -33,7 +36,7 @@ from RattleMirOptimizer.Proofs.Hiding.Relation use
     IsWithin, Known, KnowsProvenance, Secrets, Stored, replaced, replacement, stored_after,
     stored_by
 from RattleMirOptimizer.Proofs.Hiding.Stored use
-    HasBytes, Misses, kept_by_copy, kept_by_operation, kept_by_store, stores_bytes
+    HasBytes, Misses, after_marking, kept_by_copy, kept_by_operation, kept_by_store, stores_bytes
 from RattleMirOptimizer.Proofs.Hiding.Tidy use was_found
 from RattleMirOptimizer.Proofs.Programs.Histories use Agree, SameMessages, last_element
 from native.Bool use eqb, leb
@@ -295,6 +298,16 @@ mod _ (chip : Target) (me owner : ℕ) (id : BlockId) (it : Stored) where
           λ _ k _ unseen. write_misses pointer size false w.history k unseen
     plain_stays o choice w after p = plain_misses o choice w after p λ _ _ _ _ _. tt
 
+    marking_stays : (own : BlockId) (w : World)
+        → PagesAt own w.memory
+        → InWorld owner id it w
+        → InWorld owner id it (record w { memory = mark_file (some own) w.memory })
+    marking_stays own w _ old = record {
+      number = old.number;
+      unseen = old.unseen;
+      has_bytes = after_marking id it w.memory old.has_bytes own;
+    }
+
     abbrev message_for : AtomicOp → (size : ℕ) → World → Bytes → History → Message
     message_for o size w bytes history = record {
       access = length w.history.accesses;
@@ -403,22 +416,6 @@ mod _ (chip : Target) (me owner : ℕ) (id : BlockId) (it : Stored) where
         let (others, b, r) = done_parts (send_buffers chip me junk rest loaded.1) _ q in
         world_of r (sending_stays junk rest loaded.1 others b (plain_stays o tt w loaded a old))
 
-    filling_stays : (buffers : List Buffer) (received : List (List ℕ)) (w after : World)
-        → fill_buffers chip me buffers received w ≡ done after
-        → Stays w after
-    filling_stays [] received w _ p old =
-        subst (InWorld owner id it)
-          (result_of (done_parts (assume (eqb (length received) 0)) (λ _. done w) p).2) old
-    filling_stays (buffer ∷ rest) received w after p old =
-        let new = map (λ n. byte n no_provenance) (get_or received 0 []) in
-        let (_, _, p1) =
-          done_parts (assume (leb (length new) buffer.size && all is_byte new)) _ p in
-        let (was, _, p2) = done_parts (load_bytes w.memory buffer.start buffer.size 1) _ p1 in
-        let o =
-          store buffer.start buffer.size 1 (overwrite (range 0 (length new)) (from_list new) was) in
-        let (stored, a, p3) = done_parts (perform_plain chip me o tt w) _ p2 in
-        filling_stays rest (drop 1 received) stored.1 after p3 (plain_stays o tt w stored a old)
-
     call_stays :
         (found : Option SystemCall) (name : String) (operands : List Value) (junk : ℕ → ℕ)
         (w : World) (after : OpenCall × World)
@@ -445,21 +442,9 @@ mod _ (chip : Target) (me owner : ℕ) (id : BlockId) (it : Stored) where
         → perform chip me request choice w ≡ done after
         → Stays w after.1
     request_stays (plain o) choice w after p = plain_stays o choice w after p
-    request_stays (remap_pages _ _ _) none _ _ p = λ old. world_of p old
-    request_stays (remap_pages pointer size new_size) (some address) w _ p = λ old.
-        let first = load pointer size 1 in
-        let (loaded, a, p1) = done_parts (perform_plain chip me first tt w) _ p in
-        let unmap = unmap_pages pointer size in
-        let (freed, b, p2) = done_parts (perform_plain chip me unmap tt loaded.1) _ p1 in
-        let new = map_pages new_size in
-        let (mapped, c, p3) = done_parts (perform_plain chip me new (some address) freed.1) _ p2 in
-        let (moved, _, p4) = done_parts (assumed mapped.0) _ p3 in
-        let last = store moved new_size 1 loaded.0 in
-        let (stored, d, p5) = done_parts (perform_plain chip me last tt mapped.1) _ p4 in
-        world_of p5 (
-          plain_stays last tt mapped.1 stored d (
-            plain_stays new (some address) freed.1 mapped c
-              (plain_stays unmap tt loaded.1 freed b (plain_stays first tt w loaded a old))))
+    request_stays (remap_pages pointer size new_size) choice w _ p = λ old.
+        when_done
+          (remapping chip me (InWorld owner id it) plain_stays pointer size new_size choice w old) p
     request_stays (atomic acquire_release o pointer size) age w _ p = λ old.
         let (result, a, q) = done_parts (perform_atomic chip me o pointer size age w) _ p in
         world_of q (atomic_stays o pointer size age w result a old)
@@ -505,11 +490,19 @@ mod _ (chip : Target) (me owner : ℕ) (id : BlockId) (it : Stored) where
           received = received;
           result = result;
         } in
-        let (filled, a, p1) = done_parts (fill_buffers chip me call.filled received w) _ p in
+        let (filled, a, p1) =
+          done_parts
+            (cond (call.row.maps && eqb (length call.filled) 0) (map_file chip me received result w)
+              (fill_buffers chip me call.filled received w))
+            _ p in
         let (_, _, p2) =
           done_parts (assume (fits (signed_word chip) result && call.row.allows w.trace whole)) _
             p1 in
-        world_of p2 (filling_stays call.filled received w filled a old)
+        world_of p2 (
+          when_done
+            (replying chip me (InWorld owner id it) plain_stays marking_stays
+              (call.row.maps && eqb (length call.filled) 0) call.filled received result w old)
+            a)
 
 -- ## What a thread recalls
 

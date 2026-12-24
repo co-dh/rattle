@@ -327,6 +327,7 @@ mod _ {processor : Processor} (build : Build processor) (whole : Whole processor
                 ];
             keeps_region = keeps_region clean drained;
             spare_is_drained = λ _ _ _ never. absurd (grind_qf only never);
+            is_unfiled = λ _ _ _ never. absurd (grind_qf only never);
             keeps_kept = λ _ other _ ended _. (still_ended clean other ended,
                 assigned_elsewhere old.chart.spares id (some (used part)) other
                   (is_another clean other ended));

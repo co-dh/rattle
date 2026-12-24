@@ -23,7 +23,7 @@ from RattleInstances.Behavior use MayReach
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use Bytes, Range, end_of, in_range, range
 from RattleLanguage.MemoryOp use MemoryOp
-from RattleLanguage.Options use is_some
+from RattleLanguage.Options use is_some, only_if
 from RattleLanguage.Syntax use i64, u8
 from RattleLanguage.Value use
     BlockId, Pointer, Provenance, Value, bool, fits, int, no_provenance, ptr, uninit, unit
@@ -38,7 +38,7 @@ from RattleThreads.Kernel use
     unmaps, waits, wakes, yields
 from RattleThreads.Machine use HasReturn
 from native.Bool use eqb, ltb
-from native.List use get_elem?, length
+from native.List use get_elem?, get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
@@ -59,7 +59,20 @@ transfer_of name footprint =
       unshown = 0;
       filled = ranges footprint.filled;
       lent = none;
+      maps = none;
     }
+
+-- With the size of the file that the call maps, if it maps one.
+abbrev pub transfer_for : SystemCall → String → Footprint → Transfer
+transfer_for row name footprint = record (transfer_of name footprint) {
+  maps = only_if (row.maps && eqb (length footprint.filled) 0) (get_or footprint.arguments 1 0);
+}
+
+-- MIR hears the same of every failed mapping: the trace has it before Linux settles the error.
+abbrev pub heard : (maps : Option ℕ) (result : ℤ) → ℤ
+heard none result = result
+heard (some _) (pos start) = pos start
+heard (some _) (negsuc _) = negsuc 0
 
 -- A call's header and its list.
 abbrev pub Loads : Type 0
@@ -349,13 +362,16 @@ mod _ {processor : Processor} (build : Build processor) (region : Region) (known
         start
 
   -- It may first discard what the pages hold, whatever the answer is.
+  -- Only from 256 KiB on, and no part of a mapped file is unmapped in runs as large as that.
   abbrev pub DiscardsAndUnmaps : Range → Type 0
   DiscardsAndUnmaps part =
       RequestsOnly (unmaps part) unit start
-      ⊎ Requests build scratch_of (discards part)
-          (λ cpu.
-            (result : ℤ) → OnResult build scratch_of result (RequestsOnly (unmaps part) unit) cpu)
-          start
+      ⊎ ((0x4_0000 ≤ part.size)
+          × Requests build scratch_of (discards part)
+              (λ cpu.
+                (result : ℤ)
+                → OnResult build scratch_of result (RequestsOnly (unmaps part) unit) cpu)
+              start)
 
   -- Linux rejects an empty range, so the routine just returns.
   abbrev pub DoesUnmap : Pointer → (size : ℕ) → Type 0
@@ -409,15 +425,18 @@ mod _ {processor : Processor} (build : Build processor) (region : Region) (known
           → IsStored (encoding_in build known) bytes loads.1 list
           → row.accepts (sent_from bytes (transfer_of name footprint)) ≡ true
           → find bytes
-            ≡ some (record (with_built built loads (transfer_of name footprint)) { lent = lent }))
+            ≡ some
+                (record (with_built built loads (transfer_for row name footprint)) { lent = lent }))
       × Requests build scratch_of (finds_transfer find)
           (λ cpu.
             HasBuilt built contents cpu.bytes
             × HasReturn lent cpu.bytes
             × ((result : ℤ)
-                → fits i64 result ≡ true
+                → (is_some (transfer_for row name footprint).maps || fits i64 result) ≡ true
                 → OnResult build (λ address. not (in_lent lent address) && scratch_of address)
-                    result (ReturnsValue (int i64 result)) cpu))
+                    result
+                    (ReturnsValue (int i64 (heard (transfer_for row name footprint).maps result)))
+                    cpu))
           start
 
   abbrev pub DoesRow : String → SystemCall → Loads → (header list : Bytes) → Footprint → Type 0

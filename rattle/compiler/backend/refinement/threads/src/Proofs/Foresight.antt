@@ -8,14 +8,37 @@
 
 from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
 from RattleFunction.Processor use Processor
+from RattleIntegers.Integer use pos, ℤ
+from RattleLanguage.Bytes use in_range, range
+from RattleLanguage.Options use is_some
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use assigned
-from RattleThreads.Machine use Phase, Process, Task, asleep, entered, in_kernel
+from RattleThreads.Kernel use Service, changes_pages, maps, remaps, transfers, whole_pages
+from RattleThreads.Machine use Phase, Process, Task, asleep, entered, in_kernel, pages_from
 from native.List use get_elem?, length
-from std.Bool use Bool, false, true
+from std.Bool use Bool, false, false≢true, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use ◌≡◌
+from std.Path use refl, ◌≡◌
+
+-- Only a service that changes pages gives any.
+pub gives_by_change : (service : Service) (result : ℤ) (address : ℕ)
+    → pages_from service result address ≡ true
+    → changes_pages service ≡ true
+gives_by_change (maps _) _ _ _ = refl
+gives_by_change (remaps _ _) _ _ _ = refl
+gives_by_change (transfers it) (pos start) address gives =
+    elim it.maps
+      as (λ maps.
+        elim maps as (λ _. ℕ → Bool) [
+          | some size ↦ in_range (whole_pages (range start size))
+          | none ↦ λ _. false
+        ] address ≡ true
+        → is_some maps ≡ true) [
+          | some _ ↦ λ _. refl
+          | none ↦ λ never. never
+        ] gives
+gives_by_change _ _ _ never = absurd (false≢true never)
 
 pub record Tag : Type 0 where
   pub due : ℕ  -- stores land in this order

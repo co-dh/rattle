@@ -12,12 +12,13 @@ from RattleThreads.Proofs.Sharing.Atomics use shared_on_atomic
 from RattleThreads.Proofs.Sharing.Clear use
     shared_on_find_exposed, shared_on_nothing, shared_on_wait, shared_on_wake
 from RattleThreads.Proofs.Sharing.Delivery use
-    atomic_is_delivered, outside_is_delivered, rights_are_delivered, spare_is_delivered,
-    wait_is_delivered
+    atomic_is_delivered, got_is_mapped, outside_is_delivered, rights_are_delivered,
+    spare_is_delivered, wait_is_delivered
 from RattleThreads.Proofs.Sharing.Ending use on_end, on_offer
 from RattleThreads.Proofs.Sharing.Invariant use Shared
 from RattleThreads.Proofs.Sharing.Keeping use
     on_clear, on_miss, on_take, sees_bytes, sees_slot, spare_is_aside
+from RattleThreads.Proofs.Sharing.MappedFile use on_file
 from RattleThreads.Proofs.Sharing.Pages use
     has_regions, on_map, on_reserve, on_unmap, on_unreserve, unmaps_pages
 from RattleThreads.Proofs.Sharing.Remapping use on_remap, remaps_pages
@@ -37,6 +38,7 @@ sharing_laws build = record {
     others_update = (shared.present id own found).others_update;
     has_rights = shared_has_rights build whole shared id own found;
     rights_are_delivered = rights_are_delivered build whole shared id own found;
+    got_is_mapped = λ address. got_is_mapped build whole shared id own address found;
     spare_is_delivered = spare_is_delivered build whole shared id own found;
     sees = shared_sees build whole shared id own found;
     on_action = shared_on_action build whole id own shared found;
@@ -63,6 +65,9 @@ sharing_laws build = record {
     on_find_thread_local = on_find_thread_local build whole id own shared found agrees;
     on_atomic = shared_on_atomic build whole id own shared found agrees;
     on_map = on_map build whole id own shared found agrees;
+    on_file = λ bytes start contents positive small same defined.
+        on_file build whole id own shared found agrees bytes start contents positive small same
+          defined;
     unmaps_pages = unmaps_pages build whole id own shared found agrees;
     on_unmap = on_unmap build whole id own shared found agrees;
     remaps_pages = remaps_pages build whole id own shared found agrees;

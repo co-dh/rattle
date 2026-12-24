@@ -27,7 +27,7 @@ through_at (first ∷ rest) a b address same =
     through_at rest (patched first.patch a) (patched first.patch b) address
       λ i. patched first.patch (λ _. same i) address
 
-through_last : (buffer : List Store) (last : Store) (ram : ℕ → ℕ)
+pub through_last : (buffer : List Store) (last : Store) (ram : ℕ → ℕ)
     → through (buffer ++ [ last ]) ram ≡ patched last.patch (through buffer ram)
 through_last [] _ _ = refl
 through_last (first ∷ rest) last ram = through_last rest last (patched first.patch ram)

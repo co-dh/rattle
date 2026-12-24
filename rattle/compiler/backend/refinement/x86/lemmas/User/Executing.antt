@@ -10,7 +10,7 @@ from Rattle.x86_processor.specs.Instruction use
 from Rattle.x86_processor.specs.Lemmas.User.Alone use
     Effect, HasRights, action_is_granted, atomic_is_permitted, attempt_continues, fenced,
     granted_is_readable, has_code_byte, loaded, new_attempt, nothing, stored, updated
-from Rattle.x86_processor.specs.Lemmas.User.Matches use AreValid, Pages
+from Rattle.x86_processor.specs.Lemmas.User.Matches use Aside, AreValid, Pages
 from Rattle.x86_processor.specs.Lemmas.User.Thread use
     InAttempt, IsExecuting, IsTame, code_only, pages_of
 from Rattle.x86_processor.specs.Processor use Abi, x86
@@ -121,22 +121,22 @@ plain_permits (plain _ _) _ _ reading writing = (reading, writing)
 plain_permits (atomic _) _ never _ _ = absurd never
 
 pub record HasStablePages (machine : Host) (abi : Abi) (host : Executable (x86 machine abi))
-    (frame_of : ℕ → ℕ) (is_spare mapped stable : ℕ → Bool) : Type 0 where
-  pub are_valid : AreValid (pages_of machine abi host frame_of is_spare mapped)
+    (frame_of : ℕ → ℕ) (aside : Aside) (mapped stable : ℕ → Bool) : Type 0 where
+  pub are_valid : AreValid (pages_of machine abi host frame_of aside mapped)
   pub are_mapped : (address : ℕ) → stable address ≡ true → mapped address ≡ true
 
 mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {frame_of : ℕ → ℕ}
-    {is_spare mapped stable : ℕ → Bool}
-    (held : HasStablePages machine abi host frame_of is_spare mapped stable) where
-  valid : AreValid (pages_of machine abi host frame_of is_spare mapped)
+    {aside : Aside} {mapped stable : ℕ → Bool}
+    (held : HasStablePages machine abi host frame_of aside mapped stable) where
+  valid : AreValid (pages_of machine abi host frame_of aside mapped)
   valid = held.are_valid
 
   abbrev own_pages : Pages
-  own_pages = pages_of machine abi host frame_of is_spare mapped
+  own_pages = pages_of machine abi host frame_of aside mapped
 
   mod _ {start : Registers} {log : Log} {rights : Rights} {bytes : ℕ → ℕ}
       (alone : MayBeAlone host stable start log rights bytes) where
-    pub alone_has_rights : HasRights (pages_of machine abi host frame_of is_spare mapped) rights
+    pub alone_has_rights : HasRights (pages_of machine abi host frame_of aside mapped) rights
     alone_has_rights =
         let writable : (address : ℕ)
             → grants_write rights address ≡ true
@@ -263,7 +263,7 @@ mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)} {frame_
         (under_way : IsExecuting machine host.image frame_of rights start bytes log saved may_page
           (Prog.ask request next))
         (effect : Effect machine
-          (pages_of machine abi host frame_of is_spare mapped)
+          (pages_of machine abi host frame_of aside mapped)
           may_page saved request answer new_saved action) where
       pub goes_on :
           Holds (replayed log bytes) (read_by action)

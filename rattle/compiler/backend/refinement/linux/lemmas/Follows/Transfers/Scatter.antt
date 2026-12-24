@@ -136,13 +136,14 @@ mod _ (setup : Setup) (caller : Caller) where
     scatters {Returns} (first ∷ rest) bytes old inside next _ seen shows =
         let own = List.take first.size bytes in
         wp_bind _ _ (
-          wp_request (KernelReq.store first.start own)
-            (guards_part first.start (List.length own) inside.0 omega
-                (omega only (takes_no_more first.size bytes)),
-              inl refl,
-              scatters {Returns = Returns} rest (List.drop first.size bytes)
-                (scattered [ first ] bytes old) inside.1 next false (stored first.start own seen)
-                (shows_store first.start own seen old shows)))
+          wp_request (KernelReq.store first.start own) (
+            inl
+              (guards_part first.start (List.length own) inside.0 omega
+                  (omega only (takes_no_more first.size bytes)),
+                inl refl,
+                scatters {Returns = Returns} rest (List.drop first.size bytes)
+                  (scattered [ first ] bytes old) inside.1 next false (stored first.start own seen)
+                  (shows_store first.start own seen old shows))))
 
     inside_both : (front back : List Buffer)
         → AreInside caller.wants.filled (front ++ back)
@@ -238,9 +239,9 @@ mod _ (setup : Setup) (caller : Caller) where
             (omega (is_low last (inside.within last (grind_qf only is_short)))) in
         wp_bind _ _ (
           wp_request (KernelReq.choose (KernelChoice.bits 8)) λ junk _. wp_bind _ _ (
-            wp_request (KernelReq.store (BitVec.add it.start (ofNat 64 left)) [ junk ])
-              (guards_part _ 1 inside (omega place) (omega (place, is_short)), inl refl,
-                stores_junk Returns it inside next left (omega is_short) false _)))
+            wp_request (KernelReq.store (BitVec.add it.start (ofNat 64 left)) [ junk ]) (
+              inl (guards_part _ 1 inside (omega place) (omega (place, is_short)), inl refl,
+                stores_junk Returns it inside next left (omega is_short) false _))))
 
     spoils : (Returns : Unit {0} → Stay setup → Type 0) (ranges : List Buffer)
         → AreInside caller.wants.filled ranges

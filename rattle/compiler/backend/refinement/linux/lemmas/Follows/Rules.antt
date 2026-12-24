@@ -6,13 +6,14 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.linux.specs.Lemmas.Follows.Follows use
     Always, Asks, Becomes, Folds, IsPending, Stay, Then, WasGiven, Wp, at_return
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Files use copies_stay
 from Rattle.linux.specs.Lemmas.Follows.Scene use
     Accounts, IsQueue, IsSeating, IsStaying, KeepsMemory, Knows, Local, Moves, Scene, Sees, Setup,
-    ends_with, host_of, is_leaving, one_seat, pages_in, processor_of, sleeps_on
+    ends_with, host_of, is_leaving, one_seat, pages_in, processor_of, shown_by, sleeps_on
 from Rattle.linux.specs.Lemmas.Follows.Table use same_table
 from Rattle.linux.specs.Observe use
-    Allocation, LinuxEvent, add_event, asks_for_thread, asks_to_unmap, bytes_asked, is_ordinary,
-    is_plain_allocation, refuses_memory, refuses_thread
+    Allocation, LinuxEvent, Shown, asks_for_thread, asks_to_unmap, bytes_asked, is_ordinary,
+    is_plain_allocation, refuses_memory, refuses_thread, show_event, shown_in
 from Rattle.x86_processor.specs.Lemmas.User.Matches use Pages
 from RattleBehavior.Behavior use Ledger
 from RattleBehavior.Budget use mapped_bytes, new_threads, unmappings
@@ -40,10 +41,14 @@ from std.Bool use Bool, cond, false, false≢true, true, true≢false, ◌&&◌
 from std.List use List, [], foldl, foldl-append, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use fun_ext, ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub assigned_own : {A : Type 0} (table : ℕ → A) (id : ℕ) (new : A) → assigned table id new id ≡ new
 assigned_own _ _ _ = grind_qf
+
+pub assigned_twice : {A : Type 0} (table : ThreadId → A) (id : ThreadId) (first second : A)
+    → assigned (assigned table id first) id second ≡ assigned table id second
+assigned_twice table id first second = fun_ext λ other. grind_qf
 
 pub assigned_other : {A : Type 0} (table : ℕ → A) (id other : ℕ) (new : A)
     → other ≢ id
@@ -71,17 +76,17 @@ pub count_snoc : {A : Type 0} (test : A → Bool) (items : List A) (last : A)
 count_snoc _ [] _ = grind_qf
 count_snoc test (first ∷ rest) last = grind_qf (count_snoc test rest last)
 
-pub trace_snoc : {trace : List Event} (events : List LinuxEvent) (event : LinuxEvent)
-    → trace ≡ foldl add_event [] events
-    → add_event trace event ≡ foldl add_event [] (events ++ [ event ])
+pub trace_snoc : {shown : Shown} (events : List LinuxEvent) (event : LinuxEvent)
+    → shown ≡ shown_in events
+    → show_event shown event ≡ shown_in (events ++ [ event ])
 trace_snoc events event same =
-    ap (λ it. add_event it event) same ∙ sym (foldl-append add_event [] events [ event ])
+    ap (λ it. show_event it event) same ∙ sym (foldl-append show_event _ events [ event ])
 
-pub memory_unchanged : (pages : Pages) (memory : Buffered) (stable : ThreadId → ℕ → Bool)
-    → KeepsMemory pages pages memory memory stable stable
+pub memory_unchanged : {seats : ℕ → Option ThreadId} (pages : Pages) (memory : Buffered) (stable : ThreadId → ℕ → Bool)
+    → KeepsMemory seats pages pages memory memory stable stable
 memory_unchanged _ _ _ = record {
   same_frames = λ _ _ _. refl;
-  matches = λ _ _ _ _ it. it;
+  matches = λ _ _ _ it. it;
   less_stable = λ _ _ it. it;
 }
 
@@ -236,7 +241,7 @@ mod _ {setup : Setup} {slot : ℕ} {local : Local setup} {now : Scene setup}
       → ends_with (now.process.tasks local.id) ≡ none
       → is_leaving (now.process.tasks local.id) ≡ false
       → List.all events is_ordinary ≡ true
-      → trace ≡ foldl add_event [] events
+      → record (shown_by now) { trace = trace } ≡ shown_in events
       → Accounts ledger events now.kernel.allocHistory
       → Moves slot now (record now {
         events = events;
@@ -261,6 +266,7 @@ mod _ {setup : Setup} {slot : ℕ} {local : Local setup} {now : Scene setup}
     };
     keeps_memory = memory_unchanged (pages_in now) now.process.memory now.process.stable;
     keeps_stable = λ _ _ _ it. it;
+    keeps_opened = λ _ _ _ it. it;
     keeps_ending = λ ending. ending;
     keeps_held = λ _ it. it;
     keeps_others = λ other theirs differ knows.
@@ -279,7 +285,7 @@ mod _ {setup : Setup} {slot : ℕ} {local : Local setup} {now : Scene setup}
 
   pub only_events : (events : List LinuxEvent)
       → List.all events is_ordinary ≡ true
-      → now.process.trace ≡ foldl add_event [] events
+      → shown_by now ≡ shown_in events
       → Accounts now.process.ledger events now.kernel.allocHistory
       → Moves slot now (record now { events = events })
   only_events events ordinary trace ledger = record {
@@ -301,6 +307,7 @@ mod _ {setup : Setup} {slot : ℕ} {local : Local setup} {now : Scene setup}
     };
     keeps_memory = memory_unchanged (pages_in now) now.process.memory now.process.stable;
     keeps_stable = λ _ _ _ it. it;
+    keeps_opened = λ _ _ _ it. it;
     keeps_ending = λ ending. ending;
     keeps_held = λ _ it. it;
     keeps_others = λ _ _ _. knows_with_events events;
@@ -321,6 +328,7 @@ mod _ {setup : Setup} {slot : ℕ} where
     table = same_table;
     opens = λ _ _ _ found. inl found;
     keeps_window = λ _ _ it. it;
+    keeps_opened = λ _ _. inl;
     guards = λ _ _ it. it;
   }
 
@@ -338,6 +346,7 @@ mod _ {setup : Setup} {slot : ℕ} where
     table = it.table;
     opens = it.opens;
     keeps_window = λ never. absurd (true≢false never);
+    keeps_opened = λ never. absurd (true≢false never);
     guards = λ _ member. elim member [ ];
   }
 
@@ -345,7 +354,7 @@ mod _ {setup : Setup} {slot : ℕ} where
   pub logs : {stay : Stay setup} {now : Scene setup}
       → Sees slot stay.local now
       → (event : LinuxEvent) → is_ordinary event ≡ true
-      → now.process.trace ≡ add_event now.process.trace event
+      → shown_by now ≡ show_event (shown_by now) event
       → asks_for_thread event ≡ false
       → Becomes slot stay now now.kernel (now.events ++ [ event ]) stay.local
   logs {now} sees event ordinary skipped no_thread = record {
@@ -361,6 +370,7 @@ mod _ {setup : Setup} {slot : ℕ} where
     table = same_table;
     opens = λ _ _ _ found. inl found;
     keeps_window = λ _ _ it. it;
+    keeps_opened = λ _ _. inl;
     guards = λ _ _ it. it;
   }
 
@@ -393,8 +403,21 @@ mod _ {setup : Setup} (slot : ℕ) where
   asks_weaken _ (KernelReq.unpin _) _ _ f h = f _ _ h
   asks_weaken _ (KernelReq.load _ _) _ _ f h =
       (h.0, h.1, λ now sees found same. let r = h.2 now sees found same in (r.0, r.1, f _ _ r.2))
-  asks_weaken _ (KernelReq.store _ _) _ _ f h = (h.0, h.1, f _ _ h.2)
+  asks_weaken _ (KernelReq.store _ _) _ _ f h = elim h [
+    | inl it ↦ inl (it.0, it.1, f _ _ it.2)
+    | inr it ↦ inr (record {
+      pages = it.pages;
+      filling = it.filling;
+      opening = it.opening;
+      is_held = it.is_held;
+      no_pins = it.no_pins;
+      is_asking = it.is_asking;
+      inside = it.inside;
+      next = f _ _ it.next;
+    })
+  ]
   asks_weaken _ KernelReq.drain _ _ f h = f _ _ h
+  asks_weaken _ (KernelReq.flushCode _) _ _ f h = f _ _ h
   asks_weaken _ (KernelReq.block _) _ _ f h =
       λ now sees. ((h now sees).0, λ over. let r = (h now sees).1 over in (r.0, r.1, f _ _ r.2))
   asks_weaken _ (KernelReq.spawn _ _ _ _) _ _ f h = (h.0, h.1, h.2, f _ _ h.3,
@@ -580,12 +603,17 @@ mod _ {setup : Setup} {slot : ℕ} {Fails : ℕ → Stay setup → Type 0} {stay
     unfolding failIf
     wp_fail_if test code fails passes = wp_when test _ (λ on. wp_fail code (fails on)) passes
 
-    -- The process maps no file.
+    -- Linux takes no page of the process back.
     pub wp_copies_stay :
         (part : PageRange) → Returns tt stay → Wp slot Returns Fails (demandCopiesStay part) stay
     unfolding demandCopiesStay getMm
-    wp_copies_stay _ h = wp_bind _ _ (
+    wp_copies_stay part h = wp_bind _ _ (
         wp_bind _ _ (
-          wp_get λ _ _. wp_pure (
-            wp_bind _ _
-              (wp_bind _ _ (wp_get λ _ sees. wp_pure (wp_demand _ (rw sees.scene.plain.2) h))))))
+          wp_get λ first sees. wp_pure (
+            wp_bind _ _ (
+              wp_bind _ _ (
+                wp_get λ now _. wp_pure (
+                  wp_demand _
+                    (copies_stay first.kernel.mm part sees.scene.layout.none_lost
+                      first.kernel.mm.nextMapping now.kernel.files)
+                    h))))))

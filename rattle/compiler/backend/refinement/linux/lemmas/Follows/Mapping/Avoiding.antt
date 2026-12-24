@@ -6,6 +6,7 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.linux.specs.Lemmas.Follows.Buffers use waits_on_word
 from Rattle.linux.specs.Lemmas.Follows.Calls use Never
+from Rattle.linux.specs.Lemmas.Follows.Filling use IsHidden, filled_is_hidden
 from Rattle.linux.specs.Lemmas.Follows.Follows use Folds, Guards, Stay
 from Rattle.linux.specs.Lemmas.Follows.Frame use
     all_sound, all_unfiltered, all_waiters, has_bytes, space_has_pages
@@ -31,8 +32,9 @@ from Rattle.x86_processor.specs.Lemmas.User.Thread use
     InAttempt, InUserMode, after_last_access, code_only, in_entry, in_instruction, is_between
 from RattleFunction.Processor use Cpu, Processor, Rights
 from RattleLanguage.Bytes use Range, in_range
+from RattleLanguage.Options use is_some
 from RattleMemory.Memory use ThreadId
-from RattleThreads.Kernel use claims_stack, discards, maps, remaps, whole_pages
+from RattleThreads.Kernel use claims_stack, discards, maps, remaps, transfers, whole_pages
 from RattleThreads.Machine use Task, absent, in_kernel, is_new, working
 from RattleThreads.Runs use IsDelivered, is_pinned, is_waiting_on, service_of
 from X86.Base.Address use Loc
@@ -77,6 +79,7 @@ mod _ {processor : Processor} where
   window_cases (in_kernel _ (claims_stack probe) _) _ _ = inr (inl (probe, refl))
   window_cases (in_kernel _ (maps _) _) _ inside = inl inside
   window_cases (in_kernel _ (remaps _ _) _) _ inside = inl inside
+  window_cases (in_kernel _ (transfers _) _) _ inside = inl inside
   window_cases _ _ never = absurd (false≢true never)
 
   user_is_there : (task : Task processor) (address : ℕ)
@@ -93,7 +96,8 @@ unfolding readsBreakpointGate inBreakpointGate idtBase
 gate_is_high address _ reads is_low = grind_qf only (reads.0, is_low)
 
 mod _ {setup : Setup} {now : Scene setup} (scene : IsScene now) (sound : AllSound now)
-    {other page : ℕ} (window : InWindow setup.loading now.seats now.process.tasks other page)
+    {other page : ℕ}
+    (window : InWindow setup.loading now.reserved now.seats now.process.tasks other page)
     {id : ThreadId} (differ : window.0 ≢ id) where
   abbrev IsOutside : (address : ℕ) → Type 0
   IsOutside address = ¬ (address / 4096 ≡ page)
@@ -109,7 +113,9 @@ mod _ {setup : Setup} {now : Scene setup} (scene : IsScene now) (sound : AllSoun
       → IsOutside address
   used_is_outside address is_there present delivered inside =
       let owner = window.0 in
-      elim (window_cases (now.process.tasks owner) address (window.3 address inside).2) [
+      let opened : in_window (now.process.tasks owner) address ≡ true =
+        grind_qf only ((window.3 address inside).2, (scene.layout.present address present).1) in
+      elim (window_cases (now.process.tasks owner) address opened) [
         | inl new ↦ differ (delivered owner new)
         | inr (inl (probe, claims)) ↦ elim ((sound owner).claims_alone probe id claims) [
           | inl same ↦ differ (sym same)
@@ -209,7 +215,7 @@ mod _ {setup : Setup} {now : Scene setup} (scene : IsScene now) (sound : AllSoun
   user_avoids _ _ (is_between _) = tt
   user_avoids _ is_task (InUserMode.is_running {rest} (in_instruction within each)) =
       let held : HasStablePages setup.chip setup.abi (host_of setup) (pages_in now).frame_of
-          (pages_in now).is_spare now.process.mapped (now.process.stable id) =
+          (pages_in now).aside now.process.mapped (now.process.stable id) =
         record { are_valid = (space_has_pages scene).are_valid; are_mapped = within } in
       let (rights, _, alone, _, _, _, delivered) = (sound id).instruction _ _ is_task in
       let under_way = each _ _ true alone λ _. refl in
@@ -257,7 +263,7 @@ mod _ {setup : Setup} {now : Scene setup} (scene : IsScene now) (sound : AllSoun
 
 mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) {now : Scene setup}
     (sees : Sees slot stay.local now) {other page : ℕ}
-    (window : InWindow setup.loading now.seats now.process.tasks other page)
+    (window : InWindow setup.loading now.reserved now.seats now.process.tasks other page)
     (differ : window.0 ≢ stay.local.id) where
   abbrev KeepsOff : Buffer → Type 0
   KeepsOff = BufferAvoids ((linux_of setup).space now.kernel) page
@@ -271,6 +277,31 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) {now : Scene setup}
         λ free.
           loaded_is_outside sees.scene sees.sound window differ address
             (grind_qf only (steady, free))
+
+  -- No page is in the hands of two calls.
+  hidden_avoids : {buffer : Buffer} → IsHidden now slot buffer → KeepsOff buffer
+  hidden_avoids {buffer} hidden offset within inside =
+      let owner = window.0 in
+      let address = toNat buffer.start + offset in
+      let mine = hidden.held address omega omega in
+      let apart : ¬ (other ≡ slot) =
+        λ same. differ (cc only (window.1, sees.knows.seat, ap now.seats same)) in
+      let opened : in_window (now.process.tasks owner) address ≡ true =
+        grind_qf only ((window.3 address inside).2, mine, apart) in
+      let is_mapped_not : now.process.mapped address ≡ false =
+        grind_qf only (mine, sees.scene.layout.present address) in
+      elim (window_cases (now.process.tasks owner) address opened) [
+        | inl new ↦ false≢true (sym is_mapped_not ∙ (sees.sound owner).keeps_new address new)
+        | inr (inl (probe, claims)) ↦
+            elim ((sees.sound owner).claims_alone probe stay.local.id claims) [
+              | inl same ↦ differ (sym same)
+              | inr gone ↦ hidden.is_there stay.local.id sees.knows.seat gone
+            ]
+        | inr (inr (registers, part, discarding, within_part)) ↦
+            let left =
+              (sees.sound owner).still_leaving registers part address discarding within_part in
+            false≢true (sym (sees.scene.leaving.each address left).1 ∙ ap is_some mine)
+      ]
 
   only_range : (buffer : Buffer) → KeepsOff buffer → (it : Buffer) → it ∈ [ buffer ] → KeepsOff it
   only_range _ holds _ member = subst KeepsOff (sym (mem_singleton member)) holds
@@ -287,8 +318,10 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) {now : Scene setup}
         only_range buffer (guarded_avoids buffer follows.0)
     ranges_avoid (ask (KernelReq.pinLoose buffer) _) follows =
         only_range buffer (guarded_avoids buffer follows.0)
-    ranges_avoid (ask (KernelReq.store start bytes) _) follows =
-        only_range _ (guarded_avoids (Buffer-forStore start bytes) follows.0)
+    ranges_avoid (ask (KernelReq.store start bytes) _) follows = only_range _ (elim follows [
+      | inl it ↦ guarded_avoids (Buffer-forStore start bytes) it.0
+      | inr it ↦ hidden_avoids (filled_is_hidden sees.scene sees.knows it)
+    ])
     ranges_avoid (ask (KernelReq.load start _) _) follows =
         only_range (Buffer-word32 start AccessKind.read) λ offset within.
           awaited_is_outside sees.scene sees.sound window differ (toNat start + offset)
@@ -305,7 +338,7 @@ mod _ {setup : Setup} {slot : ℕ} (stay : Stay setup) {now : Scene setup}
 mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : Scene setup}
     {retired : ℕ → Bool} (tied : Tied threads memory now retired) (safe : StaysSound now)
     (slot other page : ℕ) (differ : other ≢ slot)
-    (window : InWindow setup.loading now.seats now.process.tasks other page) where
+    (window : InWindow setup.loading now.reserved now.seats now.process.tasks other page) where
   is_another : (id : ThreadId) → now.seats slot ≡ some id → window.0 ≢ id
   is_another id own same =
       differ (one_seat tied.scene.seating other slot id (window.1 ∙ ap some same) own)

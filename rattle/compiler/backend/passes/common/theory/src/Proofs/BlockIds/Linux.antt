@@ -20,7 +20,8 @@ from RattleLinux.Proofs use
     Indirect, Row, as_computed, attribute_row, by_attribute, by_header, by_list, call_of, computed,
     indirect_call, indirect_calls, kinds_of, last_calls, message_flags, rows
 from RattleLinux.SystemCalls use
-    address_at, exit_operands, is_joined, linux_calls, may_take, report, same_name
+    address_at, exit_operands, is_joined, linux_calls, map_file, map_operands, may_take, report,
+    same_name
 from RattleLinux.Translation use
     Kind, add_operand, add_operands, add_or_skip, any_bytes, buffer_at, input, is_missing,
     keeps_apart, may_be_null, narrow, no_load, number_at, output, path, updated, wide
@@ -33,7 +34,7 @@ from RattleMirOptimizer.Proofs.BlockIds.Layouts use digits_stay, read_provenance
 use RattleMirOptimizer.Proofs.BlockIds.Options
 from RattleMirOptimizer.Proofs.BlockIds.Options use Moved, equal, moved_path, moves_to, via, ◌>>=◌
 from RattleMirOptimizer.Proofs.BlockIds.Renumbering use in_bytes
-from native.Bool use eqb, leb
+from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length, length-map
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], map, map-append, ◌++◌, ◌∷◌
@@ -435,6 +436,20 @@ all_ignore_ids : (among : List Row)
 all_ignore_ids [] = last_ignore_ids indirect_calls
 all_ignore_ids (first ∷ rest) = (row_ignores_ids first, all_ignore_ids rest)
 
+map_ignores_ids : IgnoresIds map_file
+map_ignores_ids f _ operands = (refl, λ _. refl, λ _ _. its_operands operands)
+  where
+    its_test : (passes : Bool) (it : Footprint)
+        → only_if passes (in_footprint f it) ≡ map_some (in_footprint f) (only_if passes it)
+    its_test true _ = refl
+    its_test false _ = refl
+
+    its_operands : (operands : List Value)
+        → map_operands (map (in_value f) operands)
+          ≡ map_some (in_footprint f) (map_operands operands)
+    its_operands [ int u32 (pos _), int u64 (pos size) ] = its_test (ltb 0 size) _
+    its_operands _ = refl
+
 report_ignores_ids : IgnoresIds report
 report_ignores_ids = row_ignores_ids (record {
   name = "write";
@@ -451,5 +466,5 @@ linux_ignores_ids f apart name row operands found =
       bind_found (find is_named computed) (λ it. some it.1) (as_computed name ∙ found) in
     subst IgnoresIds (some-injective entry.1 row is)
       (find_found (λ (it : String × SystemCall). IgnoresIds it.1) is_named computed entry
-        (report_ignores_ids, all_ignore_ids rows) listed).0
+        (report_ignores_ids, (map_ignores_ids, all_ignore_ids rows)) listed).0
       f apart operands

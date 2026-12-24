@@ -25,6 +25,7 @@ pub mod Ages
 pub mod Word
 pub mod Wait
 pub mod Finding
+pub mod Files
 pub mod Initial
 pub mod Ending
 pub mod Book

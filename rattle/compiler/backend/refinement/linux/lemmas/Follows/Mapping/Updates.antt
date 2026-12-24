@@ -36,7 +36,6 @@ from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
 -- All else of it that a scene depends on, apart from its history.
 pub record Rest : Type 0 where
-  pub files : List FileMap
   pub faults : List (U64 × Buffer)
   pub queue : List (ℕ × FutexKey)
   pub locks : List PiLock
@@ -45,7 +44,6 @@ pub record Rest : Type 0 where
 
 abbrev pub rest_of : MmState → Rest
 rest_of mm = record {
-  files = mm.files;
   faults = mm.expectedFaults;
   queue = mm.futexQueue;
   locks = mm.piLocks;

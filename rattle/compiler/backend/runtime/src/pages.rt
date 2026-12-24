@@ -9,10 +9,10 @@ ghost { use Rattle.runtime.specs.Routines as spec };
 
 use crate::linux::{self, SYS_MADVISE, SYS_MMAP, SYS_MREMAP, SYS_MUNMAP};
 use crate::slots;
-use assembler::Instruction::{Alu, Cmov, Mov, MovAbs, Ret, ShiftImm};
+use assembler::Instruction::{Alu, Cmov, Mov, MovAbs, Ret, ShiftImm, ZeroExtend};
 use assembler::Register::{R8, R9, R10, Rax, Rdi, Rdx, Rsi, Rsp};
 use assembler::Source::{Imm, Reg};
-use assembler::{AluOp, Assembler, Condition, RelativeOp, ShiftOp};
+use assembler::{AluOp, Assembler, Condition, RelativeOp, ShiftOp, Width};
 use object::Code;
 
 /// No mapping can be this large.
@@ -22,6 +22,8 @@ pub const ADDRESS_SPACE_BYTES: u64 = 1 << 47;
 const USABLE_BYTES: u64 = ADDRESS_SPACE_BYTES - 8192;
 
 const PROT_READ_WRITE: i32 = 0x3;
+
+const MAP_PRIVATE: i32 = 0x2;
 
 pub const MAP_PRIVATE_ANONYMOUS: i32 = 0x22;
 
@@ -155,6 +157,32 @@ pub fn remap() -> Code
 
     asm.bind(failed);
     asm.emit(Mov(Rax, Imm(0)));
+    asm.emit(Ret);
+
+    asm.finish_short()
+}
+
+/// `fn(file: u32, size: usize) -> isize`: a private copy of the file's start, or -1 if Linux
+/// refuses.
+pub fn map_file() -> Code
+    ensures { Meets result spec.MapFileCode }
+{
+    let mut asm = Assembler::new();
+    let failed = asm.new_label();
+    let to_failed = failed.label();
+
+    asm.emit(Mov(R8, Reg(Rdi)));
+    asm.emit(ZeroExtend(R8, Width::Bits32));
+    asm.emit(Mov(Rdi, Imm(0)));
+    asm.emit(Mov(Rdx, Imm(PROT_READ_WRITE)));
+    asm.emit(Mov(R10, Imm(MAP_PRIVATE)));
+    asm.emit(Mov(R9, Imm(0)));
+    linux::call(&mut asm, SYS_MMAP);
+    linux::jump_if_failed(&mut asm, to_failed);
+    asm.emit(Ret);
+
+    asm.bind(failed);
+    asm.emit(Mov(Rax, Imm(-1)));
     asm.emit(Ret);
 
     asm.finish_short()

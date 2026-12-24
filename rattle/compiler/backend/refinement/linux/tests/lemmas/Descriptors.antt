@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.linux.specs.Executable use IsStart, Process, RunsAs, is_open, outside, snapshot
-from Rattle.linux.specs.Observe use LinuxEvent, add_event
+from Rattle.linux.specs.Observe use LinuxEvent, shown_in
 from RattleBehavior.Behavior use HangingCalls, Source
 from RattleDenotation.Platform use Event
 from RattleLanguage.Options use any
@@ -38,7 +38,7 @@ abbrev standard : Descriptors
 standard descriptor = ltb descriptor 3
 
 abbrev trace_of : List LinuxEvent → List Event
-trace_of = foldl add_event []
+trace_of events = (shown_in events).trace
 
 abbrev IsAllowed : List LinuxEvent → Type 0
 IsAllowed events = IsRunFrom standard (trace_of events)

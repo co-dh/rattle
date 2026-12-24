@@ -4,8 +4,9 @@
 -- What the compiler cites to state each goal, and to link a crate and a program.
 
 mod Linking {𝓁} where
-from Prim.Native.Nat use ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Prim.Native.Nat use Ordering, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 pub from Prim.Native.Nat use ℕ
+from Prim.Native.String use String, compare
 pub from RattleAssertions.Assertion {𝓁} use Resources
 from RattleContracts.Crate {𝓁} use item_in
 pub from RattleDescriptions.Callable {𝓁} use on_models
@@ -17,6 +18,7 @@ pub from RattleDescriptions.Function {𝓁} use Size
 pub from RattleDescriptions.Io.Inputs {𝓁} use input_uses
 pub from RattleDescriptions.Linking.Crates {𝓁} use ProvedRule, RankedFunction
 from RattleDescriptions.Linking.Finding {𝓁} use filed_under, indexes_per_method
+from RattleDescriptions.Linking.FileMaps {𝓁} use maps_a_file
 pub from RattleDescriptions.Linking.Finding {𝓁} use inherited_index
 pub from RattleDescriptions.Linking.Goals {𝓁} use BesidesGoal, InheritedGoal, OthersGoal
 pub from RattleDescriptions.Linking.ReadOnly {𝓁} use constant_item, read_only_item, read_only_use
@@ -31,8 +33,9 @@ pub from RattleGenerated.Linking {𝓁} use
     Claim, GoalOf, Hiding, StaticGoal, Uses, after_first, by_changing, by_contract, by_written_rows,
     contents_of, copies_in, definitions_in, given_constants, held_law_uses, joined, linked_uses,
     mapping_uses, no_declarations, no_regions, no_rest, offer_at, second_contract, spec_use,
-    static_use, system_call_uses, target_uses, thread_locals_in, thread_uses, use_of,
+    static_use, target_uses, thread_locals_in, thread_uses, use_of,
     wide_pointer_uses, written_spec
+from RattleGenerated.Linking {𝓁} use system_call_uses as signature_uses
 from RattleGenerated.Logic.Types.Forms {𝓁} use CopyProofs, copy_uses, no_layout
 pub from RattleGenerated.Logic.Types.Forms {𝓁} use tuple_ownership
 pub from RattleGenerated.Rules {𝓁} use read_only_rule, rule_by_goal, rule_item, tuple_rule
@@ -60,7 +63,7 @@ from RattleStatements.Proofs.Spec {𝓁} use by_written_spec
 from RattleStatements.ReadOnly {𝓁} use read_only_starts
 pub from RattleTypes.Rules.Threadless {𝓁} use by_shape
 from native.List use get_or
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 pub from std.Path use refl
 
@@ -111,6 +114,12 @@ ranked_changing_spec rank uses mir f rules rest =
     with_rank rank written_spec (by_changing_spec uses mir f λ R S. (rules R S, rest R S))
 
 -- ---- Groups of uses
+
+-- The one system call that maps a file also cites what the host shows there.
+abbrev pub system_call_uses : (name : String) → Uses
+system_call_uses name =
+    signature_uses name
+    ++ elim (compare "mmap" name) [ Ordering.eq ↦ [ maps_a_file name ] | _ ↦ [] ]
 
 abbrev pub tuple_copies : (id arity : ℕ) → CopyProofs
 tuple_copies id arity = [ proved_copy (tuple_type id arity no_layout) ]

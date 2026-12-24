@@ -22,7 +22,7 @@ from RattleThreads.Proofs.Steps.Invariant use
 from RattleThreads.Proofs.Steps.Moves use defined_of, same_calls_of, sync_of
 from RattleThreads.Proofs.Steps.Serving use
     Answers, Offers, answers_after_step, answers_with_mapping, performing, poised, still_excused
-from std.Bool use false, true, ◌||◌
+from std.Bool use false, not, true, ◌&&◌, ◌||◌
 from std.Option use none, none-ne-some, some
 from std.Path use ap, refl, ◌≡◌
 
@@ -35,6 +35,7 @@ mod _ {processor : Processor} (given : Premises processor) (id : ThreadId) {now 
     ledger = charged now.ledger (remaps old new.size);
     mapped =
         λ address. in_range (whole_pages new) address || without_pages true old now.mapped address;
+    filed = λ address. not (in_range (whole_pages new) address) && now.filed address;
     memory = moved_memory (whole_pages old) (whole_pages new) now.memory;
   }
 

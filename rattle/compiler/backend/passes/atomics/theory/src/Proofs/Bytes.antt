@@ -12,6 +12,7 @@ from RattleDenotation.Operations use
     update, update_if, wait, wake
 from RattleDenotation.Platform use Buffer, OpenCall, SystemCall
 from RattleDenotation.Program use Program
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use
     Bytes, Range, end_of, from_list, from_offset, in_range, is_inside, overlap, overwrite, range,
     read_number
@@ -32,15 +33,15 @@ from RattleMachine.History use
     record_access, set_messages
 from RattleMachine.Statics use Placement, add_static, add_statics, initial_memory, value_of_constant
 from RattleMachine.World use
-    RequestChoice, World, access_at, before_seq_cst, fill_buffers, may_write, needs_a_number,
-    perform, perform_atomic, perform_plain, plain_access, reads, send_buffers, skips_nothing_fenced,
-    start_call, written
+    RequestChoice, World, access_at, before_seq_cst, fill_buffers, map_file, may_write,
+    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, send_buffers,
+    skips_nothing_fenced, start_call, written
 from RattleMemory.Memory use
     Block, BlockKind, Memory, MemoryChoice, ThreadId, access, allocate, block_id, deallocate,
-    find_block, holds_static, is_clear_of, is_pages, is_stack, is_thread_local, load_bytes,
-    mark_exposed, new_block, pages, perform_memory, pointer_into, stack, static, store_bytes,
-    thread_local, unmap, write_block
-from RattleMemory.Proofs.Memory use IfDone
+    file_pages, find_block, holds_static, is_clear_of, is_pages, is_stack, is_thread_local,
+    load_bytes, maps_file, mark_exposed, mark_file, new_block, pages, perform_memory, pointer_into,
+    stack, static, store_bytes, thread_local, unmap, write_block
+from RattleMemory.Proofs.Memory use IfDone, may_unmap
 from RattleMemory.Result use Result, assume, assumed, done, require, required, ◌>>=◌
 from RattleMemory.ThreadLocals use cleanup, is_copy_of, own_copy
 from RattleOneThread.Proofs.Following use GivesBytes, WritesBytes
@@ -157,26 +158,35 @@ mod _ (memory : Memory) (valid : HasBytes memory) where
   unmap_has_bytes pointer page_size size =
       after HasBytes Accessed (access memory pointer size) _ (access_has_bytes pointer size)
         λ found it.
-          after_any HasBytes
-            (require (
-              is_pages found.1.kind
-              && eqb (pointer.address % page_size) 0
-              && (eqb (size % page_size) 0
-                  || eqb (pointer.address + size) (end_of found.1.addresses))))
-            _ λ _. every_set memory found.0 _ valid it
+          after_any HasBytes (require (may_unmap found.1 pointer page_size size)) _
+            λ _. every_set memory found.0 _ valid it
 
-  expose_has_bytes : (found : Option BlockId) → HasBytes (mark_exposed found memory)
-  expose_has_bytes none = valid
-  expose_has_bytes (some id) = by_block (get_elem? memory id) (every_at memory id valid)
+  change_has_bytes : (id : BlockId) (change : Block → Block)
+      → ((block : Block) → IsValid block → IsValid (change block))
+      → HasBytes (elim (get_elem? memory id) as (λ _. Memory) [
+        | some block ↦ set memory id (change block)
+        | none ↦ memory
+      ])
+  change_has_bytes id change keeps = by_block (get_elem? memory id) (every_at memory id valid)
     where
       by_block : (found : Option Block)
           → IfSome IsValid found
-          → HasBytes (elim found [
-            | some block ↦ set memory id (record block { exposed = true })
+          → HasBytes (elim found as (λ _. Memory) [
+            | some block ↦ set memory id (change block)
             | none ↦ memory
           ])
-      by_block (some block) holds = every_set memory id _ valid holds
+      by_block (some block) holds = every_set memory id _ valid (keeps block holds)
       by_block none _ = valid
+
+  expose_has_bytes : (found : Option BlockId) → HasBytes (mark_exposed found memory)
+  expose_has_bytes none = valid
+  expose_has_bytes (some id) =
+      change_has_bytes id (λ block. record block { exposed = true }) λ _ holds. holds
+
+  pub mark_has_bytes : (found : Option BlockId) → HasBytes (mark_file found memory)
+  mark_has_bytes none = valid
+  mark_has_bytes (some id) =
+      change_has_bytes id (λ block. record block { kind = file_pages }) λ _ holds. holds
 
   pub own_copy_has_bytes :
       (target : Target) (me : ThreadId) (id : StaticId) (size align address : ℕ)
@@ -452,6 +462,31 @@ mod _ (target : Target) (me : ThreadId) where
       plain_by_memory o choice world (GivesBytes (inl (on_memory o)))
         (memory_op_has_bytes world.memory valid target o choice holds)
 
+  map_has_bytes : (received : List (List ℕ)) (result : ℤ) (world : World)
+      → InBytes world
+      → IfDone (map_file target me received result world) InBytes
+  map_has_bytes [] _ _ valid = valid
+  map_has_bytes [ numbers ] (pos address) world valid =
+      let P = InBytes in
+      let bytes = map (λ n. byte n no_provenance) numbers in
+      let new = map_pages (length bytes) in
+      after_assuming P (all is_byte bytes) _ λ fitting.
+        after P _ (perform_plain target me new (some address) world) _
+          (plain_has_bytes new (some address) world valid tt)
+          λ mapped a. after_any P (assumed mapped.0) _ λ start.
+            let first = store start (length bytes) 1 (from_list bytes) in
+            after P _ (perform_plain target me first tt mapped.1) _
+              (plain_has_bytes first tt mapped.1 a.1 (listed_bytes bytes fitting))
+              λ stored b.
+                let marked = λ (it : Unit {0} × World).
+                  done (record it.1 { memory = mark_file (block_id start) it.1.memory }) in
+                after P (Replied (plain (expose start)))
+                  (perform_plain target me (expose start) tt stored.1) marked
+                  (plain_has_bytes (expose start) tt stored.1 b.1 tt)
+                  λ exposed c. mark_has_bytes exposed.1.memory c.1 (block_id start)
+  map_has_bytes [ _ ] (negsuc _) _ _ = tt
+  map_has_bytes (_ ∷ _ ∷ _) _ _ _ = tt
+
   pub request_has_bytes : (request : Request) (choice : RequestChoice request) (world : World)
       → InBytes world
       → WritesBytes (inl (on_world request))
@@ -461,19 +496,21 @@ mod _ (target : Target) (me : ThreadId) where
   request_has_bytes (remap_pages pointer size new_size) (some address) world valid _ =
       let P = Replied (remap_pages pointer size new_size) in
       let first = load pointer size 1 in
-      after P _ (perform_plain target me first tt world) _ (plain_has_bytes first tt world valid tt)
-        λ loaded a.
-          let old = unmap_pages pointer size in
-          after P _ (perform_plain target me old tt loaded.1) _
-            (plain_has_bytes old tt loaded.1 a.1 tt)
-            λ freed b.
-              let new = map_pages new_size in
-              after P _ (perform_plain target me new (some address) freed.1) _
-                (plain_has_bytes new (some address) freed.1 b.1 tt)
-                λ mapped c. after_any P (assumed mapped.0) _ λ moved.
-                  let last = store moved new_size 1 loaded.0 in
-                  after P _ (perform_plain target me last tt mapped.1) _
-                    (plain_has_bytes last tt mapped.1 c.1 a.0) λ _ d. (tt, d.1)
+      after_any P (require (not (maps_file world.memory pointer))) _ λ _.
+        after P _ (perform_plain target me first tt world) _
+          (plain_has_bytes first tt world valid tt)
+          λ loaded a.
+            let old = unmap_pages pointer size in
+            after P _ (perform_plain target me old tt loaded.1) _
+              (plain_has_bytes old tt loaded.1 a.1 tt)
+              λ freed b.
+                let new = map_pages new_size in
+                after P _ (perform_plain target me new (some address) freed.1) _
+                  (plain_has_bytes new (some address) freed.1 b.1 tt)
+                  λ mapped c. after_any P (assumed mapped.0) _ λ moved.
+                    let last = store moved new_size 1 loaded.0 in
+                    after P _ (perform_plain target me last tt mapped.1) _
+                      (plain_has_bytes last tt mapped.1 c.1 a.0) λ _ d. (tt, d.1)
   request_has_bytes (atomic acquire_release o pointer size) age world valid holds =
       after (Replied (atomic acquire_release o pointer size)) Found
         (perform_atomic target me o pointer size age world) _
@@ -507,8 +544,13 @@ mod _ (target : Target) (me : ThreadId) where
   request_has_bytes (wake _ _) _ _ valid _ = (tt, valid)
   request_has_bytes (await_reply it) (received, result) world valid _ =
       let P = Replied (await_reply it) in
-      after P InBytes (fill_buffers target me it.filled received world) _
-        (fill_has_bytes it.filled received world valid)
+      let maps = it.row.maps && eqb (length it.filled) 0 in
+      after P InBytes
+        (cond maps (map_file target me received result world)
+          (fill_buffers target me it.filled received world))
+        _
+        (either_done InBytes maps _ _ (map_has_bytes received result world valid)
+          (fill_has_bytes it.filled received world valid))
         λ _ last.
           after_any P
             (assume (

@@ -26,6 +26,7 @@ pub mod Futexes
 pub mod Spawning
 pub mod Calling
 pub mod Transfers
+pub mod MapsFile
 pub mod Services
 pub mod Tidied
 pub mod Outer

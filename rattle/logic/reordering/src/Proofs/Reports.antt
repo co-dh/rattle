@@ -31,7 +31,7 @@ from RattleMachine.Thread use
 from RattleMachine.World use RequestChoice, World, fill_buffers, perform
 from RattleMemory.Memory use Memory
 from RattleMemory.Result use Result, assume, done, impossible, undefined
-from RattleReordering.Proofs.Basics use Gives, Started, anyway, its_trace, started
+from RattleReordering.Proofs.Basics use Gives, Started, adds_reply, anyway, its_trace, started
 from RattleReordering.Proofs.Retraced use exchange, performing, requesting, trace_after
 from RattleTypeCheck.Headers use Trait
 from RattleReordering.Proofs.Trees (Unit {0}) use AtNode, NeverAwaits, a_callee, at_root, ends
@@ -84,12 +84,8 @@ an_operation :
     → perform target me request choice world ≡ done (answer, after)
     → NoNewReport world.trace after.trace
 an_operation target me world _ (await_reply it) reply _ is =
-    subst (Gives λ (now : ℤ × World). NoNewReport world.trace (now.1).trace) is (
-      anyway _ _ (fill_buffers target me it.filled reply.0 world) λ _.
-        anyway _ _
-          (assume
-            (fits (signed_word target) reply.1 && it.row.allows world.trace (exchange it reply)))
-          λ _. no_report world.trace (replied me (exchange it reply)) λ _ never. never)
+    subst (NoNewReport world.trace) (adds_reply target me it reply world is) (
+      no_report world.trace (replied me (exchange it reply)) λ _ never. never)
 an_operation target me world _ request choice answer is =
     subst (NoNewReport world.trace)
       (its_trace is (trace_after request world.trace)

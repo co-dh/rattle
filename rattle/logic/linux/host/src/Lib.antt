@@ -4,6 +4,7 @@
 -- Linux on x86-64, as the host of a program's theorem.
 
 pub mod Attributes
+pub mod Files
 pub mod Host
 pub mod Lists
 pub mod Statics

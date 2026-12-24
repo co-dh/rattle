@@ -45,12 +45,22 @@ a_bad_pointer_is_a_crash = refl
 
 other_events_are_crashes :
     map is_ordinary [ notice 0 (Notice.forked (ofNat 64 3) none none),
-      notice 0 (Notice.mapped none), notice 0 Notice.sigpending,
+      notice 0 Notice.sigpending,
       notice 0 (Notice.sigtimedwait (ofNat 64 2)), notice 0 Notice.halted,
       notice 0 (Notice.answered Sysno.kill (ofNat 64 1)), sample 0 SampleSource.tsc (ofNat 64 0) ]
-    ≡ [ false, false, false, false, false, false, false ]
+    ≡ [ false, false, false, false, false, false ]
 unfolding x86_user-specs-Proofs-Unfold-all call_table
 other_events_are_crashes = refl
+
+-- To discard a file's pages maps it anew, from nothing. What a mapping gained later could lie past the
+-- file's end.
+a_mapped_file_may_not_grow :
+    map is_ordinary [ notice 0 (Notice.mapped none),
+      notice 0 (Notice.growing 1 (ofNat 64 4096) (ofNat 64 0) (ofNat 64 4096)),
+      notice 0 (Notice.growing 1 (ofNat 64 4096) (ofNat 64 4096) (ofNat 64 4096)) ]
+    ≡ [ true, true, false ]
+unfolding x86_user-specs-Proofs-Unfold-all call_table
+a_mapped_file_may_not_grow = refl
 
 -- The program has subscribed to SIGINT, and not to SIGTERM. Signal 0 only looks.
 a_read_takes_a_subscribed_signal :

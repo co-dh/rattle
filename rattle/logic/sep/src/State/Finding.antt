@@ -124,10 +124,10 @@ abbrev pointer_or : Pointer → Option ThreadLocal → Pointer
 pointer_or default none = default
 pointer_or _ (some l) = l.pointer
 
-abbrev relabeled : Labels → BlockId → BlockKind × Range → Labels
+abbrev pub relabeled : Labels → BlockId → BlockKind × Range → Labels
 relabeled labels b label j = cond (eqb j b) (some label) (labels j)
 
-which_label : (labels : Labels) (b : BlockId) (new x : BlockKind × Range) (j : BlockId)
+pub which_label : (labels : Labels) (b : BlockId) (new x : BlockKind × Range) (j : BlockId)
     → relabeled labels b new j ≡ some x
     → ((j ≡ b) × (new ≡ x)) ⊎ (¬ (j ≡ b) × (labels j ≡ some x))
 which_label labels b new x j = by_test (eqb j b) refl
@@ -309,7 +309,7 @@ mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ where
             | inr u ↦ complete j q item u.1
           ]
 
-  labels_with : (memory later : Memory) (b : BlockId) (it : Block) (label : BlockKind × Range)
+  pub labels_with : (memory later : Memory) (b : BlockId) (it : Block) (label : BlockKind × Range)
       → ((j : ℕ) → get_elem? later j ≡ with_block (get_elem? memory) b it j)
       → some label ≡ label_of (some it)
       → relabeled (labels_of memory) b label ≡ labels_of later

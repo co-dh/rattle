@@ -21,7 +21,7 @@ from X86.State.Regs use r12, r13, r14, r15, rax, rbp, rbx, rdi, rsi, rsp
 from native.Bool use leb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use [], map, ◌∷◌
-from std.Option use Option, some
+from std.Option use none, Option, some
 from std.Path use ◌≡◌
 
 pub record Clock : Type 0 where
@@ -41,6 +41,7 @@ clock_transfer clock id buffer stack = record {
   unshown = 0;
   filled = [ range buffer 16 ];
   lent = some (record { bytes = range (stack - 4088) 4096; returns_to = clock.returns_to });
+  maps = none;
 }
 
 -- For a clock above 23, the model lets it make a system call with any arguments.

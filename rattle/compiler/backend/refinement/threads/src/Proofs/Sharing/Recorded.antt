@@ -239,6 +239,7 @@ mod _ {processor : Processor} (build : Build processor) where
                     core.held_writable other block address
                       (sym (ap (λ list. writes_to list block address) same) ∙ wrote)
               ];
+          files = core.files;
           unborn = λ other late.
               assigned_elsewhere g.held id (new ∷ g.held id) other
                 (λ same. omega (same, late, (core.space.regions.has_region id region has_region).1))

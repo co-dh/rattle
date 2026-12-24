@@ -7,18 +7,20 @@ from Rattle.linux.specs.Executable use
     IsCallFor, IsHost, IsStart, NeedsCall, is_usual_use, low_halves, name_in, name_or_report,
     snapshot
 from Rattle.linux.specs.Lemmas.Follows.Transfers.Words use of_member
+from Rattle.linux.specs.Observe use are_map_flags
 from Rattle.linux_tests.specs.Lemmas.Run use
     Machine, elf_with, host_exists, in_world, later, launch, little_endian, plain_host, proceed
 from Rattle.linux_tests.specs.Lemmas.WrongFiles use WhenLoaded, when_loaded
-from RattleBehavior.Behavior use IsSafe, Source, Status, crashed, exited
+from RattleBehavior.Behavior use IsSafe, MayReach, Source, Status, crashed, exited
 from RattleBehaviorTests.Hello use hello, one_write, reaches_its_write
 from RattleBehaviorTests.OneCall use IsItsOperation, never_hangs, one_call_is_safe, reaches_no_other
 use RattleCallTable.Abi.Sysno as Listed
 from RattleDenotation.Operations use
-    Builtin, await_reply, on_world, plain, remap_pages, reserve, spawn, system_call, wait, wake
+    Builtin, Invocation, await_reply, on_world, plain, remap_pages, reserve, spawn, system_call,
+    wait, wake
 from RattleLanguage.MemoryOp use MemoryOp, map_pages, unmap_pages
-from RattleLanguage.Options use all, any, bind, find, is_some
-from RattleLanguage.Value use Pointer
+from RattleLanguage.Options use all, any, bind, find, is_some, only_if
+from RattleLanguage.Value use Pointer, Value
 from RattleLinux.Proofs use call_table
 from RattleLinux.SystemCalls use
     Entry, allowed, has_command, has_no_address, has_report_form, lacks_address, same_name
@@ -38,8 +40,8 @@ from native.List use get_or
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use Option, none, none-ne-some, some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Names and needs
 
@@ -89,11 +91,30 @@ report_or_listed n args {name} =
     either true true _ same named = inl (grind_qf only same, named)
     either _ _ _ _ named = inr named
 
+abbrev listed_name : (n : ℕ) (args : List U64) → Option String
+listed_name n args =
+    bind (find (λ (it : Entry). eqb (number_of it) n && suits n args it) allowed) λ it. some it.0
+
+mapped_or_listed : (n : ℕ) (args : List U64) {name : String}
+    → name_in n args ≡ some name
+    → ((n ≡ 9) × (some "mmap" ≡ some name)) ⊎ (listed_name n args ≡ some name)
+unfolding number numbers Listed.number Listed.numbers
+mapped_or_listed n args {name} =
+    either (eqb n 9) (eqb (get_or (low_halves args) 3 0) 2) (listed_name n args) refl
+  where
+    either : (is_its is_private : Bool) (listed : Option String)
+        → eqb n 9 ≡ is_its
+        → cond is_its (only_if is_private "mmap") listed ≡ some name
+        → ((n ≡ 9) × (some "mmap" ≡ some name)) ⊎ (listed ≡ some name)
+    either true true _ same named = inl (grind_qf only same, named)
+    either true false _ _ named = absurd (none-ne-some _ named)
+    either false _ _ _ named = inr named
+
 takes_one_of_them : (operation : Builtin) (call : Sysno) (args : List U64)
     → IsCallFor operation call args
     → is_among every_call call ≡ true
 unfolding x86_user-specs-Proofs-Unfold-all call_table
-takes_one_of_them (on_world (plain (map_pages _))) _ _ (inl same) = ap (is_among every_call) same
+takes_one_of_them (on_world (plain (map_pages _))) _ _ (inl maps) = ap (is_among every_call) maps.0
 takes_one_of_them (on_world (plain (map_pages _))) _ _ (inr advises) =
     ap (is_among every_call) advises.0
 takes_one_of_them (on_world (plain (unmap_pages _ _))) _ _ (inl same) =
@@ -105,14 +126,18 @@ takes_one_of_them (on_world (wait _ _ false)) _ _ same = ap (is_among every_call
 takes_one_of_them (on_world (wait _ _ true)) _ _ member =
     of_member (is_among every_call) _ member refl
 takes_one_of_them (on_world (wake _ _)) _ _ same = ap (is_among every_call) same
-takes_one_of_them (spawn _ _) _ _ member = of_member (is_among every_call) _ member refl
+takes_one_of_them (spawn _ _) _ _ (inl maps) = ap (is_among every_call) maps.0
+takes_one_of_them (spawn _ _) _ _ (inr member) = of_member (is_among every_call) _ member refl
 takes_one_of_them (system_call _ _) call args named =
     elim (report_or_listed (number call) args named.0) [
       | inl (is_its, _) ↦ ap (λ it. any (eqb it) every_call) is_its
-      | inr is_listed ↦
-          in_the_rest (eqb (number call)) [ 9, 11, 13, 14, 24, 25, 28, 56, 60, 97, 99, 202 ]
-            (map number_of allowed)
-            (has_a_number (number call) (suits (number call) args) allowed (ap is_some is_listed))
+      | inr by_name ↦ elim (mapped_or_listed (number call) args by_name) [
+        | inl (is_its, _) ↦ ap (λ it. any (eqb it) every_call) is_its
+        | inr is_listed ↦
+            in_the_rest (eqb (number call)) [ 9, 11, 13, 14, 24, 25, 28, 56, 60, 97, 99, 202 ]
+              (map number_of allowed)
+              (has_a_number (number call) (suits (number call) args) allowed (ap is_some is_listed))
+      ]
     ]
 takes_one_of_them _ _ _ never = absurd never
 
@@ -146,9 +171,12 @@ only_one_writes n fits (_ ∷ rest) each found =
 if_write :
     (n : ℕ) (args : List U64) → name_in n args ≡ some "write" → any (eqb n) seven_calls ≡ true
 unfolding call_table
-if_write n args named =
-    ap (λ it. any (eqb it) seven_calls)
-      (only_one_writes n (suits n args) allowed refl (ap names_write named))
+if_write n args named = elim (mapped_or_listed n args named) [
+  | inl (_, other) ↦ absurd (false≢true (ap names_write other))
+  | inr is_listed ↦
+      ap (λ it. any (eqb it) seven_calls)
+        (only_one_writes n (suits n args) allowed refl (ap names_write is_listed))
+]
 
 hello_needs_no_more :
     (call : Sysno) (args : List U64) → NeedsCall hello call args → is_among seven_calls call ≡ true
@@ -197,8 +225,8 @@ advice kind = [ ofNat 64 4096, ofNat 64 4096, ofNat 64 kind ]
 
 -- Each advice belongs to one operation.
 advice_has_its_operation : (pointer : Pointer) (size : ℕ)
-    → let Needs = λ (it : MemoryOp) (kind : ℕ).
-        IsCallFor (on_world (plain it)) Sysno.madvise (advice kind) in
+    → let Needs =
+        λ (it : MemoryOp) (kind : ℕ). IsCallFor (on_world (plain it)) Sysno.madvise (advice kind) in
       Needs (unmap_pages pointer size) 4
       × ¬ (Needs (unmap_pages pointer size) 14)
       × ¬ (Needs (map_pages size) 4)
@@ -206,7 +234,67 @@ advice_has_its_operation : (pointer : Pointer) (size : ℕ)
 unfolding x86_user-specs-Proofs-Unfold-all
 advice_has_its_operation _ _ = (inr (refl, refl),
     elim [ inl never ↦ cc only never | inr never ↦ omega only never.1 ],
-    elim [ inl never ↦ cc only never | inr never ↦ cc only never.1 ], refl)
+    elim [ inl never ↦ cc only never.0 | inr never ↦ cc only never.1 ], refl)
+
+abbrev mapping : (flags : ℕ) → List U64
+mapping flags = [ ofNat 64 0, ofNat 64 4096, ofNat 64 3, ofNat 64 flags, ofNat 64 5, ofNat 64 0 ]
+
+-- A heap and a thread's stack need private zeros, and not a file's pages.
+a_file_has_its_operation : (size : ℕ) (it : Invocation)
+    → let Needs =
+        λ (operation : Builtin) (flags : ℕ). IsCallFor operation Sysno.mmap (mapping flags) in
+      Needs (on_world (plain (map_pages size))) 0x22
+      × Needs (spawn it size) 0x20022
+      × ¬ (Needs (on_world (plain (map_pages size))) 2)
+      × ¬ (Needs (spawn it size) 2)
+      × Needs (system_call "mmap" []) 2
+unfolding x86_user-specs-Proofs-Unfold-all call_table
+a_file_has_its_operation _ _ = (inl (refl, refl), inl (refl, refl),
+    elim [ inl never ↦ false≢true never.1 | inr never ↦ cc only never.0 ],
+    elim [
+      | inl never ↦ false≢true never.1
+      | inr member ↦ false≢true (of_member (λ call. not (eqb (number call) 9)) _ member refl)
+    ],
+    (refl, refl))
+
+-- So a filter may refuse a file's mapping to any program that doesn't ask for one itself.
+only_a_mapping_needs_a_file : (source : Source) (args : List U64)
+    → ((operands : List Value) → ¬ (MayReach source (system_call "mmap" operands)))
+    → argNat args 3 ≡ 2
+    → ¬ (NeedsCall source Sysno.mmap args)
+unfolding x86_user-specs-Proofs-Unfold-all call_table
+only_a_mapping_needs_a_file _ _ _ _ (inl (inl member)) =
+    false≢true (of_member (λ call. not (eqb (number call) 9)) _ member refl)
+only_a_mapping_needs_a_file _ _ _ _ (inl (inr probes)) = cc only probes.0
+only_a_mapping_needs_a_file source args maps_none is_private (inr (operation, reached, is_for)) =
+    for_its operation reached is_for
+  where
+    is_not_ours : ¬ (are_map_flags (argNat args 3) ≡ true)
+    is_not_ours = rw is_private false≢true
+
+    for_its : (it : Builtin) → MayReach source it → ¬ (IsCallFor it Sysno.mmap args)
+    for_its (on_world (plain (map_pages _))) _ (inl maps) = is_not_ours maps.1
+    for_its (on_world (plain (map_pages _))) _ (inr advises) = cc only advises.0
+    for_its (on_world (plain (unmap_pages _ _))) _ (inl never) = cc only never
+    for_its (on_world (plain (unmap_pages _ _))) _ (inr discards) = cc only discards.0
+    for_its (on_world (remap_pages _ _ _)) _ never = cc only never
+    for_its (on_world (wait _ _ false)) _ never = cc only never
+    for_its (on_world (wait _ _ true)) _ member =
+        false≢true (of_member (λ call. not (eqb (number call) 9)) _ member refl)
+    for_its (on_world (wake _ _)) _ never = cc only never
+    for_its (spawn _ _) _ (inl maps) = is_not_ours maps.1
+    for_its (spawn _ _) _ (inr member) =
+        false≢true (of_member (λ call. not (eqb (number call) 9)) _ member refl)
+    for_its (system_call name operands) asks named = elim (report_or_listed 9 args named.0) [
+      | inl (never, _) ↦ omega only never
+      | inr by_name ↦ elim (mapped_or_listed 9 args by_name) [
+        | inl (_, same) ↦ maps_none operands (
+            subst (λ it. MayReach source (system_call it operands))
+              (sym (some-injective "mmap" name same)) asks)
+        | inr is_listed ↦ false≢true (has_a_number 9 (suits 9 args) allowed (ap is_some is_listed))
+      ]
+    ]
+    for_its _ _ never = absurd never
 
 abbrev NeedsOperation : (how : ℕ) → Type 0
 NeedsOperation how =

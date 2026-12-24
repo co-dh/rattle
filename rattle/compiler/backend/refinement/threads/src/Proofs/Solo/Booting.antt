@@ -551,6 +551,7 @@ mod _ {processor : Processor} {host : Host processor} (boot : MayBoot host) wher
         → IsBooting
             (record (with_task now 0 task) {
               mapped = in_range pages;
+              filed = λ _. false;
               stable = stable;
               memory.ram = with_bytes pages bytes now.memory.ram;
               has_stack = true;

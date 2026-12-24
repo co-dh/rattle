@@ -19,7 +19,7 @@ from Rattle.x86_processor.specs.Lemmas.User.Alone use granted_has_right
 from Rattle.x86_processor.specs.Lemmas.User.Answer use held_pages, tied_is_sound, tied_pages
 from Rattle.x86_processor.specs.Lemmas.User.Executing use
     alone_has_rights, attempt_is_safe, code_has_rights
-from Rattle.x86_processor.specs.Lemmas.User.Matches use has_right
+from Rattle.x86_processor.specs.Lemmas.User.Matches use Aside, has_right
 from Rattle.x86_processor.specs.Lemmas.User.Thread use
     InUserMode, IsTied, after_last_access, in_entry, in_instruction
 from Rattle.x86_processor.specs.Processor use Abi, x86
@@ -81,8 +81,8 @@ mod _ {address : Bits 64} {access : PageAccess} where
 
 mod _ {machine : Host} {abi : Abi} {host : Executable (x86 machine abi)}
     {K : Kernel interface State} {real : UserMachine interface State} {frame_of : ℕ → ℕ}
-    {is_spare : ℕ → Bool} {seat : ℕ → Option ThreadId} {now : Process (x86 machine abi)} {slot : ℕ}
-    {id : ThreadId} (tied : IsTied machine abi host K real frame_of is_spare seat now slot id)
+    {aside : Aside} {seat : ℕ → Option ThreadId} {now : Process (x86 machine abi)} {slot : ℕ}
+    {id : ThreadId} (tied : IsTied machine abi host K real frame_of aside seat now slot id)
     {address : Bits 64} {access : PageAccess} (is_user : Access-isUser access ≡ true)
     (is_data : access.kind ≢ AccessKind.execute) where
   has_that_right :

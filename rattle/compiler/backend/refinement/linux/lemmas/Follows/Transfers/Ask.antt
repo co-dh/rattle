@@ -8,10 +8,11 @@ from Rattle.linux.specs.Executable use is_at_most_sigpipe
 from Rattle.linux.specs.Lemmas.Follows.Calls use Never
 from Rattle.linux.specs.Lemmas.Follows.Follows use Always, Becomes, Guards, Stay, Then, Wp, asked_by
 from Rattle.linux.specs.Lemmas.Follows.Group use Feels, Mood, calm, dying, hurried, is_doomed
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use in_window
 from Rattle.linux.specs.Lemmas.Follows.Rules use
     accounts_log, all_snoc, assigned_own, logs, own_task, trace_snoc, unchanged, wp_await, wp_bind,
     wp_chance, wp_get, wp_get_modify, wp_if, wp_modify, wp_request, wp_when
-from Rattle.linux.specs.Lemmas.Follows.Scene use Scene, Sees, Setup, host_of, processor_of
+from Rattle.linux.specs.Lemmas.Follows.Scene use Scene, Sees, Setup, host_of, processor_of, shown_by
 from Rattle.linux.specs.Lemmas.Follows.Signals.Quiet use
     calm_not_cut, ending_signals, exposes, hurries, puts_mask_back, quiet_signals, sets_sigpending,
     some_is_some
@@ -21,7 +22,7 @@ from Rattle.linux.specs.Lemmas.Follows.Transfers.Phases use
     Caller, IsReply, during, enters_phase, filled_is_written, knows_nothing, moves_on, task_in
 from Rattle.linux.specs.Lemmas.Follows.Waiters use awaits_reply, is_waiting
 from Rattle.linux.specs.Observe use
-    LinuxEvent, add_event, is_ordinary, is_ordinary_request, numbers, received_for, request_of,
+    LinuxEvent, is_ordinary, is_ordinary_request, numbers, received_for, request_of, show_event,
     sizes_stack
 from Rattle.x86_processor.specs.Lemmas.User.Executing use goes_on
 from RattleDenotation.Platform use Event, Exchange, SystemCall, SystemRequest, replied, requested
@@ -104,6 +105,7 @@ pub record IsMarshaled (setup : Setup) (caller : Caller) (number : Sysno) (allow
   pub is_traced : sizes_stack number (sent_args args) ≡ false
   pub row : SystemCall
   pub has_row : linux_calls caller.wants.name ≡ some row
+  pub gives_no_pages : caller.wants.maps ≡ none
   pub allows : (trace : List Event) (given : SyscallReply)
       → wellFormedReply allowed args given ≡ true
       → (row.allows trace (reply_shown shown given (request_for caller.wants sent)) ≡ true)
@@ -188,8 +190,8 @@ mod _ {setup : Setup} {caller : Caller} {number : Sysno} {allowed : U64 → Bool
         then_steps caller.id goes_on
           (by_kernel is_own (
             replies it.row the_exchange.received the_exchange.result the_exchange refl it.has_row
-              is_fine.0 (fits-from_bits i64 (toNat given.result) (toNat_lt given.result))
-              is_fine.1))
+              is_fine.0 (fits-from_bits i64 (toNat given.result) (toNat_lt given.result)) is_fine.1
+              it.gives_no_pages))
           stays
     steps_to_reply false goes_on is_own =
         let trace = now.process.trace ++ [ requested caller.id the_exchange.request ] in
@@ -216,7 +218,8 @@ mod _ {setup : Setup} {caller : Caller} {number : Sysno} {allowed : U64 → Bool
               (by_kernel (assigned_own now.process.tasks caller.id waiting) (
                 replies it.row the_exchange.received the_exchange.result the_exchange refl
                   it.has_row is_fine.0
-                  (fits-from_bits i64 (toNat given.result) (toNat_lt given.result)) is_fine.1))
+                  (fits-from_bits i64 (toNat given.result) (toNat_lt given.result)) is_fine.1
+                  it.gives_no_pages))
               stays))
 
   mod _ (has_asked : Bool) (mood : Mood) (is_drained : Bool) {now : Scene setup}
@@ -257,12 +260,21 @@ mod _ {setup : Setup} {caller : Caller} {number : Sysno} {allowed : U64 → Bool
         let is_reply =
           ap (with_reply given) it.is_named
           ∙ ap (λ own. reply_shown own given (request_for caller.wants sent)) it.is_received in
-        let is_shown : add_event now.process.trace shown ≡ trace = λ i.
-          cond (it.is_traced i) now.process.trace (
-            after_reply now.process.trace (shows_if_asked i)
-              (sees.scene.seating.own_seat caller.slot caller.id sees.knows.seat i) (is_reply i)) in
+        let is_shown : show_event (shown_by now) shown ≡ record (shown_by now) { trace = trace } =
+          λ i. record (shown_by now) {
+            trace = cond (it.is_traced i) now.process.trace (
+                after_reply now.process.trace (shows_if_asked i)
+                  (sees.scene.seating.own_seat caller.slot caller.id sees.knows.seat i)
+                  (is_reply i));
+          } in
         let old = seen_by now.process.memory caller.id in
         enters_phase setup caller (before_reply has_asked sent) mood is_drained known sees
+          (λ _.
+            elim has_asked
+              as (λ asked. in_window (task_in setup caller (before_reply asked sent)) _ ≡ false) [
+                | true ↦ refl
+                | false ↦ refl
+              ])
           (copying_reply now given is_well_formed) mood (part_of caller.wants.filled old)
           caller.pins trace (now.events ++ [ shown ])
           (steps_to_reply now given is_well_formed has_asked sees.scene.is_running)
@@ -291,13 +303,15 @@ mod _ {setup : Setup} {caller : Caller} {number : Sysno} {allowed : U64 → Bool
       let shown : LinuxEvent =
         Interface.request caller.slot (Request.syscall number (sent_args args) false) in
       let trace = now.process.trace ++ [ requested caller.id (request_for caller.wants sent) ] in
-      let is_shown : add_event now.process.trace shown ≡ trace = λ i.
-        cond (it.is_traced i || false) now.process.trace (
-          now.process.trace
-          ++ [ requested (sees.scene.seating.own_seat caller.slot caller.id sees.knows.seat i)
-                (it.is_named i) ]) in
-      enters_phase setup caller (holding sent) calm is_drained known sees (asking sent) calm known
-        caller.pins trace (now.events ++ [ shown ])
+      let is_shown : show_event (shown_by now) shown ≡ record (shown_by now) { trace = trace } =
+        λ i. record (shown_by now) {
+          trace = cond (it.is_traced i || false) now.process.trace (
+              now.process.trace
+              ++ [ requested (sees.scene.seating.own_seat caller.slot caller.id sees.knows.seat i)
+                    (it.is_named i) ]);
+        } in
+      enters_phase setup caller (holding sent) calm is_drained known sees (λ _. refl) (asking sent)
+        calm known caller.pins trace (now.events ++ [ shown ])
         (λ is_own. then_steps caller.id sees.scene.is_running (by_kernel is_own sends) stays)
         (all_snoc is_ordinary now.events shown sees.scene.ordinary (it.is_usual false))
         (sym is_shown ∙ trace_snoc now.events shown sees.scene.trace)
@@ -399,7 +413,7 @@ mod _ {setup : Setup} {caller : Caller} {number : Sysno} {allowed : U64 → Bool
               (λ _ _. refl) (inl refl) (λ _ holds. holds) (λ _ _. refl)
               λ last sees_last _. (_,
                 moves_on setup caller is_drained known (asking sent) abandoned dying caller.pins
-                  last sees_last abandons λ _ _ holds. holds,
+                  last sees_last abandons (λ _. refl) λ _ _ holds. holds,
                 wp_bind _ _ (
                   wp_chance _ λ _. wp_bind _ _ (
                     wp_when _ _
@@ -426,13 +440,15 @@ mod _ {setup : Setup} {caller : Caller} {number : Sysno} {allowed : U64 → Bool
               wp_request (KernelReq.send asked λ it. it) λ later sees_later. (stay.local,
                 logs {stay = stay} sees_later (Interface.request caller.slot asked)
                   (it.is_usual true)
-                  (λ i.
-                    cond
-                      (sym it.is_traced i
-                        || sym (shows_if_asked true hurried is_drained sees_later) i)
-                      later.process.trace
-                      (later.process.trace
-                        ++ [ requested caller.slot (request_of number (sent_args args)) ]))
+                  (λ i. record (shown_by later) {
+                    trace =
+                        cond
+                          (sym it.is_traced i
+                            || sym (shows_if_asked true hurried is_drained sees_later) i)
+                          later.process.trace
+                          (later.process.trace
+                            ++ [ requested caller.slot (request_of number (sent_args args)) ]);
+                  })
                   refl,
                 awaits true true (wellFormedReply allowed args)
                   (λ kernel. Option.isSome kernel.groupExit)
@@ -461,8 +477,8 @@ mod _ {setup : Setup} {caller : Caller} {number : Sysno} {allowed : U64 → Bool
               (λ kernel. Option.isSome kernel.groupExit) (replyWhenKilled args) calm is_drained
               on_reply (λ _ _. refl) (λ _ holds. holds) (λ kernel. same_test kernel.groupExit)
               λ last still is_dying. (_,
-                enters_phase setup caller (asking sent) calm is_drained known still abandoned dying
-                  no_patch caller.pins last.process.trace last.events
+                enters_phase setup caller (asking sent) calm is_drained known still (λ _. refl)
+                  abandoned dying no_patch caller.pins last.process.trace last.events
                   (λ is_own.
                     then_steps caller.id still.scene.is_running (by_kernel is_own abandons) stays)
                   still.scene.ordinary still.scene.trace (λ _. refl) still.scene.ledger

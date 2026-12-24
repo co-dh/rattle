@@ -17,6 +17,6 @@ every_signature : (limits : CompilationConfig)
     → map (λ (it : String × _). makes_system_call it.0 (named it.0)) all_shapes
       ≡ map
           (λ (it : HostFact (linux_host limits)). of_the_host it.id it.Holds)
-          (drop 7 (known_linux limits).facts)
+          (drop 8 (known_linux limits).facts)
 unfolding call_table
 every_signature _ = refl

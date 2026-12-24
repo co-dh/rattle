@@ -176,6 +176,7 @@ mod _ {processor : Processor} (build : Build processor) where
     ];
     real_bytes = small;
     held_writable = core.held_writable;
+    files = core.files;
     unborn = core.unborn;
   }
 
@@ -484,6 +485,7 @@ mod _ {processor : Processor} (build : Build processor) where
           ];
       real_bytes = action_keeps_bytes g.real id action can core.real_bytes;
       held_writable = core.held_writable;
+      files = core.files;
       unborn = core.unborn;
     }
 

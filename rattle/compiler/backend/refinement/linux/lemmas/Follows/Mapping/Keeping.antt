@@ -5,11 +5,11 @@
 
 from Prim.Native.Nat use ℕ, ◌/◌
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Layouts use by_cases
-from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use InWindow, Opens, in_window
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use InWindow, Opens, in_window, window_of
 from Rattle.linux.specs.Lemmas.Follows.Relation use IsThread, RealThread, Tied, paging, working
 from Rattle.linux.specs.Lemmas.Follows.Scene use
     IsScene, Knows, Local, Moves, Scene, Setup, processor_of, sleeps_on
-from Rattle.linux.specs.Lemmas.Follows.Space use frame_for, layout_of
+from Rattle.linux.specs.Lemmas.Follows.Space use frame_for, is_opened, layout_of
 from RattleFunction.Processor use Processor
 from RattleLanguage.Options use is_some
 from RattleMemory.Memory use ThreadId
@@ -20,7 +20,7 @@ from X86.Machine.Memory use Memory
 from X86.State.Translation use AccessKind
 from X86User.Linux.State use UserPage
 from X86User.Machine.UserMachine use Thread, Threads-get
-from std.Bool use Bool, false, false≢true, true
+from std.Bool use Bool, false, false≢true, true, ◌||◌
 from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
@@ -41,7 +41,7 @@ has_entry _ none frame never = absurd (none-ne-some frame never)
 
 mod _ {setup : Setup} where
   abbrev pub HasWindow : Scene setup → (slot page : ℕ) → Type 0
-  HasWindow now = InWindow setup.loading now.seats now.process.tasks
+  HasWindow now = InWindow setup.loading now.reserved now.seats now.process.tasks
 
   -- Each page that has opened is in this slot's window.
   abbrev pub OpensFor : (slot : ℕ) (now later : Scene setup) → Type 0
@@ -63,30 +63,59 @@ mod _ {setup : Setup} where
             ap at woken.1 ∙ closed.1 ∙ sym closed.0
       ]
 
+  abbrev pub KeepsOpened : (slot : ℕ) (now later : Scene setup) (window : ℕ → Bool) → Type 0
+  KeepsOpened slot now later window =
+      (page : ℕ)
+      → is_opened now.reserved slot page ≡ true
+      → (is_opened later.reserved slot page ≡ true)
+        ⊎ ((address : ℕ) → address / 4096 ≡ page → window address ≡ true)
+
   pub window_moves : {slot : ℕ} {old new : Local setup} {now later : Scene setup}
       → Knows slot old now
       → Knows slot new later
+      → KeepsOpened slot now later (in_window new.task)
       → ((address : ℕ) → in_window old.task address ≡ true → in_window new.task address ≡ true)
       → (page : ℕ) → HasWindow now slot page
       → HasWindow later slot page
-  window_moves {old} {new} {now} before after keeps _ (id, seated, is_low, inside) = (new.id,
-      after.seat, is_low,
-      λ address within.
-        let same = some-injective old.id id (sym before.seat ∙ seated) in
-        let (unloaded, no_entry, was) = inside address within in
-        (unloaded, no_entry,
-          known_window after address
-            ∙ keeps address (
-                sym (known_window before address)
-                ∙ ap (λ who. in_window (now.process.tasks who) address) same
-                ∙ was)))
+  window_moves {slot} {old} {new} {now} {later} before after opened keeps page
+        (id, seated, is_low, inside) =
+      (new.id, after.seat, is_low,
+        λ address within.
+          let same = some-injective old.id id (sym before.seat ∙ seated) in
+          let (unloaded, no_entry, was) = inside address within in
+          let task_window = in_window (now.process.tasks id) address in
+          let still : window_of later.reserved slot (later.process.tasks new.id) address ≡ true =
+            by_cases task_window
+              (λ own.
+                let kept =
+                  known_window after address
+                  ∙ keeps address (
+                      sym (known_window before address)
+                      ∙ ap (λ who. in_window (now.process.tasks who) address) same
+                      ∙ own) in
+                grind_qf only kept)
+              λ not_own.
+                let held : is_opened now.reserved slot page ≡ true =
+                  ap (is_opened now.reserved slot) (sym within) ∙ grind_qf only (was, not_own) in
+                elim (opened page held) [
+                  | inl kept ↦
+                      let here = ap (is_opened later.reserved slot) within ∙ kept in
+                      grind_qf only here
+                  | inr shows ↦
+                      let shown = known_window after address ∙ shows address within in
+                      grind_qf only shown
+                ] in
+          (unloaded, no_entry, still))
 
   pub opens_for : {slot : ℕ} {local : Local setup} (now : Scene setup) {later : Scene setup}
       → IsScene later
       → Knows slot local later
-      → Opens setup.loading (layout_of now.kernel) (layout_of later.kernel) (in_window local.task)
+      → Opens setup.loading
+          (layout_of now.kernel)
+          (layout_of later.kernel)
+          (window_of later.reserved slot local.task)
       → OpensFor slot now later
-  opens_for {local = local} _ scene knows opens kind page frame found =
+  opens_for {slot} {local = local} _ {later} scene knows opens kind page frame found =
       elim (opens kind page frame found) [
         | inl old ↦ inl old
         | inr (not_read_only, new) ↦ inr (local.id, knows.seat,
@@ -101,7 +130,9 @@ mod _ {setup : Setup} where
                       ∙ (vdso.has_pages page
                           (rw within at (vdso.has_clock address is_entry).0)).0)))
                   λ not_entry. not_entry,
-                known_window knows address ∙ inside))
+                ap (λ test. test || is_opened later.reserved slot (address / 4096))
+                    (known_window knows address)
+                  ∙ inside))
       ]
 
   thread_knows :
@@ -119,9 +150,13 @@ mod _ {setup : Setup} where
       {threads : List RealThread} {memory : Memory ℕ} {now later : Scene setup} {retired : ℕ → Bool}
       → Tied threads memory now retired
       → (other : ℕ) → ((local : Local setup) → Knows other local now → Knows other local later)
+      → ((page : ℕ)
+          → is_opened now.reserved other page ≡ true
+          → is_opened later.reserved other page ≡ true)
       → (page : ℕ) → HasWindow now other page
       → HasWindow later other page
-  other_window_stays {threads} {retired} tied other keeps page has =
+  other_window_stays {threads} {retired} tied other keeps opened page has =
       let (local, knows) =
         thread_knows (Threads-get threads other) (retired other) has.0 (tied.each other) has.1 in
-      window_moves knows (keeps local knows) (λ _ it. it) page has
+      window_moves knows (keeps local knows) (λ which was. inl (opened which was)) (λ _ it. it) page
+        has

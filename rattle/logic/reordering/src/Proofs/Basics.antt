@@ -15,22 +15,24 @@ from RattleIntegers.Integer use ℤ
 from RattleLanguage.Bytes use Bytes
 from RattleLanguage.MemoryOp use load
 from RattleLanguage.Options use is_some
-from RattleLanguage.Target use Target
-from RattleLanguage.Value use Value
+from RattleLanguage.Target use Target, signed_word
+from RattleLanguage.Value use Value, fits
 from RattleMachine.Machine use Outcome, State, Step, Steps, first_step, halted, no_steps, running
 from RattleMachine.Thread use Caller, Computation, Thread, at_node
-from RattleMachine.World use World, perform_plain, plain_access, send_buffers, start_call
-from RattleMemory.Memory use perform_memory
+from RattleMachine.World use
+    World, fill_buffers, map_file, perform, perform_plain, plain_access, send_buffers, start_call
+from RattleMemory.Memory use ThreadId, perform_memory
 from RattleMemory.Result use Result, assume, done, impossible, require, required, undefined, ◌>>=◌
-from RattleReordering.Proofs.Retraced use mapped, recorded, retrace, traced
+from RattleReordering.Proofs.Retraced use exchange, mapped, recorded, retrace, traced
 from RattleTrees.Node use op
 from RattleTrees.Tree use root
-from native.List use get_elem?, set
-from std.Bool use Bool, false, true
+from native.Bool use eqb
+from native.List use get_elem?, length, set
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl
 from std.Option use Option, none, some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Results
 
@@ -51,6 +53,23 @@ mod _ {A B : Type 0} (P : B → Type 0) (next : A → Result B) where
   knowing _ (done a) holds each = each a holds
   knowing _ undefined _ _ = tt
   knowing _ impossible _ _ = tt
+
+pub adds_reply : (target : Target) (me : ThreadId) (it : OpenCall) (reply : List (List ℕ) × ℤ)
+    (world : World) {after : World} {answer : ℤ}
+    → perform target me (await_reply it) reply world ≡ done (answer, after)
+    → world.trace ++ [ replied me (exchange it reply) ] ≡ after.trace
+adds_reply target me it reply world is =
+    let grows = λ (now : ℤ × World).
+      world.trace ++ [ replied me (exchange it reply) ] ≡ (now.1).trace in
+    subst (Gives grows) is (
+        anyway _ _
+          (cond (it.row.maps && eqb (length it.filled) 0) (map_file target me reply.0 reply.1 world)
+            (fill_buffers target me it.filled reply.0 world))
+          λ _.
+            anyway _ _
+              (assume (
+                fits (signed_word target) reply.1 && it.row.allows world.trace (exchange it reply)))
+              λ _. refl)
 
 is_there : {A : Type 0} (it : Option A) → Gives (λ (a : A). it ≡ some a) (required it)
 is_there none = tt

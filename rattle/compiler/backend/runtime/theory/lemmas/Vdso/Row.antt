@@ -61,6 +61,7 @@ pub finds_clock_transfer : (word bytes : ℕ → ℕ) (it : Transfer)
           unshown = 0;
           filled = [ range (word 1) 16 ];
           lent = none;
+          maps = none;
         })
         it
 finds_clock_transfer _ _ it = some-injective _ it

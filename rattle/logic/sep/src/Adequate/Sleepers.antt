@@ -17,7 +17,8 @@ from RattleMachine.World use
     RequestChoice, Sleeper, World, access_at, before_seq_cst, left_asleep, may_write,
     needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads,
     skips_nothing_fenced, written
-from RattleMemory.Memory use MemoryChoice, ThreadId, load_bytes, perform_memory, store_bytes
+from RattleMemory.Memory use
+    MemoryChoice, ThreadId, load_bytes, maps_file, perform_memory, store_bytes
 from RattleMemory.Result use Result, assume, assumed, done, require, required, ◌>>=◌
 from RattleMemory.ThreadLocals use own_copy
 from RattleSep.State.Threads {0} use reply_keeps
@@ -190,12 +191,13 @@ mod _ (test : Sleeper → Bool) (bound : ℕ) where
     after_any w (plain o) choice few = after_plain o choice w omega
     after_any w (remap_pages _ _ _) none few = omega
     after_any w (remap_pages p size new_size) (some address) few =
-        through _ _ (after_plain (load p size 1) tt w omega) λ loaded once.
-          through _ _ (after_plain (unmap_pages p size) tt loaded.1 once) λ freed twice.
-            through _ _ (after_plain (map_pages new_size) (some address) freed.1 twice)
-              λ mapped thrice. past _ (assumed mapped.0) λ moved.
-                through _ _ (after_plain (store moved new_size 1 loaded.0) tt mapped.1 thrice)
-                  λ _ h. h
+        past _ (require (not (maps_file w.memory p))) λ _.
+          through _ _ (after_plain (load p size 1) tt w omega) λ loaded once.
+            through _ _ (after_plain (unmap_pages p size) tt loaded.1 once) λ freed twice.
+              through _ _ (after_plain (map_pages new_size) (some address) freed.1 twice)
+                λ mapped thrice. past _ (assumed mapped.0) λ moved.
+                  through _ _ (after_plain (store moved new_size 1 loaded.0) tt mapped.1 thrice)
+                    λ _ h. h
     after_any w (atomic acquire_release o p size) age few =
         through _ (perform_atomic target me o p size age w) (after_atomic o p size age w omega)
           λ _ h. h

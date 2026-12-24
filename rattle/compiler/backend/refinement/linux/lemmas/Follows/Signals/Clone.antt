@@ -90,7 +90,7 @@ from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-failure_result :
+pub failure_result :
     (code : ℕ) → 0 < code → code < 4096 → from_bits i64 (toNat (negErrno code)) ≡ negsuc (code - 1)
 failure_result code positive small =
     let word : toNat (negErrno code) ≡ 2 ^ 64 - code = unfold negErrno all in omega in
@@ -217,9 +217,9 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) where
             stack.seam = seam;
             allocHistory = (wanted, found) ∷ now.kernel.allocHistory;
           })
-          (no_change now) stay.local.task stay.local.reserved stays (same_tasks stay sees)
-          sees.knows.task (refl, refl, refl) (λ _ _ _ found. inl found) (λ _ _ it. it) refl
-          (same_pages stay sees refl λ _. refl) sees.knows.reserved
+          (no_change now) stay.local.task stay.local.reserved (λ _ it. it) stays
+          (same_tasks stay sees) sees.knows.task (refl, refl, refl) (λ _ _ _ found. inl found)
+          (λ _ _ it. it) refl (same_pages stay sees refl λ _. refl) sees.knows.reserved
           (accounts_allocation sees.scene.ledger _ (wanted, found) refl refl
             (omega, omega, omega, omega, omega)) in
       elim [
@@ -340,6 +340,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) where
           table = same_table;
           opens = λ _ _ _ found. inl found;
           keeps_window = λ _ _ never. absurd (false≢true never);
+          keeps_opened = λ _ _. inl;
           guards = λ _ member. elim member [ ];
         }
 

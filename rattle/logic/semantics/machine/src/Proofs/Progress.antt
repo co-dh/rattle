@@ -31,16 +31,17 @@ from RattleMachine.Machine use
 from RattleMachine.Thread use
     Caller, Computation, Thread, at_node, calls, chooses, reserves, returns
 from RattleMachine.World use
-    RequestChoice, World, access_at, before_seq_cst, fill_buffers, latest_writes, may_write,
-    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, send_buffers,
-    skips_nothing_fenced, start_call, written
+    RequestChoice, World, access_at, before_seq_cst, fill_buffers, latest_writes, map_file,
+    may_write, needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads,
+    send_buffers, skips_nothing_fenced, start_call, written
 from RattleMemory.Memory use
     BlockKind, Memory, MemoryChoice, ThreadId, access, block_id, deallocate, find_block,
-    holds_static, is_pages, is_stack, is_thread_local, load_bytes, perform_memory, store_bytes
+    holds_static, is_file, is_pages, is_stack, is_thread_local, load_bytes, perform_memory,
+    store_bytes
 from RattleMemory.Result use Result, assume, done, impossible, require, required, undefined, ◌>>=◌
 from RattleTrees.Node use choose, fault, fin, op, ret
-from native.Bool use eqb, leb
-from native.List use get_elem?, take
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length, take
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -211,6 +212,13 @@ mod _ (target : Target) (me : ThreadId) where
             after _ _ (sending_goes footprint.sent loaded.1)
               λ sent. requiring (row.accepts sent.0) _ λ _. finishes
 
+  -- With no bytes received, a reply that could map a file maps nothing.
+  pub answering_goes : (maps : Bool) (buffers : List Buffer) (result : ℤ) (world : World)
+      → Goes
+          (cond maps (map_file target me [] result world) (fill_buffers target me buffers [] world))
+  answering_goes true _ _ _ = finishes
+  answering_goes false buffers _ world = filling_goes buffers world
+
   reply_goes : (it : OpenCall) (world : World)
       → Goes (
           perform target me
@@ -219,7 +227,8 @@ mod _ (target : Target) (me : ThreadId) where
             world)
   reply_goes it world =
       let (result, small, allowed) = it.row.can_answer world.trace it.request in
-      after _ _ (filling_goes it.filled world) λ _.
+      after _ _ (
+          answering_goes (it.row.maps && eqb (length it.filled) 0) it.filled result world) λ _.
         assuming _ _ (λ i. fits_a_word target target.pointer_size result small i && allowed i)
           finishes
 
@@ -298,7 +307,8 @@ mod _ (target : Target) (me : ThreadId) (world : World) where
                 (is_pages found.1.kind
                   && eqb (pointer.address % target.page_size) 0
                   && (eqb (size % target.page_size) 0
-                      || eqb (pointer.address + size) (end_of found.1.addresses)))
+                      || eqb (pointer.address + size) (end_of found.1.addresses))
+                  && (not (is_file found.1.kind) || ltb size 0x4_0000))
                 _ finishes)
           λ _. finishes))
   has_choice (plain (map_pages size)) _ _ =

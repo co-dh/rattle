@@ -1,0 +1,470 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Linux maps a file: it asks for the file by its descriptor, finds a place, and fills the pages.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Rattle.linux.specs.Lemmas.Follows.Calls use HasResult, entering
+from Rattle.linux.specs.Lemmas.Follows.Follows use Stay, Then, Wp
+from Rattle.linux.specs.Lemmas.Follows.Group use Feels, dying, is_doomed
+from Rattle.linux.specs.Lemmas.Follows.Mapping.File use
+    MapsFile, during, hears, holding_at, holds, is_alive, is_asked, populates, readies, refuses,
+    sets_pages_aside
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Layouts use by_cases
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Map use
+    by_size, is_not_high, is_word, provides_zeros, wp_populating
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Placing use
+    IsError, address_is_result, listed_is_error, places, wanted
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Steps use
+    changes_space, handed_over, new_task, no_change, same_pages, same_tasks, wp_remapping
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Updates use page_updates, set_aside
+from Rattle.linux.specs.Lemmas.Follows.Rules use
+    accounts_allocation, as_last_step, assigned_own, own_task, unchanged, wp_attempt, wp_await,
+    wp_bind, wp_chance, wp_fail, wp_get, wp_modify, wp_pure, wp_request, wp_same, wp_weaken,
+    wp_when, ◌◁◌
+from Rattle.linux.specs.Lemmas.Follows.Scene use Scene, Sees, Setup, allocator_of, sleeps_on
+from Rattle.linux.specs.Lemmas.Follows.Signals.Clone use failure_result
+from Rattle.linux.specs.Lemmas.Follows.Signals.Quiet use some_is_some
+from Rattle.linux.specs.Lemmas.Follows.Signals.Steps use learns
+from Rattle.linux.specs.Lemmas.Follows.Space use Held
+from Rattle.linux.specs.Lemmas.Follows.Table use Duty, clear, doing
+from Rattle.linux.specs.Lemmas.Follows.Transfers.Words use truncated
+from Rattle.linux.specs.Lemmas.Services use
+    by_its_number, maps_file_of, register, service_of_call, which_mapping
+from Rattle.linux.specs.Observe use
+    add_mapped, are_map_flags, asks_to_unmap, bytes_asked, is_plain_allocation, opening_of,
+    with_opening
+from Rattle.x86_processor.specs.Instruction use Registers
+from Rattle.x86_processor.specs.Lemmas.User.Thread use IsContext
+from RattleIntegers.Integer use negsuc
+from RattleLanguage.Options use is_some
+from RattleLinux.SystemCalls use map_file
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use assigned
+from RattleThreads.Kernel use Service, Transfer, found_in, transfers
+from RattleThreads.Machine use
+    Phase, answered, asking, by_kernel, entered, has_refused, in_kernel, working
+from RattleThreads.Runs use stays, then_steps
+from X86.Base.Bits use toNat
+use X86.Base.Table
+from X86.Init use ◌#◌
+from X86.Proofs.Unfold use all
+from X86.State.Regs use UserRegs, r10, r8, r9, rax, rdi, rdx, rsi
+use X86.Std.BitVec
+use X86.Std.Option
+from X86User.Abi.Errno use EINTR, ENOMEM, validErrno
+from X86User.Abi.Flags use flagIf, has, hasFlags
+use X86User.Abi.Sysno
+from X86User.Linux.Choose use choose
+from X86User.Linux.External.Marshal use argNat
+from X86User.Linux.External.Signature use Param, Param-truncate
+from X86User.Linux.Interface use KernelChoice, KernelChoice-allows
+from X86User.Linux.Interface.Notice use mapped
+from X86User.Linux.Interface.Request use openMapping
+from X86User.Linux.Mm.Allocator use Allocator
+from X86User.Linux.Mm.Mmap use
+    badMapFlags, errorAmong, isZeros, lockIfAsked, mapAnonymous, mapDenied, mapFile, mapNamed,
+    mayUnmapOld, mmap, populateFromFile
+use X86User.Linux.Mm.PageRange
+from X86User.Linux.Mm.PageRange use nowhere, pagesFor
+from X86User.Linux.Mm.Pages use State-roomFor, isProtection, readWrite
+from X86User.Linux.Monad use
+    M, askWorld, demand, failAmong, failAny, failIf, forM, isErrno, mayFail, modifyMm, negErrno,
+    notify, onFail, orFail, syscallArgs, when
+from X86User.Linux.State use PageRange, Scope-alone, State, SyscallArgs, ThreadGroup-dying, onMm
+from X86User.Linux.Syscalls use doSyscall
+use X86User.Machine.Interface
+from X86User.Machine.Interface use OrError, U64, notice
+from X86User.Machine.KernelOps use get, getModifyState, request
+use X86User.Machine.KernelProg
+from X86User.Machine.KernelProg use KernelReq, ◌>>=◌, ◌>>◌
+from X86User.Proofs.Unfold use all as x86_user-specs-Proofs-Unfold-all
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (allocator : Allocator) (cause : SyscallArgs) (size : U64) where
+  abbrev pub placed : (is_high : State → Bool) → M U64
+  placed is_high =
+      onFail (do kernel ← get; by_size allocator cause size (is_high kernel))
+        λ _. do notify (mapped none); mayFail failAny
+
+  abbrev pub fills_from : (source start : U64) → M U64
+  fills_from source start = do
+    populateFromFile start size (3 # 64) source (0 # 64) false false false
+    KernelProg.pure start
+
+  abbrev pub copies : (is_high : State → Bool) (file : U64) → M U64
+  copies is_high file = do
+    found ←
+        askWorld (openMapping size (3 # 64) (2 # 64) file (0 # 64))
+          (λ reply. errorAmong (λ error. validErrno error) reply.0)
+          λ kernel. ThreadGroup-dying kernel.group
+    onFail
+        (do
+          source ← orFail (Option.getD found (OrError.error EINTR, true)).0
+          start ← placed is_high
+          fills_from source start)
+        λ _. KernelProg.pure tt
+
+  pub copies_a_file : (file : U64)
+      → mmap allocator cause (0 # 64) size (3 # 64) (2 # 64) file (0 # 64)
+        ≡ copies (λ _. false) (Param-truncate file Param.int)
+  unfolding all mmap mapAnonymous mapFile mapNamed mayUnmapOld isZeros badMapFlags flagIf forM
+      lockIfAsked when failIf demand KernelProg.bind has hasFlags isProtection isErrno readWrite
+      State-roomFor get getModifyState request onFail
+  copies_a_file file =
+      λ i. copies (λ kernel. is_not_high kernel size i) (Param-truncate file Param.int)
+
+valid_is_error : (code : ℕ) → validErrno code ≡ true → IsError code
+valid_is_error code valid =
+    (code - 1, failure_result code (grind_qf only valid) (grind_qf only valid))
+
+mod _ {setup : Setup} {slot : ℕ} {A : Type 0} {Returns : A → Stay setup → Type 0}
+    {Fails Between : ℕ → Stay setup → Type 0} {stay : Stay setup} where
+  wp_on_fail : (program : M A) (cleanup : ℕ → M (Unit {0}))
+      → Wp slot Returns Between program stay
+      → ((code : ℕ) (last : Stay setup)
+          → Between code last
+          → Wp slot (λ _. Fails code) Fails (cleanup code) last)
+      → Wp slot Returns Fails (onFail program cleanup) stay
+  unfolding onFail
+  wp_on_fail program _ h cleans = wp_bind _ _ (
+      wp_attempt program (
+        wp_weaken h (λ _ _ it. wp_pure it)
+          λ code last it.
+            wp_bind _ _
+              (wp_weaken (cleans code last it) (λ _ _ done. wp_fail code done) λ _ _ it. it)))
+
+abbrev pub IsFileCause : SyscallArgs → Type 0
+IsFileCause cause =
+    (hint : PageRange) (found : Option PageRange)
+    → (is_plain_allocation (wanted cause hint, found) ≡ true)
+      × (asks_to_unmap (wanted cause hint, found) ≡ false)
+      × (bytes_asked (wanted cause hint, found) ≡ 0)
+
+mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size file : U64)
+    (wants : Transfer) (is_file : MapsFile setup size file wants) where
+  abbrev stays_at : Phase → Duty → Option Held → (is_drained has_stored : Bool) → Stay setup
+  stays_at = during setup slot id registers size file wants is_file
+
+  abbrev Gives : U64 → Stay setup → Type 0
+  Gives = HasResult slot registers (transfers wants)
+
+  abbrev Fails : ℕ → Stay setup → Type 0
+  Fails code = Gives (negErrno code)
+
+  -- Linux knows the file, and the call holds no pages yet.
+  abbrev waiting : Stay setup
+  waiting =
+      stays_at (asking []) (doing (opening_of size file).request [])
+        (holds setup slot id registers size file wants is_file nowhere none) false true
+
+  -- The program sees any error as -1. Which one the thread returns, Linux chooses later.
+  ends_refused : {held : Option Held} (code : ℕ)
+      → IsError code
+      → Fails code (stays_at working clear held false true)
+  ends_refused {held} code (less_one, same) =
+      let before = stays_at working clear held false true in
+      let task = (stays_at (answered (negsuc less_one)) clear none false true).local.task in
+      (refl,
+        inr (refl,
+          λ now sees. (_,
+            as_last_step
+              ◁ changes_space before sees now.kernel.mm
+                  (record (no_change now) { tasks = assigned now.process.tasks id task }) task none
+                  (λ _ it. it)
+                  (then_steps id sees.scene.is_running
+                    (by_kernel (own_task sees refl)
+                      (has_refused less_one (ap is_some is_file.has_size)))
+                    stays)
+                  (new_task before sees task refl refl refl refl)
+                  (inl (assigned_own now.process.tasks id task))
+                  (let (no_sent, no_filled, no_lent) = is_file.uses_nothing in
+                    rw (no_sent, no_filled, no_lent) (refl, refl, refl))
+                  (λ _ _ _ found. inl found) (λ _ _ never. absurd (false≢true never)) refl
+                  (same_pages before sees refl λ _. refl) tt sees.scene.ledger,
+            (λ i. in_kernel registers (transfers wants) (answered (sym same i)), refl))))
+
+  refuses_place : (code : ℕ)
+      → IsError code
+      → Wp slot (λ _. Fails code) Fails (do notify (mapped none); mayFail failAny) waiting
+  unfolding notify mayFail failAny choose KernelChoice-allows
+  refuses_place code is_error = wp_bind _ _ (
+      wp_request (KernelReq.notify (mapped none)) λ now sees. (_,
+        refuses setup slot id registers size file wants is_file sees (notice slot (mapped none))
+          (refl, refl,
+            λ i. record {
+              trace =
+                  ap (λ asked. add_mapped now.process.trace slot asked none)
+                    (sees.knows.reserved.0 _ refl) i;
+              opened = now.reserved.opened;
+            }),
+        wp_bind _ _ (
+          wp_chance _ λ it.
+            wp_when it _
+              (λ _. wp_bind _ _ (
+                wp_request (KernelReq.choose KernelChoice.anyErrno)
+                  λ other valid. wp_fail other (ends_refused other (valid_is_error other valid))))
+              λ _. ends_refused code is_error)))
+
+  -- Linux has given the call these pages, which nobody else can see.
+  abbrev HasPages : U64 → Stay setup → Type 0
+  HasPages start last =
+      (part : PageRange) × (frame : ℕ) × (start ≡ PageRange.address part)
+      × (part.count ≡ pagesFor (toNat size))
+      × (0 < part.first × part.first + part.count < 2 ^ 35)
+      × (last ≡ stays_at (asking []) (doing (opening_of size file).request [])
+            (holding_at setup slot id registers size file wants is_file part frame true true
+              (λ _. 0) (opening_of size file))
+            false true)
+
+  abbrev HasNone : ℕ → Stay setup → Type 0
+  HasNone code last = IsError code × (last ≡ waiting)
+
+  mod _ (cause : SyscallArgs) (is_cause : IsFileCause cause) (is_positive : 0 < toNat size) where
+    finds_place :
+        Wp slot HasPages HasNone
+          (do kernel ← get; by_size (allocator_of setup) cause size false)
+          waiting
+    unfolding failAmong choose KernelChoice-allows modifyMm onMm PageRange.of
+    finds_place = wp_bind _ _ (
+        wp_get λ _ _. wp_bind _ _ (
+          wp_when _ _
+            (λ is_zero. absurd (grind_qf only (is_zero, is_positive, BitVec.toNat_ofNat 64 0)))
+            λ _. wp_bind _ _ (
+              wp_when _ _
+                (λ _. wp_bind _ _ (
+                  wp_request (KernelReq.choose (KernelChoice.errno ENOMEM mapDenied)) λ code listed.
+                    wp_fail code (listed_is_error code (grind_qf only listed), refl)))
+                λ _. places cause (PageRange.of (0 # 64) size) λ now sees.
+                  let hint = PageRange.of (0 # 64) size in
+                  let same_ledger =
+                    λ (found : Option PageRange)
+                        (is_known : (is_plain_allocation (wanted cause hint, found) ≡ true)
+                          × (asks_to_unmap (wanted cause hint, found) ≡ false)
+                          × (bytes_asked (wanted cause hint, found) ≡ 0)).
+                      accounts_allocation sees.scene.ledger now.process.ledger
+                        (wanted cause hint, found) refl is_known.0
+                        (omega is_known.2, rw is_known.1 omega, omega, λ _. omega, omega) in
+                  (λ code is_error. (_,
+                      changes_space waiting sees
+                        (handed_over (wanted cause hint) set_aside now.kernel.mm none)
+                        (no_change now) waiting.local.task waiting.local.reserved (λ _ it. it) stays
+                        (same_tasks waiting sees) sees.knows.task (refl, refl, refl)
+                        (λ _ _ _ found. inl found) (λ _ _ it. it) refl
+                        (same_pages waiting sees refl λ _. refl) sees.knows.reserved
+                        (same_ledger none (is_cause hint none)),
+                      (is_error, refl)),
+                    λ part free same_count rewrites fixes. (_,
+                      sets_pages_aside setup slot id registers size file wants is_file sees
+                        (handed_over (wanted cause hint) set_aside now.kernel.mm (some part)) part
+                        (unfold page_updates in refl) free rewrites fixes
+                        (same_ledger (some part) (is_cause hint (some part))),
+                      wp_bind _ _ (
+                        wp_modify _ λ _ later. (_,
+                          readies setup slot id registers size file wants is_file later,
+                          wp_pure (part, now.kernel.nextFrame, refl, same_count, free.in_bounds,
+                            refl))))))))
+
+    is_placed : Wp slot HasPages Fails (placed (allocator_of setup) cause size λ _. false) waiting
+    is_placed = wp_on_fail _ _ finds_place λ code last (is_error, same).
+        subst
+          (λ last. Wp slot (λ _. Fails code) Fails (do notify (mapped none); mayFail failAny) last)
+          (sym same) (refuses_place code is_error)
+
+    fills_them : (source start : U64) (last : Stay setup)
+        → HasPages start last
+        → Wp slot Gives Fails (fills_from (allocator_of setup) cause size source start) last
+    fills_them source start last (part, frame, is_start, is_count, in_bounds, is_last) =
+        let program = fills_from (allocator_of setup) cause size source in
+        subst (λ start. Wp slot Gives Fails (program start) last) (sym is_start)
+          (subst (Wp slot Gives Fails (program (PageRange.address part))) (sym is_last) (
+            wp_bind _ _ (
+              populates setup slot id registers size file wants is_file source part frame is_count
+                in_bounds (unfold pagesFor in omega (is_count, is_positive))
+                (wp_pure (refl,
+                  inr (refl,
+                    λ _ sees. (_, unchanged sees,
+                      (λ i.
+                        in_kernel registers (transfers wants)
+                          (answered (sym (address_is_result part (omega in_bounds)) i)),
+                      refl))))))))
+
+    -- What the call has by the reply to its request for the file.
+    abbrev HasHeard : Option (OrError U64 × Bool) → Stay setup → Type 0
+    HasHeard none last = (is_doomed last.local.mood ≡ true) × (sleeps_on last.local.task ≡ none)
+    HasHeard (some (OrError.error code, _)) last = Fails code last
+    HasHeard (some (OrError.ok _, _)) last = last ≡ waiting
+
+    abbrev goes_on : Option (OrError U64 × Bool) → M U64
+    goes_on found =
+        onFail
+          (do
+            source ← orFail (Option.getD found (OrError.error EINTR, true)).0
+            start ← placed (allocator_of setup) cause size λ _. false
+            fills_from (allocator_of setup) cause size source start)
+          λ _. KernelProg.pure tt
+
+    passes_on : (program : M U64) (last : Stay setup)
+        → Wp slot Gives Fails program last
+        → Wp slot Gives Fails (onFail program λ _. KernelProg.pure tt) last
+    passes_on _ _ h = wp_on_fail _ _ h λ _ _ it. wp_pure it
+
+    after_reply : (found : Option (OrError U64 × Bool)) (last : Stay setup)
+        → HasHeard found last
+        → Wp slot Gives Fails (goes_on found) last
+    unfolding orFail X86User.Linux.Monad.fail
+    after_reply none last (is_over, awake) =
+        passes_on _ last (wp_bind _ _ (wp_fail EINTR (awake, inl is_over)))
+    after_reply (some (OrError.error code, _)) last fails =
+        passes_on _ last (wp_bind _ _ (wp_fail code fails))
+    after_reply (some (OrError.ok source, late)) last same =
+        subst (Wp slot Gives Fails (goes_on (some (OrError.ok source, late)))) (sym same) (
+          passes_on _ waiting (
+            wp_bind _ _ (
+              wp_pure (
+                wp_bind _ _ (
+                  wp_weaken is_placed (λ start last it. fills_them source start last it)
+                    λ _ _ it. it)))))
+
+    opened_already : {now : Scene setup}
+        → Sees slot waiting.local now
+        → with_opening now.reserved.opened slot (some (opening_of size file)) ≡ now.reserved.opened
+    opened_already {now} sees = fun_ext λ other.
+        by_cases (eqb other slot) (λ own. grind_qf only (own, sees.knows.reserved.0 _ refl))
+          λ differs. grind_qf only differs
+
+    after_answer : {now : Scene setup}
+        → Sees slot waiting.local now
+        → (found : OrError U64 × Bool) → errorAmong (λ error. validErrno error) found.0 ≡ true
+        → Then slot waiting now now.kernel
+            (now.events
+              ++ [ Interface.reply slot (openMapping size (3 # 64) (2 # 64) file (0 # 64)) found ])
+            (Wp slot Gives Fails (goes_on (some found)))
+    unfolding X86.Std.BitVec.toNat X86.Std.BitVec.ofNat errorAmong
+    after_answer sees (OrError.error code, late) valid = (_,
+        refuses setup slot id registers size file wants is_file sees _ (refl, refl, refl),
+        after_reply (some (OrError.error code, late)) _
+          (ends_refused code (valid_is_error code valid)))
+    after_answer {now} sees (OrError.ok source, late) _ = (_,
+        hears setup slot id registers size file wants is_file sees _ (opening_of size file) refl
+          refl λ i. record { trace = now.process.trace; opened = sym (opened_already sees) i },
+        after_reply (some (OrError.ok source, late)) _ refl)
+
+    pub maps_a_file :
+        Wp slot Gives Fails
+          (copies (allocator_of setup) cause size (λ _. false) file)
+          (stays_at entered clear none false true)
+    unfolding askWorld Feels X86User.Machine.KernelOps.admitIf
+    maps_a_file = wp_bind _ _ (
+        wp_bind _ _ (
+          wp_request (KernelReq.send _ λ x. x) λ now sees. (_,
+            is_asked setup slot id registers size file wants is_file sees,
+            wp_await _ _ _ (tt,
+              λ now sees. (is_alive now.kernel.groupExit,
+                λ over. (_, learns _ sees dying (sym (some_is_some now.kernel.groupExit) ∙ over),
+                  after_reply none _ (refl, refl)),
+                λ found valid _. after_answer sees found valid)))))
+
+file_calls : (setup : Setup) (size file : U64)
+    → 0 < toNat size
+    → MapsFile setup size file (maps_file_of (toNat file % 2 ^ 32) (toNat size))
+file_calls _ size _ has_bytes = record {
+  row = map_file;
+  is_listed = refl;
+  has_size = refl;
+  has_bytes = has_bytes;
+  uses_nothing = (refl, refl, refl);
+  asks = refl;
+  may_refuse = λ _. refl;
+  may_map = λ _ bytes start same_size are_bytes on_page not_low fits.
+      rw (same_size, are_bytes) (grind only (on_page, not_low, fits));
+}
+
+provides_file :
+    (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (context : UserRegs)
+    (service : Service)
+    → IsContext registers context
+    → (eqb (register registers rdi) 0
+        && ltb 0 (register registers rsi)
+        && eqb (register registers rdx) 3
+        && ltb (register registers r8) (2 ^ 32)
+        && eqb (register registers r9) 0)
+      ≡ true
+    → register registers r10 ≡ 2
+    → transfers (maps_file_of (register registers r8) (register registers rsi)) ≡ service
+    → Wp slot
+        (HasResult slot registers service)
+        (λ code. HasResult slot registers service (negErrno code))
+        (doSyscall (allocator_of setup) Scope-alone slot context Sysno.mmap)
+        (entering setup id (in_kernel registers service entered))
+unfolding doSyscall syscallArgs
+provides_file setup slot id registers context service is_context fit is_private same =
+    let value = register registers in
+    let cause : SyscallArgs = record { call = Sysno.mmap; args = syscallArgs context } in
+    let start = is_context.same_gpr rdi cc cc ∙ is_word _ 0 (grind_qf only fit) in
+    let size = is_context.same_gpr rsi cc cc in
+    let rights = is_context.same_gpr rdx cc cc ∙ is_word _ 3 (grind_qf only fit) in
+    let kind = is_context.same_gpr r10 cc cc ∙ is_word _ 2 is_private in
+    let number = is_context.same_gpr r8 cc cc in
+    let offset = is_context.same_gpr r9 cc cc ∙ is_word _ 0 (grind_qf only fit) in
+    let file = Param-truncate (Table.get registers.gpr r8) Param.int in
+    let is_small : value r8 < 2 ^ 32 = grind only fit in
+    let same_file : toNat file % 2 ^ 32 ≡ value r8 =
+      omega (truncated (Table.get registers.gpr r8), is_small) in
+    let wants = maps_file_of (toNat file % 2 ^ 32) (value rsi) in
+    let is_cause : IsFileCause cause =
+      unfold argNat BitVec.toNat BitVec.ofNat in
+      λ hint _.
+        (λ i.
+            eqb (toNat (start i)) 0
+            && eqb (toNat (rights i)) 3
+            && (are_map_flags (toNat (kind i)) || eqb (toNat (kind i)) 2),
+          refl,
+          ap (λ from_file. cond from_file 0 (hint.count * 4096)) λ i. eqb (toNat (kind i)) 2) in
+    subst
+      (λ it.
+        Wp slot (HasResult slot registers it) (λ code. HasResult slot registers it (negErrno code))
+          (doSyscall (allocator_of setup) Scope-alone slot context Sysno.mmap)
+          (entering setup id (in_kernel registers it entered)))
+      (ap (λ it. transfers (maps_file_of it (value rsi))) same_file ∙ same)
+      (wp_remapping _ _ refl refl (
+        wp_populating _ _ (
+          wp_same _
+            ((λ i.
+                mmap (allocator_of setup) cause (start i) (size i) (rights i) (kind i) (number i)
+                  (offset i))
+              ∙ copies_a_file (allocator_of setup) cause (Table.get registers.gpr rsi)
+                  (Table.get registers.gpr r8))
+            (maps_a_file setup slot id registers (Table.get registers.gpr rsi) file wants
+              (file_calls setup (Table.get registers.gpr rsi) file (grind_qf only fit)) cause
+              is_cause (grind_qf only fit)))))
+
+pub provides_mmap :
+    (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (context : UserRegs)
+    (service : Service) (seen : ℕ → ℕ)
+    → IsContext registers context
+    → register registers rax ≡ Sysno.number Sysno.mmap
+    → service_of_call registers ≡ some service
+    → let own = found_in seen service in
+      Wp slot
+        (HasResult slot registers own)
+        (λ code. HasResult slot registers own (negErrno code))
+        (doSyscall (allocator_of setup) Scope-alone slot context Sysno.mmap)
+        (entering setup id (in_kernel registers own entered))
+provides_mmap setup slot id registers context service seen is_context is_number is_service =
+    let number : register registers rax ≡ 9 =
+      is_number ∙ unfold x86_user-specs-Proofs-Unfold-all in refl in
+    elim (which_mapping (register registers) service
+      (by_its_number registers 9 service number is_service)) [
+        | inl it ↦
+            provides_file setup slot id registers context (found_in seen service) is_context it.0
+              it.1 (ap (found_in seen) it.2)
+        | inr it ↦
+            provides_zeros setup slot id registers context (found_in seen service) is_context it.0
+              (ap (found_in seen) it.1)
+      ]

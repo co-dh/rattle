@@ -1,0 +1,141 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The bytes of a file as Linux puts them into pages, one piece after the other.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.linux.specs.Lemmas.Follows.Transfers.Words use length_of_numbers
+from Rattle.linux.specs.Observe use numbers, with_zeros
+from RattleLanguage.Bytes use range
+from RattleThreads.Kernel use bytes_in, filled_with
+from X86.Base.Bits use Byte
+from X86.Init use ◌#◌
+from X86.Std.BitVec use toNat_lt
+use X86.Std.List
+from X86User.Proofs.Basics use length_map, length_range'
+from native.List use get_or, length, replicate, take
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+-- The pages from `start` on hold what the call has read so far.
+abbrev pub HoldsRead : (bytes : ℕ → ℕ) (start : ℕ) (read : List ℕ) → Type 0
+HoldsRead bytes start read =
+    ((address : ℕ) → bytes address < 256) × (bytes_in bytes start (length read) ≡ read)
+
+are_small : (bytes : List Byte) (place : ℕ) → get_or (numbers bytes) place 0 < 256
+are_small [] _ = omega
+are_small (first ∷ _) zero = toNat_lt first
+are_small (_ ∷ rest) (suc place) = are_small rest place
+
+reads_list : (bytes : ℕ → ℕ) (start : ℕ) (list : List ℕ)
+    → ((place : ℕ) → place < length list → bytes (start + place) ≡ get_or list place 0)
+    → bytes_in bytes start (length list) ≡ list
+reads_list _ _ [] _ = refl
+reads_list bytes start (first ∷ rest) same = λ i.
+    (ap bytes {x = start} {y = start + 0} omega ∙ same 0 omega) i
+    ∷ reads_list bytes (suc start) rest
+        (λ place inside.
+          ap bytes {x = suc start + place} {y = start + suc place} omega ∙ same (suc place) omega)
+        i
+
+is_head : {a b : ℕ} {rest others : List ℕ} → a ∷ rest ≡ b ∷ others → (a ≡ b) × (rest ≡ others)
+is_head same = (cc, cc)
+
+then_reads : (old new : ℕ → ℕ) (start : ℕ) (read more : List ℕ)
+    → bytes_in old start (length read) ≡ read
+    → ((address : ℕ) → address < start + length read → new address ≡ old address)
+    → ((place : ℕ) → place < length more → new (start + length read + place) ≡ get_or more place 0)
+    → bytes_in new start (length (read ++ more)) ≡ read ++ more
+then_reads _ new start [] more _ _ holds =
+    reads_list new start more
+      λ place inside. ap new {x = start + place} {y = start + 0 + place} omega ∙ holds place inside
+then_reads old new start (first ∷ rest) more was kept holds = λ i.
+    (kept start omega ∙ (is_head was).0) i
+    ∷ then_reads old new (suc start) rest more (is_head was).1 (λ address low. kept address omega)
+        (λ place inside.
+          ap new {x = suc start + length rest + place} {y = start + suc (length rest) + place} omega
+          ∙ holds place inside)
+        i
+
+pub reads_more : (old : ℕ → ℕ) (start : ℕ) (read : List ℕ) (more : List Byte)
+    → HoldsRead old start read
+    → HoldsRead
+        (filled_with [ range (start + length read) (List.length more) ] [ numbers more ] old)
+        start
+        (read ++ numbers more)
+reads_more old start read more (small, was) =
+    (λ address. grind_qf only (small address, are_small more (address - (start + length read))),
+      then_reads old _ start read (numbers more) was (λ address low. grind_qf only low)
+        λ place inside.
+          let same : start + length read + place - (start + length read) ≡ place = omega in
+          grind_qf only
+            (inside, length_of_numbers more, ap (λ (at : ℕ). get_or (numbers more) at 0) same))
+
+mod _ (bytes : ℕ → ℕ) where
+  only_zeros : (start size enough : ℕ)
+      → size ≤ enough
+      → ((address : ℕ) → start ≤ address → address < start + size → bytes address ≡ 0)
+      → bytes_in bytes start size ≡ take size (replicate enough 0)
+  unfolding replicate
+  only_zeros _ zero _ _ _ = refl
+  only_zeros _ (suc _) zero short _ = absurd omega
+  only_zeros start (suc size) (suc enough) short zeros = λ i.
+      zeros start omega omega i
+      ∷ only_zeros (suc start) size enough omega (λ address low high. zeros address omega omega) i
+
+  ends_with_zeros : (start size : ℕ) (read : List ℕ) (enough : ℕ)
+      → size ≤ enough
+      → bytes_in bytes start (length read) ≡ read
+      → ((address : ℕ) → start + length read ≤ address → address < start + size → bytes address ≡ 0)
+      → bytes_in bytes start size ≡ take size (read ++ replicate enough 0)
+  ends_with_zeros start size [] enough short _ zeros =
+      only_zeros start size enough short λ address low high. zeros address omega high
+  ends_with_zeros _ zero (_ ∷ _) _ _ _ _ = refl
+  ends_with_zeros start (suc size) (first ∷ rest) enough short was zeros = λ i.
+      (is_head was).0 i
+      ∷ ends_with_zeros (suc start) size rest enough omega (is_head was).1
+          (λ address low high. zeros address omega omega) i
+
+pub shows_zeros : (bytes : ℕ → ℕ) (start size : ℕ) (read : List ℕ)
+    → bytes_in bytes start (length read) ≡ read
+    → ((address : ℕ) → start + length read ≤ address → address < start + size → bytes address ≡ 0)
+    → bytes_in bytes start size ≡ with_zeros size read
+shows_zeros bytes start size read was zeros =
+    ends_with_zeros bytes start size read size omega was zeros
+
+-- What Linux stores after a file's end.
+abbrev pub zero_bytes : ℕ → List Byte
+zero_bytes count = List.map (λ _. 0 # 8) (List.range count)
+
+pub length_of_zeros : (count : ℕ) → List.length (zero_bytes count) ≡ count
+length_of_zeros count = length_map _ _ ∙ length_range' 0 count
+
+are_zero : (first count place : ℕ)
+    → get_or (numbers (List.map (λ _. 0 # 8) (List.range' first count))) place 0 ≡ 0
+unfolding X86.Std.BitVec.toNat X86.Std.BitVec.ofNat
+are_zero _ zero _ = refl
+are_zero _ (suc _) zero = refl
+are_zero first (suc count) (suc place) = are_zero (suc first) count place
+
+pub ends_file : (old : ℕ → ℕ) (start size : ℕ) (read : List ℕ) (count : ℕ)
+    → HoldsRead old start read
+    → size ≤ length read + count
+    → let new =
+        filled_with
+          [ range (start + length read) (List.length (zero_bytes count)) ]
+          [ numbers (zero_bytes count) ]
+          old in
+      ((address : ℕ) → new address < 256) × (bytes_in new start size ≡ with_zeros size read)
+ends_file old start size read count holds enough =
+    let bytes = zero_bytes count in
+    let new =
+      filled_with [ range (start + length read) (List.length bytes) ] [ numbers bytes ] old in
+    let still : bytes_in new start (length read) ≡ read =
+      let known : bytes_in new start (length (read ++ [])) ≡ read ++ [] =
+        then_reads old new start read [] holds.1 (λ address low. grind_qf only low)
+          λ _ never. absurd omega in
+      subst (λ list. bytes_in new start (length list) ≡ list) (append-nil read) known in
+    ((reads_more old start read bytes holds).0,
+      shows_zeros new start size read still λ address low high. grind_qf only (low, high, enough,
+        length_of_zeros count, length_of_numbers bytes,
+        are_zero 0 count (address - (start + length read))))

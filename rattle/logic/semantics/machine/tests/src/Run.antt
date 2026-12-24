@@ -90,22 +90,24 @@ abbrev pub is_finished : ScriptThread → Bool
 is_finished (ret_script _, []) = true
 is_finished _ = false
 
--- The hint that makes a turn's `map_pages` fail.
-abbrev pub heap_is_full : ℕ
-heap_is_full = 1000
+-- The hint that makes a turn's `map_pages` or system call fail.
+abbrev pub is_refused : ℕ
+is_refused = 1000
 
--- A system call receives the byte `hint`, or nothing if that is 0, with the first allowed result.
+-- A system call receives the byte `hint`, or nothing if that is 0, with result 1 or 0 or, if neither is
+-- allowed, a free address.
 abbrev pub reply_choice : World → (hint : ℕ) → OpenCall → List (List ℕ) × ℤ
 reply_choice world hint it =
     let received : List (List ℕ) = cond (eqb hint 0) [] [ [ hint ] ] in
     let is_allowed = λ (n : ℕ).
       it.row.allows world.trace
         (record { request = it.request; received = received; result = pos n }) in
-    (received, pos (cond (is_allowed 1) 1 (cond (is_allowed 0) 0 2)))
+    cond (eqb hint is_refused) ([], (it.row.can_answer world.trace it.request).0)
+      (received, pos (cond (is_allowed 1) 1 (cond (is_allowed 0) 0 (next_address world.memory))))
 
 abbrev pub request_choice : World → (hint : ℕ) (request : Request) → RequestChoice request
 request_choice world hint (plain (map_pages _)) =
-    only_if (not (eqb hint heap_is_full)) (next_address world.memory)
+    only_if (not (eqb hint is_refused)) (next_address world.memory)
 request_choice world _ (plain o) = memory_choice world.memory o
 request_choice world _ (remap_pages _ _ _) = some (next_address world.memory)
 request_choice _ age (atomic _ _ _ _) = age

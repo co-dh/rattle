@@ -15,7 +15,8 @@ from Rattle.linux.specs.Lemmas.Follows.Rules use
     accounts_log, all_snoc, as_last_step, assigned_own, own_moves, own_task, trace_snoc, wp_bind,
     wp_fail_if, wp_get_modify, wp_modify, wp_pure, wp_request, wp_when, ◌◁◌
 from Rattle.linux.specs.Lemmas.Follows.Scene use
-    Scene, Sees, Setup, allocator_of, ends_with, host_of, is_leaving, processor_of, sleeps_on
+    Scene, Sees, Setup, allocator_of, ends_with, host_of, is_leaving, processor_of, shown_by,
+    sleeps_on
 from Rattle.linux.specs.Lemmas.Follows.Signals.Held use
     held_is_blocked, is_blockable, kill_is_unblockable, updated_holds
 from Rattle.linux.specs.Lemmas.Follows.Signals.Lists use updated, updated_own
@@ -223,6 +224,7 @@ sending_set start = record {
   unshown = 0;
   filled = [];
   lent = none;
+  maps = none;
 }
 
 abbrev the_row : SystemCall
@@ -291,7 +293,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (star
           (then_steps id goes_on (by_kernel is_own sends) (
             then_steps id goes_on
               (by_kernel (assigned_own now.process.tasks id asked)
-                (replies the_row [] (pos 0) (block_call set) refl facts.0 facts.1 refl refl))
+                (replies the_row [] (pos 0) (block_call set) refl facts.0 facts.1 refl refl refl))
               stays))
 
     abbrev the_event : LinuxEvent
@@ -334,9 +336,10 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (star
                 (ap (ends_with {processor = processor_of setup}) is_own)
                 (ap (is_leaving {processor = processor_of setup}) is_own)
                 (all_snoc _ now.events the_event sees.scene.ordinary refl)
-                (ap (with_call now.process.trace) (sym own_seat)
-                  ∙ append_assoc now.process.trace [ requested slot (block_call set).request ]
-                      [ replied slot (block_call set) ]
+                (ap (λ (trace : List Event). record (shown_by now) { trace = trace })
+                    (ap (with_call now.process.trace) (sym own_seat)
+                      ∙ append_assoc now.process.trace [ requested slot (block_call set).request ]
+                          [ replied slot (block_call set) ])
                   ∙ trace_snoc now.events the_event sees.scene.trace)
                 (accounts_log sees.scene.ledger the_event refl);
           knows = record {
@@ -361,6 +364,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (star
           };
           opens = λ _ _ _ found. inl found;
           keeps_window = λ _ _ never. absurd (false≢true never);
+          keeps_opened = λ _ _. inl;
           guards = λ _ _ holds. holds;
         }
 
@@ -374,7 +378,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (star
           λ now sees. ((in_phase (answered (pos 0)) calm).local,
             as_last_step
               ◁ moves_on setup caller false no_patch (copying wanted (pos 0)) (answered (pos 0))
-                  calm [] now sees (has_copied λ _ never. absurd (false≢true never))
+                  calm [] now sees (has_copied λ _ never. absurd (false≢true never)) (λ _. refl)
                   λ _ member. elim member [ ],
             (ap (λ n. task_in setup caller (answered (from_bits i64 n))) (sym null_is_zero), refl))
 
@@ -444,7 +448,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (star
                     (sees.sound id).is_found registers caller.wants find (own_task sees refl) asks
                       old λ _ _. refl in
                   (_,
-                    enters_phase setup caller entered mood false no_patch sees
+                    enters_phase setup caller entered mood false no_patch sees (λ _. refl)
                       (holding [ bytes_in old (toNat start) 8 ]) mood no_patch [ the_buffer ]
                       now.process.trace now.events
                       (λ is_own.

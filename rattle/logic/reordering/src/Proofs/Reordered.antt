@@ -31,16 +31,17 @@ from RattleMachine.Machine use
 from RattleMachine.Statics use initial_memory
 from RattleMachine.Thread use
     Caller, Computation, Thread, ThreadStep, at_node, calls, chooses, new_thread, reserves, returns
-from RattleMachine.World use RequestChoice, World, fill_buffers, perform, refusals, start_call
+from RattleMachine.World use
+    RequestChoice, World, fill_buffers, map_file, perform, refusals, start_call
 from RattleMemory.Memory use Memory
 from RattleMemory.Result use Result, assume, done, impossible, undefined, ◌>>=◌
 from RattleReordering.Early use
     CanReorder, IsPaired, MayBeEarly, RepliesOnce, allowed_by, bare, early_calls, next_reply,
     result_of
 from RattleReordering.Proofs.Basics use
-    Gives, IsAwaiting, Started, anyway, awaited, awaiting, awaits_nothing, in_turn, is_set, is_true,
-    its_trace, joined, just, knowing, no_calls, no_more, one_more, outcome_of, redone, started,
-    unchanged
+    Gives, IsAwaiting, Started, adds_reply, anyway, awaited, awaiting, awaits_nothing, in_turn,
+    is_set, is_true, its_trace, joined, just, knowing, no_calls, no_more, one_more, outcome_of,
+    redone, started, unchanged
 from RattleReordering.Proofs.Retraced use
     IsNoReply, exchange, performing, replying, requesting, trace_after, traced
 from RattleTrees.Node use op
@@ -320,22 +321,36 @@ mod _ {program : Program} {is_early : String → Bool} (table : CanReorder progr
 
     -- ---- A request
 
+    abbrev without_filling : OpenCall → OpenCall
+    without_filling it = record it { row = record it.row { maps = false }; filled = [] }
+
+    fills_nothing : (it : OpenCall) (reply : List (List ℕ) × ℤ) (now : World)
+        → it.filled ≡ []
+        → it.row.maps ≡ false
+        → perform target me (await_reply it) reply now
+          ≡ perform target me (await_reply (without_filling it)) reply now
+    fills_nothing it reply now empty maps_nothing i =
+        perform target me
+          (await_reply (record it {
+            row = record it.row { maps = maps_nothing i };
+            filled = empty i;
+          }))
+          reply now
+
     at_once : (it : OpenCall) (result : ℤ) (now : World)
         → it.filled ≡ []
+        → it.row.maps ≡ false
         → program.system_calls it.request.name ≡ some it.row
         → allowed_by program (some it.row) it.request result ≡ true
         → perform target me (await_reply it) ([], result) now
           ≡ done (result, traced now (now.trace ++ [ replied me (bare it.request result) ]))
-    at_once it result now empty its_row allowed =
+    at_once it result now empty maps_nothing its_row allowed =
         let last : ℤ × World =
           (result, traced now (now.trace ++ [ replied me (bare it.request result) ])) in
         let same =
           table.ignores_the_trace it.request.name it.row its_row now.trace
             (bare it.request result) in
-        ap {B = Result (ℤ × World)}
-          (λ (filled : List Buffer).
-            perform target me (await_reply (record it { filled = filled })) ([], result) now)
-          empty
+        fills_nothing it ([], result) now empty maps_nothing
         ∙ ap (λ (b : Bool). assume b >>= λ _. done last)
             (ap (λ (b : Bool). fits (signed_word target) result && b) same ∙ allowed)
 
@@ -446,7 +461,7 @@ mod _ {program : Program} {is_early : String → Bool} (table : CanReorder progr
                 (sym facts.sleepers)
               ∙ awake in
             let reply =
-              at_once it guessed now (is_empty is_it) its_row
+              at_once it guessed now (is_empty is_it) may.maps_nothing its_row
                 (is_allowed it (next_reply future me) its_row may) in
             record {
               state = running (set (set others me waiting) me resumed) (traced after last);
@@ -498,7 +513,7 @@ mod _ {program : Program} {is_early : String → Bool} (table : CanReorder progr
     was_bare : (it : OpenCall) (received : List (List ℕ)) (result : ℤ)
         → Gives
             (WasBare it result)
-            (perform target me (await_reply (record it { filled = [] })) (received, result) world)
+            (perform target me (await_reply (without_filling it)) (received, result) world)
     was_bare it [] result =
         let b =
           fits (signed_word target) result && it.row.allows world.trace (bare it.request result) in
@@ -562,10 +577,9 @@ mod _ {program : Program} {is_early : String → Bool} (table : CanReorder progr
             }
         answering true is_it there =
             let bare_reply =
-              ap {B = Result (ℤ × World)}
-                (λ (filled : List Buffer).
-                  perform target me (await_reply (record it { filled = filled })) reply world)
-                (sym (empty is_it))
+              sym (
+                fills_nothing it reply world (empty is_it)
+                  (table.early_rows it.request.name it.row its_row is_it).maps_nothing)
               ∙ is in
             let (holds, is_answer, same_world) =
               subst (Gives (WasBare it reply.1)) bare_reply (was_bare it reply.0 reply.1) in
@@ -593,13 +607,7 @@ mod _ {program : Program} {is_early : String → Bool} (table : CanReorder progr
       a_reply : Simulated threads world (running (set threads me (resume answer)) after)
       a_reply = record {
         events = [ event ];
-        grows = subst (Gives λ (last : ℤ × World). world.trace ++ [ event ] ≡ (last.1).trace) is (
-            anyway _ _ (fill_buffers target me it.filled reply.0 world) λ _.
-              anyway _ _
-                (assume (
-                  fits (signed_word target) reply.1
-                  && it.row.allows world.trace (exchange it reply)))
-                λ _. refl);
+        grows = adds_reply target me it reply world is;
         once = λ _ holds. holds.1;
         follows = λ future others trace holds all.
             let (other, there, ahead) =

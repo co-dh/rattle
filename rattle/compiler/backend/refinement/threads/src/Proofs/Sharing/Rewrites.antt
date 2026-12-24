@@ -17,7 +17,7 @@ from RattleLanguage.Value use BlockId, Byte, Pointer, uninit
 from RattleMachine.History use Access, History, record_access
 from RattleMachine.World use World, access_at, perform_plain, plain_access
 from RattleMemory.Memory use
-    Block, Memory, MemoryChoice, ThreadId, block_id, has_address, holds_static, is_stack,
+    Block, Memory, MemoryChoice, ThreadId, block_id, has_address, holds_static, is_file, is_stack,
     mark_exposed, perform_memory, pointer_into
 from RattleMemory.Result use done, require, undefined, ◌>>=◌
 from RattleThreads.Buffers use assigned
@@ -150,6 +150,8 @@ mod _ {processor : Processor} (build : Build processor) (g : Global processor) (
         real_bytes = core.real_bytes;
         held_writable = λ thread other address wrote.
             (each_shape other).writable ∙ core.held_writable thread other address wrote;
+        files = λ address other is_filed is_mapped owned.
+            ap is_file (each_shape other).kind ∙ core.files address other is_filed is_mapped owned;
         unborn = core.unborn;
       }
 

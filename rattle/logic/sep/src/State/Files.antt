@@ -1,0 +1,353 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How a call that maps a file changes memory.
+mod Files {𝓁} where
+from Prim.Native.Nat use ◌%◌, ◌+◌, ℕ
+from RattleAssertions.Assertion {𝓁} use ◌∗◌, ◌⊢◌, ◌at◌, Assertion, emp, Resources
+from RattleAssertions.Derived {𝓁} use Update
+from RattleAssertions.Quantifiers use exists, given
+from RattleAssertions.Shares use whole
+from RattleDenotation.Operations use await_reply
+from RattleDenotation.Platform use Buffer, OpenCall
+from RattleIntegers.Integer use pos, ℤ
+from RattleLanguage.Bytes use Bytes, from_list, range, Range
+from RattleLanguage.Layout.Scalars use is_byte
+from RattleLanguage.MemoryOp use expose, map_pages, store
+from RattleLanguage.Options use all
+from RattleLanguage.Target use signed_word
+from RattleLanguage.Types use Declarations
+from RattleLanguage.Value use BlockId, byte, fits as value_fits, no_provenance, Pointer
+from RattleMachine.History use History
+from RattleMachine.World use fill_buffers, map_file, perform, perform_plain, World
+from RattleMemory.Memory use
+    Block, block_id, BlockKind, file_pages, mark_file, Memory, pages, ThreadId
+from RattleMemory.Result use ◌>>=◌ as and_with, assumed, done, Result
+from RattleSep.Obtaining use learn
+from RattleSep.Script {𝓁} use ◌▸◌
+from RattleSep.State.Accessing {𝓁} use get_set, shapes_with, unnoticed
+from RattleSep.State.Allocating {𝓁} use
+    block_of, core_knows, heap_allocate, heap_apart, heap_together, labels_of, Placed
+from RattleSep.State.Blocks {𝓁} use described, layout_change
+from RattleSep.State.Blocks.Exposing {𝓁} use marks_exposed
+from RattleSep.State.Buffers {𝓁} use
+    afterwards, AllFit, are_small, as_bytes, completed, ends_in, filled_in, fills, if_assumed,
+    incoming, reply_step, then_logged, world_step
+from RattleSep.State.Finding {𝓁} use labels_with, relabeled, which_label
+from RattleSep.State.Steps {𝓁} use beside, heap_store, holding_in, Runs
+from RattleSpecs.Proofs.SepAssertion {𝓁} use
+    ◌⨾◌, add_emp, alone, along, assoc, assoc', at_join, at_mono, at_split, comm, first, forget,
+    from_view, itself, mono, rotate, same, second, to_view
+from RattleSpecs.Proofs.SepGhost {𝓁} use variable_objective
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use
+    at_exists, choosing, for_each, for_each_beside, give, picking, there_is
+from RattleSpecs.Proofs.SepScript {𝓁} use
+    ◌>>=◌, ◌>>◌, begin, by, entailed, exact, finish, from, have, update
+from RattleTriples.Memory {𝓁} use
+    allocation, bytes_at, exposed, in_use, Machine, ThreadLocal, trace
+from RattleTriples.State {𝓁} use heap_state
+from RattleTriples.State.Blocks {𝓁} use
+    Complete, label_of, Labels, lasting_state, layout_state, locals_state, StaticsPlaced
+from RattleTriples.State.Bytes {𝓁} use
+    bytes_state, Contents, contents_of, shape, shape_of, shapes, stored_in
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, set
+from std.Bool use ◌&&◌, Bool, cond, false, true
+from std.List use [], ◌∷◌, List, map
+from std.Logic use inl, inr
+from std.Option use none, Option, some
+from std.Path use ◌∙◌, ◌≡◌, ap, refl, subst, sym
+
+-- What a call that maps a file gave: a new block at the address, with these bytes.
+mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ ⦃D : Declarations⦄ where
+  pub record Shown (numbers : List ℕ) (address : ℕ) (p : Pointer) : Type 0 where
+    pub at_address : p.address ≡ address
+    pub placed : Placed p (length numbers) D.target.page_size
+    pub are_bytes : all (λ n. ltb n 256) numbers ≡ true
+
+  -- A failed call shows nothing.
+  abbrev pub shown : (received : List (List ℕ)) (result : ℤ) → Assertion
+  shown [ numbers ] (pos address) = exists λ (p : Pointer).
+      given (Shown numbers address p) (
+        bytes_at whole p (length numbers) (from_list (as_bytes numbers))
+        ∗ allocation file_pages p (length numbers)
+        ∗ exposed p)
+  shown _ _ = emp
+
+  -- A file's block has a label, as a static's has. No static or thread local is affected.
+  lasting_file : (labels : Labels) (b : BlockId) (r : Range)
+      → labels b ≡ none
+      → lasting_state labels ⊢ lasting_state (relabeled labels b (file_pages, r))
+  unfolding locals_state
+  lasting_file labels b r unlabeled = for_each λ placed. for_each λ lists. for_each λ complete.
+      choosing _ (still_placed placed)
+        (choosing _ lists (give λ t j q item h. was_there t complete j q item h))
+    where
+      other : {x : BlockKind × Range} (j : BlockId)
+          → ¬ (file_pages ≡ x.0)
+          → relabeled labels b (file_pages, r) j ≡ some x
+          → labels j ≡ some x
+      other {x} j differs h = elim (which_label labels b (file_pages, r) x j h) [
+        | inl u ↦ absurd (differs (λ i. (u.1 i).0))
+        | inr u ↦ u.1
+      ]
+
+      was_there : {lists : ThreadId → List ThreadLocal} (t : ThreadId)
+          → ((t : ThreadId) → Complete labels t (lists t))
+          → Complete (relabeled labels b (file_pages, r)) t (lists t)
+      was_there t complete j q item h = complete t j q item (other j (λ e. cc only e) h)
+
+      still_placed : StaticsPlaced labels → StaticsPlaced (relabeled labels b (file_pages, r))
+      still_placed placed item p e =
+          let (there, unique) = placed item p e in
+          let differ : ¬ (there.0 ≡ b) = λ is.
+            let clash = sym unlabeled ∙ sym (ap labels is) ∙ there.2 in cc only clash in
+          let away : eqb there.0 b ≡ false = grind only differ in
+          ((there.0, there.1,
+              ap (λ t. cond t (some (file_pages, r)) (labels there.0)) away ∙ there.2),
+            λ j q h. unique j q (other j (λ e. cc only e) h))
+
+  marks_file : (memory : Memory) (h : History) (b : BlockId) (r : Range)
+      → Update emp
+          (heap_state memory h ∗ described b (in_use (pages, r)))
+          (heap_state (mark_file (some b) memory) h ∗ described b (in_use (file_pages, r)))
+  marks_file memory h b r = by do
+    begin [ "heap", "token" ]
+    have [ "heap" ] [ "core", "lasting" ] (heap_apart _ _)
+    d ← learn [ "core", "token" ] (core_knows memory h b pages r)
+    let old = block_of d
+    let it : Block = record old { kind = file_pages }
+    let later = set memory b it
+    let changed = λ (j : ℕ). get_set it memory b j old d.got
+    let marked : later ≡ mark_file (some b) memory =
+        ap
+          (λ (o : Option Block).
+            elim o as (λ _. Memory) [
+              | some block ↦ set memory b (record block { kind = file_pages })
+              | none ↦ memory
+            ])
+          (sym d.got)
+    let kept : ◌≡◌ {A = Contents} (contents_of memory) (contents_of later) =
+        unnoticed stored_in (get_elem? memory) b it (ap stored_in d.got) ∙ λ i j.
+        stored_in (sym (changed j) i)
+    have [ "core" ] [ "bytes", "layout" ] itself
+    update [ "layout", "token" ] [ "layout", "token" ] (
+        entailed (add_emp ⨾ comm _ _ ⨾ assoc _ _ _)
+        ▸ layout_change (shapes memory) b (shape old) (shape it) (in_use (pages, r)) 0 0
+            (ap shape_of d.got) refl (λ _ e. e) λ _ e _. e)
+    have [ "bytes" ] [ "bytes" ] (along (λ c. bytes_state c h) kept)
+    have [ "layout" ] [ "layout" ]
+        (along layout_state (shapes_with memory later b it changed))
+    have [ "lasting" ] [ "lasting" ] (
+        lasting_file (labels_of memory) b r (ap (λ y. label_of (shape_of y)) d.got)
+        ⨾ along lasting_state (labels_with memory later b it (file_pages, r) changed refl))
+    have [ "bytes", "layout", "lasting" ] [ "heap" ] (
+        assoc' _ _ _ ⨾ heap_together later h ⨾ along (λ m. heap_state m h) marked)
+    finish [ "heap", "token" ] itself
+
+  mod _ (me : ThreadId) where
+    -- The token shows that the block exists, even if it has no bytes.
+    heap_expose_allocated : (w : World) (kind : BlockKind) (p : Pointer) (size : ℕ)
+        → Runs me w
+            (allocation kind p size)
+            (λ _. allocation kind p size ∗ exposed p)
+            (perform_plain D.target me (expose p) tt w)
+    unfolding allocation exposed
+    heap_expose_allocated w kind p size = by do
+      begin [ "heap", "token" ]
+      z ← obtain "token" (at_exists _ _ _)
+      d ← learn [ "heap", "token" ] (
+          mono (heap_apart _ _ ⨾ first _) (from_view _ (variable_objective _ _ _ _))
+          ⨾ core_knows w.memory w.history z.0 kind (range p.address size))
+      update [ "heap" ] [ "heap", "known" ] (marks_exposed w.memory w.history (block_id p))
+      r ← obtain "known" (picking _ (z.0, block_of d, z.1, d.got))
+      have [ "known" ] [ "known" ] (
+          to_view (w.history.views me) (variable_objective _ _ _ _)
+          ⨾ at_mono _ (choosing _ (r, z.0, z.1) itself ⨾ same (exposed p)))
+      have [ "token" ] [ "token" ]
+          (at_mono _ (choosing _ z itself ⨾ same (allocation kind p size)))
+      finish [ "heap", "token", "known" ] (mono itself (at_join _ _ _) ⨾ give (refl, refl, refl))
+
+    abbrev finishing : Pointer → Unit {0} × World → Result World
+    finishing p it = done (record it.1 { memory = mark_file (block_id p) it.1.memory })
+
+    abbrev exposing : Pointer → Unit {0} × World → Result World
+    exposing p it = and_with (perform_plain D.target me (expose p) tt it.1) (finishing p)
+
+    mod _ (numbers : List ℕ) (address : ℕ) (F : Assertion) (p : Pointer)
+        (small : (all (λ n. ltb n 256) numbers ≡ true)
+          × (length (as_bytes numbers) ≡ length numbers)
+          × (as_bytes numbers ≡ map (λ n. byte (n % 256) no_provenance) numbers)) where
+      abbrev size : ℕ
+      size = length (as_bytes numbers)
+
+      abbrev contents : Bytes
+      contents = from_list (as_bytes numbers)
+
+      abbrev IsNew : Type 0
+      IsNew = (p.address ≡ address) × Placed p size D.target.page_size
+
+      abbrev Goal : Assertion
+      Goal = shown [ numbers ] (pos address) ∗ F
+
+      shows : IsNew
+          → allocation file_pages p size ∗ exposed p ∗ bytes_at whole p size contents ∗ F ⊢ Goal
+      shows new = by do
+        from [ "token", "exposed", "bytes", "frame" ]
+        have [ "token" ] [ "token" ] (along (allocation file_pages p) small.1)
+        have [ "bytes" ] [ "bytes" ] (along (λ n. bytes_at whole p n contents) small.1)
+        have [ "bytes", "token", "exposed" ] [ "shown" ] (
+            choosing _ p (
+              give (record {
+                at_address = new.0;
+                placed = subst (λ n. Placed p n D.target.page_size) small.1 new.1;
+                are_bytes = small.0;
+              })))
+        exact [ "shown", "frame" ] itself
+
+      marks : IsNew
+          → (w : World)
+          → Update emp
+              (holding_in me w
+                ((allocation pages p size ∗ exposed p) ∗ bytes_at whole p size contents ∗ F))
+              (world_step me w Goal (finishing p (tt, w)))
+      unfolding allocation
+      marks new w = by do
+        begin [ "heap", "mine" ]
+        have [ "mine" ] [ "token", "mine" ] (at_mono _ (assoc _ _ _) ⨾ at_split _ _ _)
+        z ← obtain "token" (at_exists _ _ _)
+        have [ "token" ] [ "token" ] (from_view _ (variable_objective _ _ _ _))
+        update [ "heap", "token" ] [ "heap", "token" ]
+            (marks_file w.memory w.history z.0 (range p.address size))
+        have [ "heap" ] [ "heap" ]
+            (along (λ o. heap_state (mark_file o w.memory) w.history) (sym z.1))
+        have [ "token" ] [ "token" ] (
+            to_view (w.history.views me) (variable_objective _ _ _ _)
+            ⨾ at_mono _ (choosing _ z itself ⨾ same (allocation file_pages p size)))
+        finish [ "heap", "token", "mine" ] (
+            mono itself (at_join _ _ _ ⨾ at_mono _ (shows new)) ⨾ give (refl, refl, refl))
+
+      stores : (w : World) (old : Bytes)
+          → Update emp
+              (holding_in me w (
+                given IsNew (bytes_at whole p size old ∗ allocation pages p size) ∗ F))
+              (world_step me w Goal (
+                  and_with (perform_plain D.target me (store p size 1 contents) tt w) (exposing p)))
+      stores w old = by do
+        begin [ "heap", "mine" ]
+        let A = allocation pages p size
+        let B = bytes_at whole p size contents
+        new ← obtain "mine" (
+            at_mono _ (
+              for_each_beside _ _ (there_is λ (_ : IsNew). (bytes_at whole p size old ∗ A) ∗ F))
+            ⨾ at_exists _ _ _)
+        update [ "heap", "mine" ] [ "after" ] (
+            entailed (mono itself (at_mono _ (assoc _ _ _)))
+            ▸ beside me w (store p size 1 contents) tt (bytes_at whole p size old) (A ∗ F) (λ _. B)
+                (heap_store me w p size 1 old contents omega)
+            ▸ ends_in me w (λ _. B ∗ A ∗ F) Goal
+                (perform_plain D.target me (store p size 1 contents) tt w) (exposing p)
+                λ it.
+                  entailed (mono itself (at_mono _ (rotate _ _ _)))
+                  ▸ beside me it.1 (expose p) tt A (B ∗ F) (λ _. A ∗ exposed p)
+                      (heap_expose_allocated it.1 pages p size)
+                  ▸ ends_in me it.1 (λ _. (A ∗ exposed p) ∗ B ∗ F) Goal
+                      (perform_plain D.target me (expose p) tt it.1) (finishing p)
+                      λ last. marks new last.1)
+        finish [ "after" ] itself
+
+    pub maps_file_in : (received : List (List ℕ)) (result : ℤ) (F : Assertion) (w : World)
+        → Update emp
+            (holding_in me w F)
+            (world_step me w (shown received result ∗ F) (map_file D.target me received result w))
+    maps_file_in [] _ F w =
+        entailed (choosing _ (refl, refl, refl) (mono itself (at_mono _ add_emp)))
+    maps_file_in [ numbers ] (pos address) F w =
+        let bytes = as_bytes numbers in
+        let size = length bytes in
+        let page = D.target.page_size in
+        let Q = shown [ numbers ] (pos address) ∗ F in
+        let zeros = λ (_ : ℕ). byte 0 no_provenance in
+        let IsNew = λ (p : Pointer). (p.address ≡ address) × Placed p size page in
+        let Mapped = λ (o : Option Pointer). elim o as (λ _. Assertion) [
+          | none ↦ emp
+          | some p ↦
+              given (IsNew p) (bytes_at whole p size zeros ∗ allocation pages p size)
+        ] in
+        let storing = λ (it : Option Pointer × World).
+          and_with (assumed it.0) λ start.
+            and_with (perform_plain D.target me (store start size 1 (from_list bytes)) tt it.1)
+              (exposing start) in
+        if_assumed me w _ Q _ (all is_byte bytes) λ valid.
+          let small = are_small numbers valid in
+          entailed (mono itself (at_mono _ add_emp))
+          ▸ beside me w (map_pages size) (some address) emp F Mapped (
+              entailed (first _)
+              ▸ heap_allocate me w (map_pages size) (some address) Mapped some pages
+                  (range address size) page (byte 0 no_provenance) refl refl (λ _. refl)
+                  (λ _. refl) λ p is placed. give (is, placed))
+          ▸ ends_in me w (λ o. Mapped o ∗ F) Q
+              (perform_plain D.target me (map_pages size) (some address) w) storing
+              (λ (o, after). elim o as (λ o.
+                Update emp (holding_in me after (Mapped o ∗ F))
+                  (world_step me after Q (storing (o, after)))) [
+                | none ↦ entailed forget
+                | some p ↦ stores numbers address F p small after zeros
+              ])
+    maps_file_in _ _ _ _ = entailed forget
+
+-- What the reply gives beside the buffers that it filled.
+abbrev pub brought : ⦃R : Resources⦄ ⦃M : Machine⦄ ⦃D : Declarations⦄
+    → OpenCall
+    → (received : List (List ℕ)) (result : ℤ) → Assertion
+brought call received result =
+    cond (call.row.maps && eqb (length call.filled) 0) (shown received result) emp
+
+mod _ ⦃R : Resources⦄ ⦃M : Machine⦄ ⦃D : Declarations⦄ (me : ThreadId) (w : World) where
+  mod _ (filled : List Buffer) (old : ℕ → Bytes) (received : List (List ℕ)) (result : ℤ)
+      (F : Assertion) where
+    abbrev Replies : (is_mapping : Bool) → Type (𝓁 + 1)
+    Replies is_mapping =
+        Update emp
+          (holding_in me w (incoming filled old ∗ F))
+          (world_step me w
+            (given (AllFit filled received) (
+              (filled_in filled old received ∗ cond is_mapping (shown received result) emp) ∗ F))
+            (cond is_mapping (map_file D.target me received result w)
+              (fill_buffers D.target me filled received w)))
+
+    only_fills : Replies false
+    only_fills =
+        fills me filled old received F w
+        ▸ entailed (
+            afterwards me w (for_each λ fit. choosing _ fit (mono alone itself))
+              (fill_buffers D.target me filled received w))
+
+  replied_in : (maps : Bool) (filled : List Buffer) (old : ℕ → Bytes) (received : List (List ℕ))
+      (result : ℤ) (F : Assertion)
+      → Replies filled old received result F (maps && eqb (length filled) 0)
+  replied_in true [] old received result F =
+      entailed (mono itself (at_mono _ (second _)))
+      ▸ maps_file_in me received result F w
+      ▸ entailed (
+          afterwards me w (mono add_emp itself ⨾ give tt) (map_file D.target me received result w))
+  replied_in true (b ∷ rest) old received result F =
+      let has_some : false ≡ eqb (length (b ∷ rest)) 0 = grind in
+      subst (Replies (b ∷ rest) old received result F) has_some
+        (only_fills (b ∷ rest) old received result F)
+  replied_in false filled old received result F = only_fills filled old received result F
+
+  pub heap_reply : (call : OpenCall) (received : List (List ℕ)) (result : ℤ) (old : ℕ → Bytes)
+      (F : Assertion)
+      → Update emp
+          (heap_state w.memory w.history ∗ (incoming call.filled old ∗ F) at w.history.views me)
+          (reply_step me w call received result
+            ((filled_in call.filled old received ∗ brought call received result) ∗ F)
+            (perform D.target me (await_reply call) (received, result) w))
+  heap_reply call received result old F =
+      replied_in call.row.maps call.filled old received result F
+      ▸ entailed (
+          then_logged me w call received result _ _
+            (value_fits (signed_word D.target) result
+              && call.row.allows w.trace (completed call received result)) refl)

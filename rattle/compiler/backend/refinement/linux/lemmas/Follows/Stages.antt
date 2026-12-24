@@ -25,12 +25,12 @@ from Rattle.linux.specs.Lemmas.Follows.Signals.Acts use act_keeps, hears_first
 from Rattle.linux.specs.Lemmas.Follows.Signals.Arrival use
     contests_nothing, lands_nothing, races_with_none, writes_nothing
 from Rattle.linux.specs.Lemmas.Follows.Signals.Subscribed use heard, heard_after
-from Rattle.linux.specs.Lemmas.Follows.Space use frame_for
+from Rattle.linux.specs.Lemmas.Follows.Space use Reservations, frame_for
 from Rattle.linux.specs.Lemmas.Follows.UserSteps use
     AllFollow, landing_keeps, memory_step_keeps, user_step_keeps
 from Rattle.linux.specs.NewMemory use IsInKernel
 use Rattle.linux.specs.Observe as Real
-from Rattle.linux.specs.Observe use LinuxEvent, add_event, observe, status_of
+from Rattle.linux.specs.Observe use LinuxEvent, observe, shown_in, status_of
 from Rattle.x86_processor.specs.Lemmas.ModelFacts use NoneShorter
 from Rattle.x86_processor.specs.Lemmas.User.Changes use forget_matches, prefetch_matches
 from Rattle.x86_processor.specs.Lemmas.User.Kernel use kernel_step_lengthens, user_step_lengthens
@@ -106,17 +106,30 @@ pub data Stage (setup : Setup) (real : RealMachine) (events : List LinuxEvent) :
 
 pub stage_follows_table : {setup : Setup} {real : RealMachine} {events : List LinuxEvent}
     → Stage setup real events
-    → IsRunFrom setup.inherited (foldl add_event [] events)
+    → IsRunFrom setup.inherited (shown_in events).trace
 stage_follows_table {setup} (live _ _ _ same tied _ _) =
-    subst (IsRunFrom setup.inherited) (tied.scene.trace ∙ ap (foldl add_event []) (sym same))
-      tied.table.is_run
+    subst (IsRunFrom setup.inherited)
+      (ap (λ it. it.trace) (tied.scene.trace ∙ ap shown_in (sym same))) tied.table.is_run
 stage_follows_table {setup} (over _ ended) =
     subst (IsRunFrom setup.inherited) ended.trace ended.table
+
+pub nothing_reserved : Reservations
+nothing_reserved = record {
+  holder = λ _. none;
+  frame_of = λ page. page;
+  page_of = λ frame. frame;
+  first_spare = 0;
+  is_ready = λ _. false;
+  is_filling = λ _. false;
+  written = λ _. 0;
+  opened = λ _. none;
+}
 
 -- All of a stage that fairness needs.
 pub record Summary (setup : Setup) : Type 0 where
   pub process : Middle.Process (processor_of setup)
   pub seats : ℕ → Option ThreadId
+  pub reserved : Reservations
   pub retired : ℕ → Bool
   pub is_ending : Bool
 
@@ -125,6 +138,7 @@ mod _ {setup : Setup} where
   of_scene now retired = record {
     process = now.process;
     seats = now.seats;
+    reserved = now.reserved;
     retired = retired;
     is_ending = is_some now.kernel.groupExit;
   }
@@ -133,6 +147,7 @@ mod _ {setup : Setup} where
   of_ending process = record {
     process = process;
     seats = λ _. none;
+    reserved = nothing_reserved;
     retired = λ _. false;
     is_ending = true;
   }
@@ -170,7 +185,7 @@ mod _ {setup : Setup} where
         → (new.retired slot ≡ false) × (old.retired slot || any (is_advance_of id) labels ≡ true)
 
   abbrev pub Shows : Summary setup → (slot page : ℕ) → Type 0
-  Shows it = InWindow setup.loading it.seats it.process.tasks
+  Shows it = InWindow setup.loading it.reserved it.seats it.process.tasks
 
   pub record Windows (old : Summary setup) (before : State) (activity : Activity)
       (after : RealMachine) (new : Summary setup) : Type 0 where

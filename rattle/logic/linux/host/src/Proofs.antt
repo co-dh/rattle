@@ -10,6 +10,7 @@ from RattleCallTable.Abi.Commands use PR_SET_NAME
 from RattleCallTable.Abi.Sysno use Sysno
 from RattleCallTable.Linux.External.Signature use Result, Signature
 from RattleDenotation.Platform use Buffer, Exchange, Footprint, SystemCall
+from RattleDescriptions.Linking.FileMaps {𝓁} use HasFileMap
 from RattleDescriptions.Linking.HostFacts {𝓁} use
     Has64BitPointers, HasSystemCall, HasTarget, Supports, SupportsAtomicPointers, SupportsMapping,
     SupportsSystemCalls, SupportsThreads, fact_for_call
@@ -25,13 +26,15 @@ from RattleLinux.Calls use so_linger
 from RattleLinux.Messages use message
 from RattleLinux.Proofs use attribute_row
 from RattleLinux.SystemCalls use
-    Entry, allowed, command_of, exit_group, exit_operands, linux_calls, may_receive, may_send,
-    may_start, may_take, meaning, report, room_of, row_of, same_name, starts_with, with_size
+    Entry, allowed, command_of, exit_group, exit_operands, linux_calls, map_file, map_operands,
+    may_receive, may_send, may_start, may_take, meaning, report, room_of, row_of, same_name,
+    starts_with, with_size
 from RattleLinux.Translation use
     Kind, add_operands, allows_counts, any_overlap, are_unanswered, bounds_result, call_with,
     ends_at_first_zero, has_form, has_forms, is_a_size, is_path, is_polled, is_unbounded,
     keeps_apart, kind_of, limit_of, narrow, number_at, size_of_room
 from RattleLinuxHost.Attributes use by_header_of, has_attribute, has_meaning, vetting
+from RattleLinuxHost.Files {𝓁} use has_file_map
 from RattleLinuxHost.Host {𝓁} use linux_host
 from RattleLinuxHost.Lists use has_list, row_with
 from RattleLinuxHost.Loading {𝓁} use known_linux_loader
@@ -45,14 +48,15 @@ from RattleSpecs.SystemCalls use
     MayLend, Parameter, Position, add_argument, add_arguments, any_overlap as buffers_overlap,
     at_cursor, at_offset, bounds_answer, filling, filling_items, filling_none, filling_queued,
     filling_struct, fills_bytes, fills_items, fills_queued, fills_struct, first_operands,
-    fixed_size, footprint_of, is_a_size as is_size_parameter, is_polled as is_polled_parameter,
-    keeps_apart as keeps_buffers_apart, last_operands, next_entry, next_u32, next_usize, no_entries,
-    operands_of, parameter_of, past_first, previous_u32, returns_count, returns_number,
-    returns_word, sending, sending_items, sending_none, sending_queued, sending_string, sends_bytes,
-    sends_items, sends_queued, sends_string, starting_as, starts_as, stops_program, takes_attribute,
-    takes_buffers, takes_header, takes_u8, updates_entries, updates_room, updates_size,
-    updates_struct, updating_entries, updating_none, updating_room, updating_size, updating_struct,
-    with_flags, with_u32, with_u8, with_usize
+    fixed_size, footprint_of, is_a_size as is_size_parameter, is_defined,
+    is_polled as is_polled_parameter, keeps_apart as keeps_buffers_apart, last_operands, next_entry,
+    next_u32, next_usize, no_entries, operands_of, parameter_of, past_first, previous_u32,
+    returns_count, returns_number, returns_word, sending, sending_items, sending_none,
+    sending_queued, sending_string, sends_bytes, sends_items, sends_queued, sends_string,
+    starting_as, starts_as, stops_program, takes_attribute, takes_buffers, takes_header, takes_u32,
+    takes_u8, takes_usize, updates_entries, updates_room, updates_size, updates_struct,
+    updating_entries, updating_none, updating_room, updating_size, updating_struct, with_flags,
+    with_u32, with_u8, with_usize
 from RattleSpecs.ThisTarget use targeting
 from RattleStatements.Linking.Programs {𝓁} use HostFact, KnownHost, nothing_foreign
 from native.Bool use eqb, ltb
@@ -571,6 +575,31 @@ has_exit listed = record {
   answers = λ _ _ _. tt;
 }
 
+-- A mapping of a file from its start. An empty one fails, so it is undefined here.
+abbrev pub maps_file : CallSignature
+maps_file = returns_word [ takes_u32, takes_usize ] λ argument. ltb 0 (argument 1)
+
+map_footprint : (arguments : List Argument)
+    → map parameter_of arguments ≡ [ takes_u32, takes_usize ]
+    → is_defined maps_file (footprint_of arguments) ≡ true
+    → map_operands (operands_of x86_64 arguments) ≡ some (footprint_of arguments)
+map_footprint [ with_u32 _, with_usize _ ] _ defined = grind_qf only defined
+map_footprint _ fits _ = absurd (cc only fits)
+
+pub has_map : {table : String → Option SystemCall} {name : String}
+    → table name ≡ some map_file
+    → HasCallAs (is_report name) x86_64 table name maps_file
+has_map listed = record {
+  row = map_file;
+  listed = listed;
+  loads = λ _ _. (refl, refl);
+  has_footprint = λ arguments fits _ defined _ _. map_footprint arguments fits defined;
+  accepts = λ _ _. refl;
+  kind = refl;
+  stops = refl;
+  answers = λ _ _ _. tt;
+}
+
 -- ---- Each allowed call's signature
 
 abbrev Described : (name : String) → Type 0
@@ -686,21 +715,23 @@ by_its_number name (own, Sysno.prctl) listed =
       (starts_with [ PR_SET_NAME ] (command_of own)) listed
 by_its_number name it listed = by_its_row name it none (row_of it) listed
 
-abbrev by_its_entry : (name : String) (is_report : Bool) (found : Option Entry)
-    → linux_calls name ≡ cond is_report (some report) (bind found meaning)
+abbrev by_its_entry : (name : String) (is_report is_map : Bool) (found : Option Entry)
+    → linux_calls name
+      ≡ cond is_report (some report) (cond is_map (some map_file) (bind found meaning))
     → Option (Described name)
-by_its_entry name true _ listed =
+by_its_entry name true _ _ listed =
     let has =
       has_row {table = linux_calls} {name = name} (λ _. true) Result.wide [ sends_bytes ] none tt
         listed in
     some (returns_count [ sends_bytes ], has.0 refl)
-by_its_entry name false (some it) listed = by_its_number name it listed
-by_its_entry _ false none _ = none
+by_its_entry _ false true _ listed = some (maps_file, has_map listed)
+by_its_entry name false false (some it) listed = by_its_number name it listed
+by_its_entry _ false false none _ = none
 
 abbrev described : (name : String) → Option (Described name)
 described name =
-    by_its_entry name (same_name "report" name) (find (λ (it : Entry). same_name it.0 name) allowed)
-      refl
+    by_its_entry name (same_name "report" name) (same_name "mmap" name)
+      (find (λ (it : Entry). same_name it.0 name) allowed) refl
 
 abbrev Shaped : Type 0
 Shaped = String × ((may_pass : (ℕ → ℕ) → Bool) → CallSignature)
@@ -773,7 +804,8 @@ known_linux limits = record {
         record { id = 4; Holds = SupportsMapping; proof = record { it = refl } },
         record { id = 5; Holds = SupportsThreads; proof = record { it = refl } },
         record { id = 6; Holds = SupportsSystemCalls; proof = record { it = refl } },
+        record { id = 7; Holds = HasFileMap "mmap"; proof = has_file_map limits },
       ]
       ++ map (λ (it : Entry). call_fact limits it.0) allowed
-      ++ [ call_fact limits "report" ];
+      ++ [ call_fact limits "mmap", call_fact limits "report" ];
 }

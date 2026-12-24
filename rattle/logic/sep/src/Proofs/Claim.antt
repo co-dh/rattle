@@ -28,7 +28,7 @@ from RattleMachine.Machine use
 from RattleMachine.Statics use initial_memory
 from RattleMachine.Thread use Thread, at_node
 from RattleMachine.World use
-    RequestChoice, World, fill_buffers, perform, perform_plain, send_buffers, start_call
+    RequestChoice, World, fill_buffers, map_file, perform, perform_plain, send_buffers, start_call
 from RattleMemory.Memory use Memory
 from RattleMemory.Result use Result, assume, done, impossible, require, required, undefined, ◌>>=◌
 from RattleSep.Conclusion use
@@ -38,7 +38,7 @@ from RattleTrees.Node use op, ret
 from RattleTriples.Fold use may_deadlock
 from RattleTriples.Outside use Outside, exited, is_setback, only_events, with_result
 from native.Bool use eqb
-from native.List use set
+from native.List use length, set
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop
@@ -121,7 +121,10 @@ not_counted g test target me w _ (await_reply call) (received, result) _ covers 
       count test (calls_of last.1.trace) ≡ count test (calls_of w.trace)
       → g.outside.sets_back it ≡ false in
     subst (λ (r : Result (ℤ × World)). IfDone r Q) e
-      (past (fill_buffers target me call.filled received w) _ Q λ _.
+      (past
+        (cond (call.row.maps && eqb (length call.filled) 0) (map_file target me received result w)
+          (fill_buffers target me call.filled received w))
+        _ Q λ _.
         past (assume (fits (signed_word target) result && call.row.allows w.trace it)) _ Q λ _ same.
           let counted = one_more test me it w.trace in
           uncounted (g.outside.sets_back it) (test it) (covers it) (omega only (counted, same)))

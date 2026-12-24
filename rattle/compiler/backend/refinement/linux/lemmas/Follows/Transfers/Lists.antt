@@ -453,6 +453,7 @@ mod _ (word : ℕ → U64) (it : ListCall) where
                 && (request.is_ordinary ∙ row.is_ordinary) i;
             row = it.meaning;
             has_row = row.is_listed;
+            gives_no_pages = refl;
             allows = λ trace given holds.
                 let event = reply_shown (in_pieces (sizes_of the_parts)) given asked in
                 let uses = λ (own : List ℕ) (sent : List (List ℕ)) (count : ℕ).

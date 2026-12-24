@@ -34,7 +34,7 @@ from Rattle.x86_processor.specs.Lemmas.Fetching use code_read
 from Rattle.x86_processor.specs.Lemmas.Text use trap_byte
 from Rattle.x86_processor.specs.Lemmas.User.Landing use
     internal_matches, sees_the_same, stays_drained
-from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches
+from Rattle.x86_processor.specs.Lemmas.User.Matches use Aside, MemoryMatches
 from Rattle.x86_processor.specs.Lemmas.User.Step use follows_user_step
 use Rattle.x86_processor.specs.Lemmas.User.Thread as User
 from Rattle.x86_processor.specs.Lemmas.User.Thread use
@@ -297,7 +297,7 @@ mod _ {setup : Setup} {now : Scene setup} {slot : ℕ} where
           asks)
 
   on_becoming :
-      {id : ThreadId} (process : Middle.Process (processor_of setup)) {is_spare : ℕ → Bool}
+      {id : ThreadId} (process : Middle.Process (processor_of setup)) {aside : Aside}
       {seat : ℕ → Option ThreadId}
       → ((context : UserRegs) → KernelFollows setup slot id context)
       → {task : Task (processor_of setup)} {thread : RealThread} {has_retired : Bool}
@@ -305,7 +305,7 @@ mod _ {setup : Setup} {now : Scene setup} {slot : ℕ} where
           (host_of setup)
           (linux_of setup)
           (pages_in now).frame_of
-          is_spare seat
+          aside seat
           (record process { mapped = now.process.mapped })
           slot id
           (now.process.stable id)
@@ -330,7 +330,7 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
           (linux_of setup)
           (real_of threads memory now)
           (pages_in now).frame_of
-          (pages_in now).is_spare
+          (pages_in now).aside
           now.seats now.process slot id
   unfolding UserMachine-pinnedForWrite
   user_is_tied _ id seated = record {
@@ -410,7 +410,7 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
             (host_of setup)
             (linux_of setup)
             (pages_in now).frame_of
-            (pages_in now).is_spare
+            (pages_in now).aside
             now.seats now.process slot id
             (retired slot)
             activity thread after
@@ -440,7 +440,7 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
           subst
             (λ it.
               User.Becomes setup.chip setup.abi (host_of setup) (linux_of setup)
-                (pages_in now).frame_of (pages_in now).is_spare now.seats now.process slot id it
+                (pages_in now).frame_of (pages_in now).aside now.seats now.process slot id it
                 follows.task thread follows.has_retired)
             (sym moved.own.1) follows.becomes) in
         let scene : IsScene later = record {
@@ -530,12 +530,17 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
                   let (unloaded, no_entry, was) = inside address within in
                   let at = λ (it : Task (processor_of setup)). in_window it address in
                   (unloaded, no_entry,
-                    by_number who id
-                      (λ same. absurd (false≢true (
-                          sym (user_has_no_window (now.process.tasks id) address was_user)
-                          ∙ ap (λ it. at (now.process.tasks it)) (sym same)
-                          ∙ was)))
-                      λ differ. ap at (moved.others who differ).0 ∙ was));
+                    by_cases (at (now.process.tasks who))
+                      (λ own.
+                        let kept : at (moved.tasks who) ≡ true =
+                          by_number who id
+                            (λ same. absurd (false≢true (
+                                sym (user_has_no_window (now.process.tasks id) address was_user)
+                                ∙ ap (λ it. at (now.process.tasks it)) (sym same)
+                                ∙ own)))
+                            λ differ. ap at (moved.others who differ).0 ∙ own in
+                        grind_qf only kept)
+                      λ not_own. grind_qf only (was, not_own)));
             keeps_seats = λ _ _. inl;
             keeps_ending = λ ending. (ending, λ _ it. it);
           },
@@ -660,7 +665,9 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
             subscribed = tied.subscribed;
             matches = matches;
             each = λ other.
-                thread_stays (memory_shifts tied.scene safe new steps other) (λ _ it. it)
+                thread_stays
+                  (memory_shifts tied.scene safe new (scene_with_memory new tied.scene) steps other)
+                  (λ _ it. it)
                   (λ local knows.
                     knows_stays knows later.process refl
                       (stays_drained valid tied.matches matches slot step other local.id knows.seat)

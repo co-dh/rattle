@@ -235,8 +235,8 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (context : UserRegs) (resumes
         let shown : LinuxEvent =
           Interface.notice slot (Notice.vdsoInterrupted Sysno.clock_gettime) in
         wp_request (KernelReq.notify (Notice.vdsoInterrupted Sysno.clock_gettime)) λ now sees. (_,
-          enters_phase setup (caller_with pins) (holding []) cornered false seen sees withdrawn
-            cornered no_patch pins now.process.trace (now.events ++ [ shown ])
+          enters_phase setup (caller_with pins) (holding []) cornered false seen sees (λ _. refl)
+            withdrawn cornered no_patch pins now.process.trace (now.events ++ [ shown ])
             (λ is_own. then_steps id sees.scene.is_running (by_kernel is_own withdraws) stays)
             (all_snoc is_ordinary now.events shown sees.scene.ordinary refl)
             (trace_snoc now.events shown sees.scene.trace) (λ _. refl)
@@ -396,7 +396,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (context : UserRegs) (resumes
           wp_demand _
             (rw is_passed_on (
               own_lets_through now.kernel slot _ args (
-                sees.scene.plain.6 _ args (
+                sees.scene.plain.5 _ args (
                   may.passes Sysno.clock_gettime args (is_named args,
                       are_clear_after (toNat clock_id) (map toNat (List.drop 1 others))
                         may.is_small)
@@ -426,7 +426,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (context : UserRegs) (resumes
 
       is_private : (start size : ℕ) → MmState-sharedAt now.kernel.mm start size ≡ false
       unfolding MmState-sharedAt
-      is_private _ _ = rw (sees.scene.plain.8, is_not_shared, is_not_shared)
+      is_private _ _ = rw (sees.scene.plain.7, is_not_shared, is_not_shared)
 
       is_apart :
           MmState-vdsoApart now.kernel.mm stack (State.task now.kernel slot).rseq [ time ] ≡ true
@@ -465,7 +465,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (context : UserRegs) (resumes
             let memory = seen_by later.process.memory id in
             let change =
               moves_on setup (caller_with []) false no_patch entered (holding []) calm [ stack ]
-                later still gathers λ _ _ it. it in
+                later still gathers (λ _. refl) λ _ _ it. it in
             ((unwritten []).local,
               record {
                 process = change.process;
@@ -476,6 +476,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (context : UserRegs) (resumes
                 table = change.table;
                 opens = change.opens;
                 keeps_window = change.keeps_window;
+                keeps_opened = change.keeps_opened;
                 guards = change.guards;
               },
               next bytes (
@@ -498,10 +499,11 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (context : UserRegs) (resumes
           let within : toNat top - 4088 ≤ toNat stack.start
               × toNat stack.start + List.length junk ≤ toNat top + 8 =
             grind_qf only (has_size, fits, bottom_of room fits) in
-          wp_request (KernelReq.store stack.start junk) (may_write _ _ within,
-            inr
-              (refl, _, lent_stack, is_lent (range (toNat stack.start) (List.length junk)) within),
-            next)
+          wp_request (KernelReq.store stack.start junk) (
+            inl (may_write _ _ within,
+              inr (refl, _, lent_stack,
+                is_lent (range (toNat stack.start) (List.length junk)) within),
+              next))
 
       reads : {Returns : U64 → Stay setup → Type 0} (seen : Patch)
           → ((result : U64) (last : Stay setup)

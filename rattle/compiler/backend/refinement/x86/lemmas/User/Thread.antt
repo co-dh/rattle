@@ -9,7 +9,7 @@ from Rattle.x86_processor.specs.Instruction use
     grants_write, has_byte, is_kernel_entry, physical, registers_of, registers_with
 from Rattle.x86_processor.specs.Lemmas.Fetching use IsFetching, code_read
 from Rattle.x86_processor.specs.Lemmas.Text use IsTrapFault, trap_byte
-from Rattle.x86_processor.specs.Lemmas.User.Matches use HasPages, MemoryMatches, Pages
+from Rattle.x86_processor.specs.Lemmas.User.Matches use Aside, HasPages, MemoryMatches, Pages
 from Rattle.x86_processor.specs.Processor use Abi, x86
 from RattleFunction.Processor use Cpu, Image, Rights, plain
 from RattleLanguage.Options use any
@@ -92,13 +92,13 @@ pub record IsContext (before : Registers) (given : UserRegs) : Type 0 where
   pub same_vectors : (given.vec ≡ before.vec) × (given.mask ≡ before.mask)
 
 mod _ (machine : Host) (abi : Abi) (host : Executable (x86 machine abi)) where
-  abbrev pub pages_of : (frame_of : ℕ → ℕ) (is_spare mapped : ℕ → Bool) → Pages
-  pages_of frame_of is_spare mapped = record {
+  abbrev pub pages_of : (frame_of : ℕ → ℕ) (aside : Aside) (mapped : ℕ → Bool) → Pages
+  pages_of frame_of aside mapped = record {
     image = host.image;
     is_present = λ address. host.is_loaded address || mapped address;
     is_writable = λ address. host.is_loaded_writable address || mapped address;
     frame_of = frame_of;
-    is_spare = is_spare;
+    aside = aside;
   }
 
   -- The task needs this address, so it stays mapped while the kernel pages it in.
@@ -232,12 +232,12 @@ mod _ (machine : Host) (abi : Abi) (host : Executable (x86 machine abi)) where
 
   -- All that a step in user mode relies on. `real` is this thread's view of the model.
   pub record IsTied {I : Interface} {κ : Type 0} (K : Kernel I κ) (real : UserMachine I κ)
-      (frame_of : ℕ → ℕ) (is_spare : ℕ → Bool) (seat : ℕ → Option ThreadId)
+      (frame_of : ℕ → ℕ) (aside : Aside) (seat : ℕ → Option ThreadId)
       (now : Process (x86 machine abi)) (slot : ℕ) (id : ThreadId) : Type 0 where
     pub is_running : now.ended ≡ none
     pub seated : seat slot ≡ some id
-    pub has_pages : HasPages (K.space real.kernel) (pages_of frame_of is_spare now.mapped)
-    pub matches : MemoryMatches (pages_of frame_of is_spare now.mapped) seat real.mem now.memory
+    pub has_pages : HasPages (K.space real.kernel) (pages_of frame_of aside now.mapped)
+    pub matches : MemoryMatches (pages_of frame_of aside now.mapped) seat real.mem now.memory
     pub hides_gate : (address : Bits 64) (access : PageAccess)
         → ReadsGate address access
         → (Table.get (K.space real.kernel) (toNat address / 4096) ≡ none)
@@ -258,7 +258,7 @@ mod _ (machine : Host) (abi : Abi) (host : Executable (x86 machine abi)) where
           × (lookup (K.space real.kernel) AccessKind.execute (toNat registers.rip) ≡ none)
           × (K.unpromised real.kernel AccessKind.execute registers.rip ≡ Unpromised.emulated)
 
-  mod _ {I : Interface} {κ : Type 0} (K : Kernel I κ) (frame_of : ℕ → ℕ) (is_spare : ℕ → Bool)
+  mod _ {I : Interface} {κ : Type 0} (K : Kernel I κ) (frame_of : ℕ → ℕ) (aside : Aside)
       (seat : ℕ → Option ThreadId) (now : Process (x86 machine abi)) (slot : ℕ)
       (id : ThreadId) where
     pub data Becomes (stable : ℕ → Bool) (task : Task (x86 machine abi))
@@ -279,7 +279,7 @@ mod _ (machine : Host) (abi : Abi) (host : Executable (x86 machine abi)) where
       pub memory : Buffered
       pub has_retired : Bool
       pub advances : Advances id now labels task stable memory
-      pub matches : MemoryMatches (pages_of frame_of is_spare now.mapped) seat new_memory memory
+      pub matches : MemoryMatches (pages_of frame_of aside now.mapped) seat new_memory memory
       pub becomes : Becomes stable task thread has_retired
       -- For fairness: between any two commits, the task advances.
       pub on_retiring : has_retired ≡ true → any (is_advance_of id) labels ≡ true

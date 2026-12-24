@@ -1,0 +1,335 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Pages that no mapped file has.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.linux.specs.Lemmas.Follows.Mapping.Layouts use contains_is
+from Rattle.linux.specs.Lemmas.Follows.Space use
+    AreLeaving, AreMovable, Growth, IsLayout, IsPlainPage, Layout, Loading, Reservations, is_fixed,
+    is_lost, is_of_stack, layout_with
+from Rattle.linux.specs.Observe use Openings
+from RattleLanguage.Bytes use Range
+from RattleLists.Cases use unless_true
+use X86.Base.Table
+from X86.Init use eqBits, eqNat, ◌==◌, ◌∈◌
+use X86.Std.List
+use X86.Std.Option
+use X86User.Linux.Mm.FileMap
+from X86User.Linux.Mm.FileMap use
+    MmState-endsIn, MmState-stillMaps, MmState-stillMapsIn, filePage, frameOf, tracksFile,
+    writesThrough
+use X86User.Linux.Mm.PageRange
+from X86User.Linux.State use FileMap, MmState, PageRange, PageState, UserPage, VdsoMap, eqPageState
+from X86User.Proofs.Basics use
+    all_of_forall, any_eq_false, any_of_mem, contains_of_mem, filter_none, mem_filter,
+    mem_filter_of_mem, mem_map, mem_of_any, mem_range', not_contains
+from native.Bool use ltb
+from std.Bool use Bool, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use List, []
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The page has no frame of the file.
+abbrev pub ShowsOther : Option UserPage → FileMap → Type 0
+ShowsOther found it =
+    (entry : UserPage)
+    → found ≡ some entry
+    → PageRange.contains (FileMap.frames it) entry.frame ≡ false
+
+pub is_not_still : (mm : MmState) (it : FileMap) (page : ℕ)
+    → it.shared ≡ false
+    → ShowsOther (Table.get mm.pages page) it
+    → MmState-stillMaps mm it page ≡ false
+unfolding MmState-stillMaps frameOf filePage PageRange.contains
+is_not_still mm it page is_private other = go (Table.get mm.pages page) refl
+  where
+    go : (found : Option UserPage)
+        → Table.get mm.pages page ≡ found
+        → MmState-stillMaps mm it page ≡ false
+    go none same = grind_qf only same
+    go (some entry) same = grind_qf only (same, is_private, other entry same)
+
+-- No file has a page of these.
+abbrev pub HasNoFile : MmState → PageRange → Type 0
+HasNoFile mm part =
+    (it : FileMap)
+    → it ∈ mm.files
+    → (it.shared ≡ false)
+      × ((page : ℕ) → PageRange.contains part page ≡ true → ShowsOther (Table.get mm.pages page) it)
+
+mod _ (mm : MmState) (part : PageRange) (apart : HasNoFile mm part) where
+  pub none_still : (it : FileMap) → it ∈ mm.files → MmState-stillMapsIn mm part it ≡ false
+  unfolding MmState-stillMapsIn PageRange.toList
+  none_still it listed =
+      let (is_private, others) = apart it listed in
+      grind_qf only (
+        any_eq_false (MmState-stillMaps mm it) (PageRange.toList part) λ page inside.
+          let (index, within, at) = mem_range' part.first part.count inside in
+          is_not_still mm it page is_private
+            (others page (grind_qf only (contains_is part page, at, within))))
+
+  pub none_ends : List.filter (MmState-endsIn mm part) mm.files ≡ []
+  unfolding MmState-endsIn
+  none_ends = filter_none _ mm.files λ it listed. grind_qf only (none_still it listed)
+
+  pub none_shows : List.any mm.files (MmState-stillMapsIn mm part) ≡ false
+  none_shows = any_eq_false _ mm.files none_still
+
+frame_in : Option UserPage → ℕ
+frame_in none = 0
+frame_in (some it) = it.frame
+
+-- ## Requests
+
+-- What the threads have asked for changes nothing about the pages.
+mod _ {layout : Layout} {reserved : Reservations} {mapped : ℕ → Bool} (opened : Openings) where
+  pub movable_reopened : {has_stack : Bool} {stack : Range}
+      → AreMovable layout reserved mapped has_stack stack
+      → AreMovable layout (record reserved { opened = opened }) mapped has_stack stack
+  movable_reopened it = record {
+    are_early = it.are_early;
+    stack_is_fixed = it.stack_is_fixed;
+    each = it.each;
+    held_off_stack = it.held_off_stack;
+    files = λ one listed.
+        let was = it.files one listed in
+        record {
+          is_private = was.is_private;
+          has_pages = was.has_pages;
+          are_early = was.are_early;
+          off_stack = was.off_stack;
+          no_other = was.no_other;
+        };
+    first_files = it.first_files;
+  }
+
+  mod _ {loading : Loading} {has_stack : Bool} where
+    pub leaving_reopened : {leaving : ℕ → Bool}
+        → AreLeaving loading layout reserved mapped has_stack leaving
+        → AreLeaving loading layout (record reserved { opened = opened }) mapped has_stack leaving
+    leaving_reopened it = record { each = it.each }
+
+    pub layout_reopened : {growth : Growth}
+        → IsLayout loading layout reserved mapped has_stack growth
+        → IsLayout loading layout (record reserved { opened = opened }) mapped has_stack growth
+    layout_reopened it = record {
+      is_loading = it.is_loading;
+      is_apart = it.is_apart;
+      present = it.present;
+      rights = it.rights;
+      held = it.held;
+      unwritten = it.unwritten;
+      spare_is_early = it.spare_is_early;
+      unclaimed = λ first.
+          let was = it.unclaimed first in
+          record {
+            first_low = was.first_low;
+            executable = was.executable;
+            is_mapped = was.is_mapped;
+            bounds = was.bounds;
+            first_page = was.first_page;
+            gained = was.gained;
+            free = was.free;
+            frames = was.frames;
+            is_sure = was.is_sure;
+            none_held = was.none_held;
+          };
+      is_low = it.is_low;
+      none_lost = it.none_lost;
+      has_vdso = it.has_vdso;
+    }
+
+-- As `Space.IsCopy` says of each.
+abbrev pub FilesAreOwn : Layout → Type 0
+FilesAreOwn layout =
+    (it : FileMap)
+    → it ∈ layout.files
+    → (it.shared ≡ false) × it.frame + it.pages.count ≤ layout.next_frame
+
+pub are_own :
+    {layout : Layout} {reserved : Reservations} {loose : ℕ → Bool} {has_stack : Bool}
+    {stack : Range}
+    → AreMovable layout reserved loose has_stack stack
+    → FilesAreOwn layout
+are_own movable it listed = let is = movable.files it listed in (is.is_private.0, is.are_early)
+
+pub plain_has_no_file : (vdso : VdsoMap) (mm : MmState) (part : PageRange)
+    → FilesAreOwn (layout_with vdso mm)
+    → ((page : ℕ) → PageRange.contains part page ≡ true → IsPlainPage (layout_with vdso mm) page)
+    → HasNoFile mm part
+unfolding frame_in
+plain_has_no_file _ _ _ files plain it listed = ((files it listed).0,
+    λ page inside entry same.
+      let is = plain page inside in
+      let one : is.entry.frame ≡ entry.frame = ap frame_in (sym is.is_there ∙ same) in
+      ap (PageRange.contains (FileMap.frames it)) (sym one) ∙ is.shows_no_file it listed)
+
+-- ## Letting go of files
+
+abbrev pub frames_of : (gone : List ℕ) → List FileMap → List ℕ
+frames_of gone files =
+    List.map (λ (it : FileMap). it.frame)
+      (List.filter (λ (it : FileMap). List.contains gone it.number) files)
+
+-- As `forgetFileMaps` has it.
+abbrev pub without : (gone : List ℕ) → Layout → Layout
+without gone old = record old {
+  immovable =
+      List.filter (λ frames. not (List.contains (frames_of gone old.files) frames.first))
+        old.immovable;
+  files = List.filter (λ (it : FileMap). not (List.contains gone it.number)) old.files;
+}
+
+mod _ (gone : List ℕ) {old : Layout} {reserved : Reservations} {has_stack : Bool} where
+  no_more_fixed : (frame : ℕ) → is_fixed (without gone old) frame ≡ true → is_fixed old frame ≡ true
+  no_more_fixed frame found =
+      let (range, listed, inside) = mem_of_any _ (without gone old).immovable found in
+      any_of_mem (λ it. PageRange.contains it frame) (mem_filter _ old.immovable listed).0 inside
+
+  still_loose : (frame : ℕ) → is_fixed old frame ≡ false → is_fixed (without gone old) frame ≡ false
+  still_loose frame loose =
+      unless_true _ λ found. false≢true (sym loose ∙ no_more_fixed frame found)
+
+  -- The ranges stay that start at none of the frames.
+  stays_immovable : (test : PageRange → Bool)
+      → ((range : PageRange) → test range ≡ true → ¬ (range.first ∈ frames_of gone old.files))
+      → List.any old.immovable test ≡ true
+      → List.any (without gone old).immovable test ≡ true
+  stays_immovable test other found =
+      let (range, listed, passes) = mem_of_any test old.immovable found in
+      any_of_mem test
+        (mem_filter_of_mem _ listed
+          (ap not (not_contains (frames_of gone old.files) range.first (other range passes))))
+        passes
+
+  pub movable_without : {loose : ℕ → Bool} {stack : Range}
+      → AreMovable old reserved loose has_stack stack
+      → AreMovable (without gone old) reserved loose has_stack stack
+  movable_without {loose} it =
+      let gone_file : (frame : ℕ)
+          → frame ∈ frames_of gone old.files
+          → (one : FileMap) × (one ∈ old.files)
+            × (List.contains gone one.number ≡ true)
+            × (one.frame ≡ frame) =
+        λ _ listed.
+          let (one, found, same) = mem_map _ _ listed in
+          let (had, is_gone) = mem_filter _ old.files found in (one, had, is_gone, same) in
+      record {
+        are_early = λ frame found. it.are_early frame (no_more_fixed frame found);
+        stack_is_fixed = λ frame found.
+            stays_immovable _
+              (λ range both listed.
+                let (one, had, _, same) = gone_file range.first listed in
+                false≢true (
+                  sym (it.files one had).off_stack
+                  ∙ ap (is_of_stack old) same
+                  ∙ grind_qf only both))
+              (it.stack_is_fixed frame found);
+        each = λ address found. still_loose _ (it.each address found);
+        held_off_stack = it.held_off_stack;
+        files = λ one listed.
+            let was = it.files one (mem_filter _ old.files listed).0 in
+            record {
+              is_private = was.is_private;
+              has_pages = was.has_pages;
+              are_early = was.are_early;
+              off_stack = was.off_stack;
+              no_other = was.no_other;
+            };
+        first_files = λ first. rw (it.first_files first) refl;
+      }
+
+  mod _ {loading : Loading} {mapped : ℕ → Bool} where
+    pub leaving_without : {leaving : ℕ → Bool}
+        → AreLeaving loading old reserved mapped has_stack leaving
+        → AreLeaving loading (without gone old) reserved mapped has_stack leaving
+    leaving_without it = record {
+      each = λ address left.
+          let (unused, free, claimed, plain, differs) = it.each address left in
+          (unused, free, claimed,
+            record {
+              entry = plain.entry;
+              is_there = plain.is_there;
+              is_writable = plain.is_writable;
+              has_no_guard = plain.has_no_guard;
+              is_kept = plain.is_kept;
+              is_loose = (still_loose _ plain.is_loose.0, plain.is_loose.1);
+              shows_no_file =
+                  λ one listed. plain.shows_no_file one (mem_filter _ old.files listed).0;
+            },
+            differs);
+    }
+
+    pub layout_without : {growth : Growth}
+        → IsLayout loading old reserved mapped has_stack growth
+        → IsLayout loading (without gone old) reserved mapped has_stack growth
+    layout_without it = record {
+      is_loading = it.is_loading;
+      is_apart = it.is_apart;
+      present = it.present;
+      rights = it.rights;
+      held = it.held;
+      unwritten = it.unwritten;
+      spare_is_early = it.spare_is_early;
+      unclaimed = λ first.
+          let was = it.unclaimed first in
+          record {
+            first_low = was.first_low;
+            executable = was.executable;
+            is_mapped = was.is_mapped;
+            bounds = was.bounds;
+            first_page = was.first_page;
+            gained = was.gained;
+            free = was.free;
+            frames = was.frames;
+            is_sure = was.is_sure;
+            none_held = was.none_held;
+          };
+      is_low = it.is_low;
+      none_lost = it.none_lost;
+      has_vdso = record {
+        has_room = it.has_vdso.has_room;
+        has_pages = it.has_vdso.has_pages;
+        has_clock = it.has_vdso.has_clock;
+      };
+    }
+
+-- What the process writes stays in it.
+pub writes_no_file : (files : List FileMap)
+    → ((it : FileMap) → it ∈ files → it.shared ≡ false)
+    → List.any files (λ it. writesThrough it) ≡ false
+unfolding writesThrough
+writes_no_file files private_ones =
+    any_eq_false _ files λ it listed. grind_qf only (private_ones it listed)
+
+-- Whatever Linux reads again, it finds as it was.
+pub copies_stay : (mm : MmState) (part : PageRange)
+    → ((page : ℕ) → is_lost (Table.get mm.pages page) ≡ false)
+    → (next : ℕ) (files : List FileMap)
+    → List.all files (λ it.
+      ltb it.number next
+      || tracksFile it
+      || not (
+          List.any (PageRange.toList it.pages) λ page.
+            PageRange.contains part page
+            && Option.any
+                (λ (entry : UserPage). entry.state == PageState.lost)
+                (Table.get mm.pages page)))
+      ≡ true
+copies_stay mm part none_lost next files = all_of_forall _ files λ it _.
+    let none =
+      any_eq_false
+        (λ page.
+          PageRange.contains part page
+          && Option.any (λ (entry : UserPage). entry.state == PageState.lost)
+              (Table.get mm.pages page))
+        (PageRange.toList it.pages)
+        λ page _. let kept = none_lost page in go (Table.get mm.pages page) kept in
+    grind_qf only none
+  where
+    go : {test : Bool} (found : Option UserPage)
+        → is_lost found ≡ false
+        → test && Option.any (λ (entry : UserPage). entry.state == PageState.lost) found ≡ false
+    go {test} none _ = grind_qf
+    go {test} (some _) kept = grind_qf only kept

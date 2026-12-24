@@ -41,6 +41,7 @@ write = record {
   footprint = λ _ _ _. some (record { arguments = []; sent = []; filled = [] });
   accepts = λ _. true;
   exits = false;
+  maps = false;
   allows = λ _ _. true;
   can_answer = λ _ _. (pos 0, refl, refl);
 }
@@ -57,7 +58,7 @@ one_write = record {
   opened = record { row = write; request = writing; filled = [] };
   only_logs = λ _ _. refl;
   goes_on = refl;
-  fills_nothing = refl;
+  uses_no_memory = (refl, refl);
 }
 
 abbrev pub hello : Source

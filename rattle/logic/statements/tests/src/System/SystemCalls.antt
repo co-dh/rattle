@@ -79,5 +79,5 @@ no_fact = record { id = 0; Holds = λ _. Unit {0}; proof = tt }
 the_wrong_parameters : ¬ (IsFound backwards)
 unfolding call_table
 the_wrong_parameters found =
-    let fills = (get_or known_usual_linux.facts 7 no_fact).proof in
+    let fills = (get_or known_usual_linux.facts 8 no_fact).proof in
     not_both_ways fills (subst IsTrue found fills)

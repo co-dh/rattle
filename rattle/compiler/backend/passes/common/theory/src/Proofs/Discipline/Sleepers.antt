@@ -21,10 +21,11 @@ from RattleMachine.History use
     Access, History, Message, insert_message, join, learn, message_at_age, messages_at,
     record_access, set_messages
 from RattleMachine.Machine use is_asleep
+from RattleMachine.Proofs.Invariants use remapping, replying, when_done
 from RattleMachine.Thread use Caller, Thread, at_node
 from RattleMachine.World use
-    RequestChoice, Sleeper, World, access_at, before_seq_cst, fill_buffers, left_asleep, may_write,
-    needs_a_number, perform, perform_atomic, perform_plain, plain_access, send_buffers,
+    RequestChoice, Sleeper, World, access_at, before_seq_cst, fill_buffers, left_asleep, map_file,
+    may_write, needs_a_number, perform, perform_atomic, perform_plain, plain_access, send_buffers,
     skips_nothing_fenced, start_call
 from RattleMemory.Memory use
     Block, MemoryChoice, load_bytes, perform_memory, pointer_into, store_bytes
@@ -202,19 +203,13 @@ mod _ (target : Target) (me : ℕ) where
       ∙ sending_stays junk rest loaded.1 others b
       ∙ plain_stays (MemoryOp.load buffer.start buffer.size 1) tt w loaded a
 
-  filling_stays : (buffers : List Buffer) (received : List (List ℕ)) (w after : World)
-      → fill_buffers target me buffers received w ≡ done after
-      → after.sleepers ≡ w.sleepers
-  filling_stays [] _ _ _ p = grind_qf only p
-  filling_stays (buffer ∷ rest) received w after p =
-      let new = map (λ n. byte n no_provenance) (get_or received 0 []) in
-      let (_, _, p1) = done_parts (assume (leb (length new) buffer.size && all is_byte new)) _ p in
-      let (old, _, p2) = done_parts (load_bytes w.memory buffer.start buffer.size 1) _ p1 in
-      let o =
-        MemoryOp.store buffer.start buffer.size 1
-          (overwrite (range 0 (length new)) (from_list new) old) in
-      let (stored, a, p3) = done_parts (perform_plain target me o tt w) _ p2 in
-      filling_stays rest (drop 1 received) stored.1 after p3 ∙ plain_stays o tt w stored a
+  still_same :
+      {same : List Sleeper} (o : MemoryOp) (choice : MemoryChoice o) (w : World)
+      (after : MemoryAnswer o × World)
+      → perform_plain target me o choice w ≡ done after
+      → w.sleepers ≡ same
+      → after.1.sleepers ≡ same
+  still_same o choice w after p same = plain_stays o choice w after p ∙ same
 
   pub call_stays :
       (found : Option SystemCall) (name : String) (operands : List Value) (junk : ℕ → ℕ) (w : World)
@@ -245,24 +240,12 @@ mod _ (target : Target) (me : ℕ) where
       → OnlySleeps me later w after.1
   request_sleeps (plain o) choice w after _ _ later p _ =
       by_same me later w after.1 (plain_stays o choice w after p)
-  request_sleeps (remap_pages _ _ _) none w after _ _ later p _ =
-      by_same me later w after.1 (sym (ap sleepers_in p))
-  request_sleeps (remap_pages pointer size new_size) (some address) w after _ _ later p _ =
-      let load = MemoryOp.load pointer size 1 in
-      let (loaded, a, p1) = done_parts (perform_plain target me load tt w) _ p in
-      let unmap = MemoryOp.unmap_pages pointer size in
-      let (freed, b, p2) = done_parts (perform_plain target me unmap tt loaded.1) _ p1 in
-      let new = MemoryOp.map_pages new_size in
-      let (mapped, c, p3) = done_parts (perform_plain target me new (some address) freed.1) _ p2 in
-      let (moved, _, p4) = done_parts (assumed mapped.0) _ p3 in
-      let store = MemoryOp.store moved new_size 1 loaded.0 in
-      let (stored, d, p5) = done_parts (perform_plain target me store tt mapped.1) _ p4 in
+  request_sleeps (remap_pages pointer size new_size) choice w after _ _ later p _ =
       by_same me later w after.1 (
-        sym (ap sleepers_in p5)
-        ∙ plain_stays store tt mapped.1 stored d
-        ∙ plain_stays new (some address) freed.1 mapped c
-        ∙ plain_stays unmap tt loaded.1 freed b
-        ∙ plain_stays load tt w loaded a)
+        when_done
+          (remapping target me (λ (it : World). it.sleepers ≡ w.sleepers) still_same pointer size
+            new_size choice w refl)
+          p)
   request_sleeps (atomic acquire_release o pointer size) age w after _ _ later p _ =
       let (result, a, q) = done_parts (perform_atomic target me o pointer size age w) _ p in
       by_same me later w after.1
@@ -284,12 +267,21 @@ mod _ (target : Target) (me : ℕ) where
         received = received;
         result = result;
       } in
-      let (filled, a, p1) = done_parts (fill_buffers target me call.filled received w) _ p in
+      let (filled, a, p1) =
+        done_parts
+          (cond (call.row.maps && eqb (length call.filled) 0) (map_file target me received result w)
+            (fill_buffers target me call.filled received w))
+          _ p in
       let (_, _, p2) =
         done_parts (assume (fits (signed_word target) result && call.row.allows w.trace whole)) _
           p1 in
-      by_same me later w after.1
-        (sym (ap sleepers_in p2) ∙ filling_stays call.filled received w filled a)
+      by_same me later w after.1 (
+        sym (ap sleepers_in p2)
+        ∙ when_done
+            (replying target me (λ (it : World). it.sleepers ≡ w.sleepers) still_same
+              (λ _ _ _ same. same) (call.row.maps && eqb (length call.filled) 0) call.filled
+              received result w refl)
+            a)
   request_sleeps fence _ w after _ _ later p _ = by_same me later w after.1 (sym (ap sleepers_in p))
   request_sleeps (wait pointer expected has_timeout) age w after _ _ later p may =
       let (_, _, p1) = done_parts (assume (skips_nothing_fenced w pointer 4 age)) _ p in

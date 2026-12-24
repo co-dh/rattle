@@ -11,9 +11,10 @@ from RattleDenotation.Operations use
     remap_pages, wait
 from RattleDenotation.Platform use Buffer, SystemCall
 from RattleDenotation.Program use Program
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use Bytes, from_list, overwrite, range, read_number
 from RattleLanguage.Layout.Scalars use is_byte
-from RattleLanguage.MemoryOp use MemoryOp, load, map_pages, store, unmap_pages
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, expose, load, map_pages, store, unmap_pages
 from RattleLanguage.Options use all, is_some
 from RattleLanguage.Proofs.Options use All
 from RattleLanguage.Syntax use acquire_release, seq_cst
@@ -23,16 +24,18 @@ from RattleMachine.Fairness use IsFair, MayHang, Run, access_count, missed_write
 from RattleMachine.History use
     Access, History, Location, Message, View, insert_message, join, learn, message_at_age,
     messages_at, record_access, sees_conflicts
+from RattleMachine.Proofs.Invariants use remapping, replying, when_done
 from RattleMachine.Machine use
     Starts, State, Step, calls_platform, exhausts, halted, halts, misuses_platform, performs,
     running, schedules, start, stopped, violates
 from RattleMachine.Statics use initial_memory
 from RattleMachine.Thread use at_node
 from RattleMachine.World use
-    RequestChoice, World, access_at, before_seq_cst, fill_buffers, latest_writes, may_write,
-    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, send_buffers,
-    skips_nothing_fenced, start_call, written
-from RattleMemory.Memory use MemoryChoice, ThreadId, load_bytes, perform_memory, store_bytes
+    RequestChoice, World, access_at, before_seq_cst, fill_buffers, latest_writes, map_file,
+    may_write, needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads,
+    send_buffers, skips_nothing_fenced, start_call, written
+from RattleMemory.Memory use
+    MemoryChoice, ThreadId, load_bytes, maps_file, perform_memory, store_bytes
 from RattleMemory.Proofs.Memory use IfDone
 from RattleMemory.Result use Result, assume, assumed, done, require, required, undefined, ◌>>=◌
 from RattleMemory.ThreadLocals use own_copy
@@ -234,20 +237,15 @@ mod _ (target : Target) (me : ThreadId) where
       after _ _ (plain_keeps (load buffer.start buffer.size 1) tt world made)
         λ loaded still. after _ _ (sending_keeps junk rest loaded.1 still) λ _ kept. gives kept
 
-  filling_keeps : (buffers : List Buffer) (received : List (List ℕ)) (world : World)
+  abbrev IsMade : World → Type 0
+  IsMade world = Made world.history
+
+  by_plain : (o : MemoryOp) (choice : MemoryChoice o) (world : World)
+      (after : MemoryAnswer o × World)
+      → perform_plain target me o choice world ≡ done after
       → Made world.history
-      → Gives (fill_buffers target me buffers received world) λ it. Made it.history
-  filling_keeps [] received _ made = skipping (assume (eqb (length received) 0)) _ λ _. gives made
-  filling_keeps (buffer ∷ rest) received world made =
-      let new = map (λ n. byte n no_provenance) (get_or received 0 []) in
-      skipping (assume (leb (length new) buffer.size && all is_byte new)) _ λ _.
-        skipping (load_bytes world.memory buffer.start buffer.size 1) _ λ old.
-          after _ _
-            (plain_keeps
-              (store buffer.start buffer.size 1
-                (overwrite (range 0 (length new)) (from_list new) old))
-              tt world made)
-            λ stored still. filling_keeps rest (drop 1 received) stored.1 still
+      → Made after.1.history
+  by_plain o choice world _ is made = when_done (plain_keeps o choice world made).holds is
 
   request_keeps : (request : Request) (choice : RequestChoice request) (world : World)
       → Made world.history
@@ -259,14 +257,8 @@ mod _ (target : Target) (me : ThreadId) where
       skipping (assume (skips_nothing_fenced world pointer size age)) _ λ _.
         after _ _ (atomic_keeps o pointer size age (before_seq_cst target me o world) made)
           λ _ still. gives still
-  request_keeps (remap_pages _ _ _) none _ made = gives made
-  request_keeps (remap_pages pointer size new_size) (some address) world made =
-      after _ _ (plain_keeps (load pointer size 1) tt world made) λ loaded once.
-        after _ _ (plain_keeps (unmap_pages pointer size) tt loaded.1 once) λ freed twice.
-          after _ _ (plain_keeps (map_pages new_size) (some address) freed.1 twice) λ mapped thrice.
-            skipping (assumed mapped.0) _ λ moved.
-              after _ _ (plain_keeps (store moved new_size 1 loaded.0) tt mapped.1 thrice)
-                λ _ still. gives still
+  request_keeps (remap_pages pointer size new_size) choice world made =
+      record { holds = remapping target me IsMade by_plain pointer size new_size choice world made }
   request_keeps (find_thread_local id size align) address world made =
       skipping (own_copy target me id size align address world.memory) _ λ _. gives made
   request_keeps (wait pointer _ _) age world made =
@@ -281,7 +273,14 @@ mod _ (target : Target) (me : ThreadId) where
                 skipping (required (read_number target.endianness 4 found.bytes)) _
                   λ _. after _ _ (recording me new world.history made) λ _ grown. gives grown.0
   request_keeps (await_reply it) (received, result) world made =
-      after _ _ (filling_keeps it.filled received world made) λ _ kept.
+      after _ _
+        (record {
+          holds =
+              replying target me IsMade by_plain (λ _ _ _ still. still)
+                (it.row.maps && eqb (length it.filled) 0) it.filled received
+                result world made;
+        })
+        λ _ kept.
         skipping
           (assume (
             fits (signed_word target) result
@@ -308,12 +307,6 @@ abbrev AllMade : State → Type 0
 AllMade (running _ world) = Made world.history
 AllMade (halted _ _) = Unit
 
-when_done : {A : Type 0} {P : A → Type 0} {result : Result A} {a : A}
-    → Gives result P
-    → result ≡ done a
-    → P a
-when_done {P} it is_done = subst (λ r. IfDone r P) is_done it.holds
-
 latest_below : (world : World) (pointer : Pointer) (size age : ℕ)
     → Made world.history
     → Below (length world.history.accesses) (latest_writes world pointer size age)
@@ -324,7 +317,8 @@ latest_below world pointer size age made =
 mod _ (program : Program) where
   step_keeps : {before after : State} → Step program before after → AllMade before → AllMade after
   step_keeps (schedules _ world me _ _ _ (performs request _ _ choice _ _ is_done)) made =
-      when_done (request_keeps program.declarations.target me request choice world made) is_done
+      when_done (request_keeps program.declarations.target me request choice world made).holds
+        is_done
   step_keeps
         (schedules threads world me _ _ _
           (calls_platform name operands next callers junk it later is_done))
@@ -338,7 +332,7 @@ mod _ (program : Program) where
                 | false ↦
                     when_done
                       (call_keeps program.declarations.target me (program.system_calls name) name
-                        operands junk world made)
+                        operands junk world made).holds
                       is_done
               ]
   step_keeps (schedules _ _ _ _ _ _ (halts _ _ _)) _ = tt

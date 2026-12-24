@@ -81,6 +81,7 @@ first_process _ registers ram mapped = record {
   task_count = 1;
   memory = record { ram = ram; buffers = λ _. [] };
   mapped = mapped;
+  filed = λ _. false;
   leaving = λ _. false;
   stable = λ _ _. false;
   trace = [];

@@ -21,11 +21,12 @@ from RattleThreads.Buffers use
     after_action, assigned, lets_read, lets_write, moved_memory, no_patch, patched, replayed,
     seen_by, stores
 from RattleThreads.Kernel use
-    IsEnough, Kernel, LentStack, Service, Size, Transfer, advises, claims_stack, discards,
+    IsEnough, Kernel, LentStack, Service, Size, Transfer, advises, bytes_in, claims_stack, discards,
     ends_process, ends_thread, filled_with, fits_buffers, found_in, in_lent, kernel_fills,
     kernel_writes, maps, memory_size, reads_size, remaps, request_for, sent_from, sets_up,
     stack_limit, starts_thread, transfers, unmaps, waits, wakes, whole_pages, yields
 from native.Bool use eqb, ltb
+from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
@@ -63,6 +64,7 @@ pub record Process (processor : Processor) : Type 0 where
   pub task_count : ℕ  -- ids aren't reused
   pub memory : Buffered
   pub mapped : (address : ℕ) → Bool  -- by `maps` or `claims_stack`, and arbitrary before the claim
+  pub filed : (address : ℕ) → Bool  -- in pages of a file, if it is mapped
   pub leaving : (address : ℕ) → Bool  -- discarded, so out of use, but not yet unmapped
   pub stable : ThreadId → (address : ℕ) → Bool  -- mapped ever since its instruction began
   pub trace : List Event
@@ -85,6 +87,10 @@ cost _ _ = 0
 abbrev pub pages_from : Service → (result : ℤ) (address : ℕ) → Bool
 pages_from (maps size) (pos start) = in_range (whole_pages (range start size))
 pages_from (remaps _ size) (pos start) = in_range (whole_pages (range start size))
+pages_from (transfers it) (pos start) = elim it.maps [
+  | some size ↦ in_range (whole_pages (range start size))
+  | none ↦ λ _. false
+]
 pages_from _ _ = λ _. false
 
 abbrev pub charged : Ledger → Service → Ledger
@@ -240,6 +246,8 @@ mod _ {processor : Processor} (host : Host processor) where
           → KernelStep registers (maps size) working (answered (pos start)) (record now {
             mapped =
                 λ address. in_range (whole_pages (range start size)) address || now.mapped address;
+            filed = λ address.
+                not (in_range (whole_pages (range start size)) address) && now.filed address;
             memory.ram = λ address.
                 cond (in_range (whole_pages (range start size)) address) 0 (now.memory.ram address);
           })
@@ -282,6 +290,8 @@ mod _ {processor : Processor} (host : Host processor) where
             mapped = λ address.
                 in_range (whole_pages (range start size)) address
                 || not (in_range (whole_pages part) address) && now.mapped address;
+            filed = λ address.
+                not (in_range (whole_pages (range start size)) address) && now.filed address;
             stable = λ other address.
                 not (
                   in_range (whole_pages part) address
@@ -352,6 +362,7 @@ mod _ {processor : Processor} (host : Host processor) where
               → (host.is_loaded address ≡ false) × bytes address < 256)
           → KernelStep registers (claims_stack probe) entered (answered (negsuc 21)) (record now {
             mapped = in_range (stack_above probe);
+            filed = λ _. false;
             stable =
                 λ other address. in_range (stack_above probe) address && now.stable other address;
             memory.ram = with_bytes (stack_above probe) bytes now.memory.ram;
@@ -416,11 +427,67 @@ mod _ {processor : Processor} (host : Host processor) where
           → row.allows now.trace event ≡ true
           → fits i64 result ≡ true
           → fits_buffers it.filled received ≡ true
+          → it.maps ≡ none
           → KernelStep registers
               (transfers it)
               (asking sent)
               (copying (filled_with it.filled received (seen_by now.memory id)) result)
               (record now { trace = now.trace ++ [ replied id event ] })
+      -- What the kernel stores in pages that the process doesn't have yet.
+      stores_aside : {it : Transfer} {sent : List (List ℕ)} (piece : Store)
+          → CanAct now.memory id (stores piece)
+          → IsWithin piece.patch (λ _. false)
+          → KernelStep registers
+              (transfers it)
+              (asking sent)
+              (asking sent)
+              (with_action now id (stores piece))
+      -- The world hears that the file isn't mapped before Linux has settled on the error.
+      refuses_file : {it : Transfer} {sent : List (List ℕ)} (row : SystemCall) (event : Exchange)
+          → event ≡ record { request = request_for it sent; received = []; result = negsuc 0 }
+          → is_some it.maps ≡ true
+          → host.system_calls it.name ≡ some row
+          → row.allows now.trace event ≡ true
+          → KernelStep registers
+              (transfers it)
+              (asking sent)
+              working
+              (record now { trace = now.trace ++ [ replied id event ] })
+      has_refused : {it : Transfer} (error : ℕ)
+          → is_some it.maps ≡ true
+          → KernelStep registers (transfers it) working (answered (negsuc error)) now
+      -- The pages show with the file's bytes in them. What follows them in the last page is unknown.
+      maps_file :
+          {it : Transfer} {sent : List (List ℕ)} (row : SystemCall) (bytes : List ℕ) (start : ℕ)
+          (contents : ℕ → ℕ) (event : Exchange)
+          → event ≡ record {
+            request = request_for it sent;
+            received = [ bytes ];
+            result = pos start;
+          }
+          → it.maps ≡ some (length bytes)
+          → 0 < length bytes
+          → host.system_calls it.name ≡ some row
+          → row.allows now.trace event ≡ true
+          → fits i64 (pos start) ≡ true
+          → ((address : ℕ) → contents address < 256)
+          → bytes_in contents start (length bytes) ≡ bytes
+          → now.memory.buffers id ≡ []
+          → start % 4096 ≡ 0
+          → 4096 ≤ start
+          → end_of (whole_pages (range start (length bytes))) + 4096 ≤ 2 ^ 47
+          → ((address : ℕ)
+              → in_range (whole_pages (range start (length bytes))) address ≡ true
+              → host.is_loaded address || now.mapped address || now.leaving address ≡ false)
+          → KernelStep registers (transfers it) (asking sent) (answered (pos start)) (record now {
+            mapped = λ address.
+                in_range (whole_pages (range start (length bytes))) address || now.mapped address;
+            filed = λ address.
+                in_range (whole_pages (range start (length bytes))) address || now.filed address;
+            memory.ram =
+                with_bytes (whole_pages (range start (length bytes))) contents now.memory.ram;
+            trace = now.trace ++ [ replied id event ];
+          })
       copies : {service : Service} {wanted : ℕ → ℕ} {result : ℤ} (piece : Store)
           → CanAct now.memory id (stores piece)
           → IsWithin piece.patch (kernel_writes service)

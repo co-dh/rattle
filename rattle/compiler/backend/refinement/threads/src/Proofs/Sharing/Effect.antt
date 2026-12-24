@@ -14,7 +14,7 @@ from RattleLanguage.Syntax use StaticId
 from RattleLanguage.Value use BlockId
 from RattleMachine.History use Access
 from RattleMemory.Memory use
-    Block, ThreadId, holds_static, is_stack, pages, stack, static, thread_local
+    Block, ThreadId, holds_static, file_pages, is_pages, is_stack, pages, stack, static, thread_local
 from RattleThreads.Build use Build, Region, locals_in, setting_of
 from RattleThreads.Proofs.Landing.Laws use Lands, held_write_is_alone, held_write_is_missed
 from RattleThreads.Proofs.Landing.Ledger use HoldsWrite, Misses, covers
@@ -25,7 +25,7 @@ from RattleThreads.Proofs.Sharing.Invariant use
     Global, Others, Present, Settled, ledger_of, touches, writes_to
 from RattleThreads.Proofs.Sharing.Space use
     Space, both_true, byte_of, locals_are_off_stack, locals_owner, of_local, of_pages, of_stack,
-    of_static, one_stack, owns_own_stack, region_of, stack_owner
+    of_static, on_pages, one_stack, owns_own_stack, region_of, stack_owner
 from RattleThreads.Proofs.SharingLaws use Local, cache_of
 from native.Bool use eqb
 from native.List use length
@@ -87,6 +87,7 @@ mod _ {processor : Processor} (build : Build processor) where
   may_manage id region block = elim block.kind [
     | static _ ↦ false
     | pages ↦ true
+    | file_pages ↦ true
     | stack ↦ lies_on region.stack block.addresses
     | thread_local _ thread ↦ eqb thread id
   ]
@@ -104,7 +105,7 @@ mod _ {processor : Processor} (build : Build processor) where
         → BlockChange id region old new
     is_cut : (hole : Range) (remains : Bool)
         → new ≡ record old { holes = hole ∷ old.holes; live = old.live && remains }
-        → old.kind ≡ pages
+        → is_pages old.kind ≡ true
         → BlockChange id region old new
 
   pub record Effect (id : ThreadId) (region : Region) (g after : Global processor) : Type 0 where
@@ -214,7 +215,8 @@ mod _ {processor : Processor} (build : Build processor) where
     change_spares old _ (is_cut hole remains is_new is_kind) =
         let cut = record old { holes = hole ∷ old.holes; live = old.live && remains } in
         let mine : may_manage id region old ≡ true =
-          λ i. may_manage id region (record old { kind = is_kind i }) in
+          on_pages (λ kind. may_manage id region (record old { kind = kind }) ≡ true) old.kind is_kind
+            refl refl in
         subst (Spared other (setting_of build other_region) old) (sym is_new) (record {
           view = not_theirs cut mine ∙ sym (not_theirs old mine);
           place = λ _. (refl, refl, refl, λ live. (both_true old.live remains live).0,

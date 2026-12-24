@@ -10,30 +10,32 @@ from Prim.Native.String use String
 from Rattle.assembler.specs.Follows use Chip, core_of
 from Rattle.assembler.specs.Lemmas.Running use processor_of
 from Rattle.assembler.specs.Loaded use Linked
-from Rattle.assembler.specs.Machine use Core
+from Rattle.assembler.specs.Machine use Core, is_negative
 from Rattle.assembler.types use R8, R9, Rax, Rcx, Rdi, Rdx, Rsi, Rsp
 from Rattle.linux.specs.Lemmas.Listed use find_indirect
 from Rattle.linux.specs.Lemmas.Operands use
-    IsListed, counts_in, find_transfer, for_rows, is_a_row, is_indirect, is_the_exit, is_the_report,
-    itself, service_for, which_row
+    IsListed, counts_in, find_transfer, for_rows, is_a_row, is_indirect, is_the_exit,
+    is_the_mapping, is_the_report, itself, service_for, which_row
+from Rattle.linux.specs.Lemmas.Services use maps_file_of
 from Rattle.object.types use symbol-Runtime as Runtime, symbol-Symbol as Symbols
 from Rattle.runtime_theory.specs.Built use IsBuilt
 from Rattle.runtime_theory.specs.Lemmas.Asking use asks, asks_reading, gets, on_result
 from Rattle.runtime_theory.specs.Lemmas.Bridge use At, shows_itself
 from Rattle.runtime_theory.specs.Lemmas.Messages use
-    at_back, header_is_shared, in_front, indirect_is_named, never_exits, own_list_is_shared,
-    uses_list
+    at_back, header_is_shared, in_front, indirect_is_named, maps_no_file, never_exits,
+    own_list_is_shared, uses_list
 from Rattle.runtime_theory.specs.Lemmas.Report use does_report
 from Rattle.runtime_theory.specs.Lemmas.Requests use HasFrame, Returning
 from Rattle.runtime_theory.specs.Lemmas.Routines.Regions use does_map, does_spawn
 from Rattle.runtime_theory.specs.Lemmas.Runs use does_nothing
 from Rattle.runtime_theory.specs.Lemmas.Simple use
-    asks_to_remap, has_no_time, passed_words, runs_discard, runs_empty_unmap, runs_remap,
-    runs_system_call, runs_unmap, runs_wait, runs_wake, runs_yield, skips_remap, timeout_address
+    asks_to_remap, has_no_time, passed_words, runs_discard, runs_empty_unmap, runs_map_file,
+    runs_remap, runs_system_call, runs_unmap, runs_wait, runs_wake, runs_yield, skips_remap,
+    timeout_address
 from Rattle.runtime_theory.specs.Lemmas.Spawn use runs_spawn
 from Rattle.runtime_theory.specs.Lemmas.SystemCalls use
-    AreHeld, IsExit, IsHeldAs, are_passed, at_front, is_a_transfer, is_cleared, is_exit, same_front,
-    still_exits, which_exit
+    AreHeld, IsExit, IsHeldAs, IsMapping, are_passed, at_front, is_a_transfer, is_cleared, is_exit,
+    is_mapping, same_front, still_exits, which_exit, which_mapping
 from Rattle.runtime_theory.specs.Lemmas.Threads use child_begins, site_of, stack_fits, unmaps_region
 from Rattle.runtime_theory.specs.Lemmas.Vdso.Routine use clock_request, falls_through, reads_clock
 from Rattle.runtime_theory.specs.Lemmas.Vdso.Row use
@@ -43,8 +45,8 @@ from Rattle.runtime_theory.specs.Lemmas.Words use
     read_bool, read_u8, sign_of, takes_a_register, times_out, wakes_enough, word_of_register,
     words_taken, write_i64, write_pointer, write_unit
 from Rattle.runtime_theory.specs.Linux use
-    Means, to_clone, to_discard, to_exit, to_map, to_map_stack, to_remap, to_transfer, to_unmap,
-    to_wait, to_wake, to_yield
+    Means, to_clone, to_discard, to_exit, to_map, to_map_file, to_map_stack, to_remap, to_transfer,
+    to_unmap, to_wait, to_wake, to_yield
 use Rattle.x64_refinement.specs.Convention
 from Rattle.x64_refinement.specs.Convention use
     Passing, Signature, in_word, reserved_stack, signature_by, type_of, word_passing, word_register
@@ -58,26 +60,27 @@ from RattleFunction.Processor use Cpu, Routine
 use RattleFunction.Proofs.Blocks
 from RattleInstances.Behavior use MayReach
 from RattleIntegers.Integer use negsuc, pos, ℤ
-from RattleLanguage.Bytes use end_of, range
+from RattleLanguage.Bytes use Bytes, end_of, range
 from RattleLanguage.Options use is_some, only_if
 from RattleLanguage.Syntax use Ty, i64, u32, u64
 from RattleLanguage.Types use scalar
 from RattleLanguage.Value use
     Callee, Pointer, Value, bool, fits, from_bits, int, ptr, to_function, unit
-from RattleLinux.Proofs use Row, all_rows, call_of, indirect_row, kinds_of, rows
+from RattleLinux.Proofs use Row, all_rows, call_of, indirect_call, indirect_row, kinds_of, rows
 from RattleLinux.Row use narrow_bits
-from RattleLinux.SystemCalls use exit_group, same_name
+from RattleLinux.SystemCalls use exit_group, map_file, same_name
 from RattleThreads.Build use Build, IsRegion, Region, region_in, setting_of, source_in
 from RattleThreads.Kernel use IsEnough, Service, Transfer, finds_transfer, wakes
 use RattleThreads.Stubs
 from RattleThreads.Stubs use
     Does, DoesCall, DoesExit, DoesMap, DoesRemap, DoesSpawn, DoesUnmap, DoesWait, HasBuilt,
-    HasImage, IsCalled, Knowledge, Requests, RequestsOnly, ReturnsOn, ReturnsValue, encoding_in
+    HasImage, IsCalled, Knowledge, Requests, RequestsOnly, ReturnsOn, ReturnsValue, encoding_in,
+    heard, loads_of, transfer_for, transfer_of, with_loads
 from X86.Proofs.Basics use by_cases
 from X86.Std.List use ◌∈◌
 from native.Bool use eqb, leb, ltb
-from native.List use get_elem?, get_or, take
-from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from native.List use get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some, some-injective
@@ -132,7 +135,7 @@ mod _ {chip : Chip} {interface : Interface} {linked : Linked}
             let runs =
               starts built.routines.unmap is_entry
                 (runs_discard _ (has_frame passed refl) (omega only (has_size, large))) in
-            inr (
+            inr (large,
               begins_with _ (rw (has_size, has_start) at runs) (to_discard is_aligned omega)
                 λ _ waiting result. on_result built result _ waiting λ _ _ _ _ _ unmapping.
                   asks built _ unmapping (to_unmap is_aligned omega)
@@ -327,23 +330,26 @@ mod _ {chip : Chip} {interface : Interface} {linked : Linked}
         write_i64 (Described after) after.memory _ built.is_for_x86 result word is_word is_i64
           is_result)
 
+  abbrev Transfers : (name : String) (values : List Value) → Service → (maps : Option ℕ) → Type 0
+  Transfers name values service maps =
+      let routine = Routine.system_call name in
+      Requests build (Stubs.scratch_of build region known routine values start) service
+        (λ cpu.
+          HasBuilt [] (λ _. 0) cpu.bytes
+          × Unit {0}
+          × ((result : ℤ)
+              → (is_some maps || fits i64 result) ≡ true
+              → ReturnsOn build region known routine values start result
+                  (int i64 (heard maps result)) cpu))
+        start
+
   asks_to_transfer : {row : Row} {service : Service} (values : List Value)
       → row ∈ all_rows
       → built.routines.has_call row.name ≡ true
       → IsCalledAs (Routine.system_call row.name) values
       → (eqb row.number 228 ≡ true → built.clock_address ≡ 0)
       → Means (row.number ∷ passed_words (narrow_bits row.params) first) service
-      → let routine = Routine.system_call row.name in
-        Requests build
-          (Stubs.scratch_of build region known routine values start)
-          service
-          (λ cpu.
-            HasBuilt [] (λ _. 0) cpu.bytes
-            × Unit {0}
-            × ((result : ℤ)
-                → fits i64 result ≡ true
-                → ReturnsOn build region known routine values start result (int i64 result) cpu))
-          start
+      → Transfers row.name values service none
   asks_to_transfer {row} values member has (is_at, passed) if_clock means =
       let routine = Routine.system_call row.name in
       let code = built.routines.calls member has in
@@ -425,6 +431,51 @@ mod _ {chip : Chip} {interface : Interface} {linked : Linked}
         read_u8 (Described known) known.memory _ built.is_for_x86 code (first.register Rdi)
           passed.has_arguments.0) in
       (refl, code, refl, begins_with _ runs (rw has_code to_exit) λ _ _. tt)
+
+  gives_mapped : (values : List Value) (size : ℕ) (result : ℤ) (word pc : ℕ) (s : Core)
+      → word < 2 ^ 64
+      → from_bits i64 word ≡ result
+      → Returning build.host.image
+          (Stubs.scratch_of build region known (Routine.system_call "mmap") values start)
+          first
+          (λ it. it ≡ cond (is_negative word) (2 ^ 64 - 1) word)
+          pc s
+      → At chip (IsAnswered "mmap" values (heard (some size) result)) pc s
+  gives_mapped values _ (pos start_at) word pc s is_word is_result rest =
+      let has_sign = sign_of word is_word (pos start_at) is_result in
+      let same : cond (is_negative word) (2 ^ 64 - 1) word ≡ word = grind_qf only has_sign in
+      gives_word "mmap" values (pos start_at) word pc s (grind_qf only has_sign) is_word is_result
+        (rw same at rest)
+  gives_mapped values _ (negsuc error) word pc s is_word is_result rest =
+      let has_sign = sign_of word is_word (negsuc error) is_result in
+      let same : cond (is_negative word) (2 ^ 64 - 1) word ≡ 2 ^ 64 - 1 = grind_qf only has_sign in
+      gives_word "mmap" values (negsuc 0) (2 ^ 64 - 1) pc s refl omega refl (rw same at rest)
+
+  does_map_file :
+      {operands : List Value} {footprint : Footprint} (values : List Value) (header list : Bytes)
+      → IsMapping operands footprint
+      → AreHeld operands known.memory held
+      → built.routines.has_call "mmap" ≡ true
+      → IsCalledAs (Routine.system_call "mmap") values
+      → Stubs.DoesTransfer build region known
+          (Routine.system_call "mmap")
+          values start "mmap" map_file
+          (loads_of map_file operands header)
+          header list footprint
+  does_map_file values header list (is_mapping file size has_size) holds has called =
+      let is_file : first.register Rdi % 2 ^ 32 ≡ file = holds 0 _ omega refl in
+      let is_size : first.register Rsi ≡ size = holds 1 _ omega refl in
+      let runs =
+        starts (built.routines.map_file has)
+          (sym (built.entry (Routine.system_call "mmap") refl) ∙ called.0)
+          (runs_map_file _ (has_whole_frame "mmap" values called)) in
+      (refl, λ _ _ never. cc only never, λ _ _ never. cc only never, none, λ _ never. cc only never,
+        [], λ _. 0, λ _ never. absurd (cc only never), λ _. some (maps_file_of file size),
+        λ _ _ _ _ _. refl,
+        asks built _ (rw (is_file, is_size) at runs) (to_map_file (has_size, omega only is_file))
+          (λ _ waiting. (λ _ never. cc only never, tt,
+            λ result _. on_result built result _ waiting (gives_mapped values size result)))
+          start.registers (shows_itself built.follows start))
 
   same_six : (operands values : List Value)
       → (operands ≡ values) ⊎ (take 6 operands ≡ values)
@@ -510,11 +561,20 @@ mod _ {chip : Chip} {interface : Interface} {linked : Linked}
                 indirect_is_named (Described known) known.memory held header bytes it operands
                   listed footprint holds found in
               let (shared, has_flags, _) = named start.bytes has_header has_list in
+              let name = (indirect_row it).name in
+              let own =
+                with_loads (loads_of (indirect_call it) operands header)
+                  (transfer_of name footprint) in
+              let maps_none : none ≡ (transfer_for (indirect_call it) name footprint).maps = λ i.
+                only_if (sym (maps_no_file it) i && eqb (length footprint.filled) 0)
+                  (get_or footprint.arguments 1 0) in
               inr (never_exits it, shared.0, shared.1, none, λ _ never. cc only never, [], λ _. 0,
                 λ _ never. absurd (cc only never), find_indirect it held,
-                λ bytes _ a b. (named bytes a b).2,
-                asks_to_transfer {row = indirect_row it} values (at_back rows it) has called
-                  (λ never. cc only (never, is_not_clock it)) (uses_list held it has_flags))))
+                λ bytes _ a b accepted.
+                  (named bytes a b).2 accepted ∙ λ i. some (record own { maps = maps_none i }),
+                subst (Transfers name values _) maps_none (
+                  asks_to_transfer {row = indirect_row it} values (at_back rows it) has called
+                    (λ never. cc only (never, is_not_clock it)) (uses_list held it has_flags)))))
   does_call operands values is_the_report (has, _) passes called =
       does_report built region known start values operands held (refl, refl)
         (holds_operands "report" operands values (same_six operands values passes) called) has
@@ -530,6 +590,12 @@ mod _ {chip : Chip} {interface : Interface} {linked : Linked}
                 | inr same ↦ subst (λ own. IsExit own footprint) same (still_exits it)
               ])
               called)))
+  does_call operands values is_the_mapping (has, _) passes called = (λ _ never. cc only never,
+      λ header _ _. (λ _ never. cc only never,
+        λ listed footprint _ found. inr (
+          does_map_file values header listed (which_mapping operands footprint found)
+            (holds_operands "mmap" operands values (same_six operands values passes) called) has
+            called)))
 
   if_linked : {A : Type 0} (name : String) (operands : List Value)
       → (IsReady name → A)

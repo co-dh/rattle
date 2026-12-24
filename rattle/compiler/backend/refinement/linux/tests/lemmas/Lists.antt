@@ -160,7 +160,7 @@ received_in _ = []
 
 a_read_shows_each_buffer :
     map received_in (
-      add_event [] (
+      add_event (λ _. none) [] (
         reply 0
           (syscall Sysno.readv (with_sizes (Arg.output 3)) false)
           (record { result = ofNat 64 2; outputs = [ bytes [ 7, 8 ] ]; signal = none })))

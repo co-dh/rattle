@@ -119,6 +119,22 @@ RemapCode = WithLabel λ failed.
     ▹ Is (Mov Rax (Imm (pos 0)))
     ▹ Is Ret
 
+-- A private copy of a file's start, to read and write. The caller hears -1 of every failure.
+abbrev pub MapFileCode : Fragment
+MapFileCode = WithLabel λ failed.
+    Is (Mov R8 (Reg Rdi))
+    ▹ Is (ZeroExtend R8 Bits32)
+    ▹ Is (Mov Rdi (Imm (pos 0)))
+    ▹ Is (Mov Rdx (Imm (pos 0x3)))
+    ▹ Is (Mov R10 (Imm (pos 0x2)))
+    ▹ Is (Mov R9 (Imm (pos 0)))
+    ▹ Calls 9
+    ▹ JumpsIfFailed failed
+    ▹ Is Ret
+    ▹ Binds failed
+    ▹ Is (Mov Rax (Imm (negsuc 0)))
+    ▹ Is Ret
+
 -- ## Futexes
 
 abbrev pub offset_from : Register → ℤ → Address

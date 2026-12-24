@@ -1,0 +1,163 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The rules for a system call that maps a file, and for unmapping it.
+mod Files {𝓁} where
+from Prim.Native.Nat use ◌%◌, ◌<◌, ℕ
+from Prim.Native.String use String
+from RattleAssertions.Assertion {𝓁} use ◌∗◌, Assertion, emp, Resources
+from RattleAssertions.Ghost {𝓁} use variable
+from RattleAssertions.Quantifiers use exists
+from RattleAssertions.Shares use half, whole
+from RattleDenotation.Operations use on_memory, plain, system_call
+from RattleDenotation.Platform use Event, Footprint, SystemCall
+from RattleIntegers.Integer use ℤ
+from RattleLanguage.Bytes use Bytes, range
+from RattleLanguage.MemoryOp use unmap_pages
+from RattleLanguage.Types use Declarations
+from RattleLanguage.Value use BlockId, Pointer, uninit, Value
+from RattleMemory.Memory use block_id, BlockKind, file_pages
+from RattleSep.Operations.Requests {𝓁} use requesting
+from RattleSep.Operations.SystemCalls {𝓁} use
+    answered_then, as_any_other, asking, by_bringing_call, by_permit, MayMake, permit, Permit,
+    permit_after, prompt_rule
+from RattleSep.Script {𝓁} use ◌▸◌
+from RattleSep.State.Allocating {𝓁} use ArePages, heap_unmap, heap_unmap_part, MayUnmap
+from RattleSep.State.Buffers {𝓁} use all_sent, AllSpelled, incoming, outgoing, Sent
+from RattleSep.State.Calls {𝓁} use
+    call_made, Callable, holds_within, HoldsList, includes_first, MayGive, request_made,
+    setback_bound, setback_bound_after
+from RattleSep.State.Files {𝓁} use shown
+from RattleSep.State.Steps {𝓁} use by_heap
+from RattleSpecs.Proofs.SepAssertion {𝓁} use
+    ◌⨾◌, alone, along, at_split, comm, first, forget, from_view, itself, mono
+from RattleSpecs.Proofs.SepGhost {𝓁} use variable_objective
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, for_each_beside
+from RattleSpecs.Proofs.SepScript {𝓁} use ◌>>=◌, ◌>>◌, entailed
+from RattleSpecs.Proofs.SepTriple {𝓁} use strengthen, weaken
+from RattleSpecs.Proofs.SepTripleStarting use from_each
+from RattleTriples.Fold use Allows
+from RattleTriples.Memory {𝓁} use allocation, bytes_at, freed, in_use, Machine
+from RattleTriples.Rule {𝓁} use Claim, Logic
+from RattleTriples.Triple {𝓁} use Triple
+from native.Bool use eqb
+from native.List use length
+from std.Bool use ◌&&◌, cond, false, true
+from std.List use [], ◌∷◌, List
+from std.Option use Option, some
+from std.Path use ◌∙◌, ◌≡◌, sym
+
+-- A platform's table has one row of a name, so what is known of it is known of the call's.
+pub same_row : ⦃R : Resources⦄ ⦃M : Machine⦄ {name : String} {operands : List Value}
+    {it : Footprint} {row : SystemCall} (callable : Callable name operands it)
+    → M.system_calls name ≡ some row
+    → row ≡ callable.row
+same_row callable listed = let both = sym listed ∙ callable.listed in cc only both
+
+mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic⦄ where
+  mod _ {name : String} {operands : List Value} {it : Footprint}
+      (callable : Callable name operands it) (sent : ℕ → Sent) where
+    abbrev pub map_post : (why : Permit) (bound : Option ℕ) (code : ℤ) → Assertion
+    map_post why bound code =
+        exists
+          λ (z : (received : List (List ℕ)) × (earlier : List Event) × MayGive callable sent earlier
+                received code).
+            (outgoing it.sent sent ∗ shown z.0 code)
+            ∗ permit_after why (call_made callable sent z.0 code)
+            ∗ setback_bound_after bound (M.outside.sets_back (call_made callable sent z.0 code))
+
+    -- The caller names no address and gives no buffer. A failed call gives back what it took.
+    pub map_file_rule :
+        {c : Claim} ⦃allowed : Allows c.fold (system_call name operands)⦄ (why : Permit)
+        ⦃holds : HoldsList (permit why) callable.list⦄ (bound : Option ℕ)
+        → callable.row.maps ≡ true
+        → it.filled ≡ []
+        → M.outside.may_hang (request_made callable sent) ≡ false
+        → AllSpelled it.sent sent
+        → callable.row.accepts (all_sent it.sent sent) ≡ true
+        → MayMake callable sent why
+        → Triple c
+            (outgoing it.sent sent ∗ permit why ∗ setback_bound bound)
+            (asking name operands)
+            (map_post why bound)
+    map_file_rule {c} ⦃allowed⦄ why ⦃holds⦄ bound maps empty prompt spelled accepted may =
+        let O = outgoing it.sent sent in
+        let old = λ (_ : ℕ) (_ : ℕ). uninit in
+        let is_mapping : (callable.row.maps && eqb (length it.filled) 0) ≡ true =
+          λ i. maps i && eqb (length (empty i)) 0 in
+        prompt_rule
+          (answered_then
+            (by_bringing_call callable sent old c
+              (as_any_other c.fold operands callable.kind allowed) emp O
+              (holds_within (permit why ∗ O ∗ emp) (permit why)
+                (includes_first (permit why) (O ∗ emp)) callable.list holds)
+              (mono itself (along (λ filled. incoming filled old) (sym empty)))
+              (by_permit callable sent c.thread why may) bound spelled accepted)
+            (mono alone itself)
+            λ code. for_each λ z.
+              choosing _ z (
+                mono
+                  (mono (first _) (along (λ t. cond t (shown z.0 code) emp) is_mapping))
+                  itself))
+          λ hangs. let clash = sym hangs ∙ prompt in cc only clash
+
+  abbrev described_as :
+      BlockKind → (p : Pointer) (size : ℕ) → ((b : BlockId) × (block_id p ≡ some b)) → Assertion
+  described_as kind p size z =
+      variable M.blocks z.0 (half whole) (in_use (kind, range p.address size))
+
+  abbrev IsSmall : (size : ℕ) → Type 0
+  IsSmall size = size < 0x4_0000
+
+  may_unmap_file : (size : ℕ) → IsSmall size → MayUnmap file_pages size
+  may_unmap_file size small = grind_qf only small
+
+  -- The machine unmaps less than 256 KiB of a file at once.
+  pub unmap_file_rule :
+      {c : Claim} (p : Pointer) (size : ℕ)
+      ⦃allowed : Allows c.fold (on_memory (unmap_pages p size))⦄ (xs : Bytes)
+      → IsSmall size
+      → p.address % D.target.page_size ≡ 0
+      → Triple c
+          (bytes_at whole p size xs ∗ allocation file_pages p size)
+          (requesting (plain (unmap_pages p size)))
+          λ _. emp
+  unfolding allocation
+  unmap_file_rule {c} p size xs small aligned =
+      strengthen (comm _ _ ⨾ for_each_beside _ _ λ z. comm _ _ ⨾ choosing _ z itself) (
+        from_each {Φ = λ z. bytes_at whole p size xs ∗ described_as file_pages p size z} λ z.
+          weaken
+            (by_heap (plain (unmap_pages p size))
+              (λ _. variable M.blocks z.0 (half whole) (freed (file_pages, range p.address size)))
+              λ w _.
+                entailed (
+                  mono itself
+                    (at_split _ _ _ ⨾ mono itself (from_view _ (variable_objective _ _ _ _))))
+                ▸ heap_unmap c.thread w file_pages z.0 p size xs z.1 (may_unmap_file size small)
+                    aligned)
+            λ _. forget)
+
+  -- As `unmap_part_rule`, so a large mapping goes in runs, and the last one ends where it ends.
+  pub unmap_file_part_rule :
+      {c : Claim} (base : Pointer) (total : ℕ) (p : Pointer) (size : ℕ)
+      ⦃allowed : Allows c.fold (on_memory (unmap_pages p size))⦄ (xs : Bytes)
+      → IsSmall size
+      → block_id p ≡ block_id base
+      → ArePages (range p.address size) (range base.address total)
+      → Triple c
+          (bytes_at whole p size xs ∗ allocation file_pages base total)
+          (requesting (plain (unmap_pages p size)))
+          λ _. allocation file_pages base total
+  unfolding allocation
+  unmap_file_part_rule {c} base total p size xs small same_block part =
+      strengthen (comm _ _ ⨾ for_each_beside _ _ λ z. comm _ _ ⨾ choosing _ z itself) (
+        from_each {Φ = λ z. bytes_at whole p size xs ∗ described_as file_pages base total z} λ z.
+          weaken
+            (by_heap (plain (unmap_pages p size)) (λ _. described_as file_pages base total z)
+              λ w _.
+                entailed (
+                  mono itself
+                    (at_split _ _ _ ⨾ mono itself (from_view _ (variable_objective _ _ _ _))))
+                ▸ heap_unmap_part c.thread w file_pages z.0 (range base.address total) p size xs
+                    (same_block ∙ z.1) (may_unmap_file size small) part)
+            λ _. choosing _ z itself)

@@ -22,11 +22,13 @@ from RattleLanguage.Value use Pointer, Value, byte, fits, no_provenance, uninit
 from RattleMachine.History use
     Access, History, Message, insert_message, join, learn as acquiring, message_at_age, messages_at,
     record_access, sees_conflicts, set_messages, view_if
+from RattleMachine.Proofs.Invariants use replying, when_done
 from RattleMachine.World use
-    RequestChoice, World, access_at, before_seq_cst, fill_buffers, may_write, needs_a_number,
-    perform, perform_atomic, perform_plain, plain_access, reads, refusals, send_buffers,
-    skips_nothing_fenced, start_call, written
-from RattleMemory.Memory use Memory, MemoryChoice, ThreadId, load_bytes, perform_memory, store_bytes
+    RequestChoice, World, access_at, before_seq_cst, fill_buffers, map_file, may_write,
+    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, refusals,
+    send_buffers, skips_nothing_fenced, start_call, written
+from RattleMemory.Memory use
+    Memory, MemoryChoice, ThreadId, load_bytes, maps_file, perform_memory, store_bytes
 from RattleMemory.Proofs.Memory use IfDone
 from RattleMemory.Result use
     Result, assume, assumed, done, impossible, require, required, undefined, ◌>>=◌ as and_with
@@ -157,12 +159,13 @@ mod _ (target : Target) (me : ThreadId) (w : World) (t : ThreadId) (k : ℕ)
     after_request (plain o) choice = after_plain o choice
     after_request (remap_pages _ _ _) none = was_seen
     after_request (remap_pages p size new_size) (some address) =
-        through _ _ (after_plain (load p size 1) tt) λ loaded once.
-          through _ _ (after_later (unmap_pages p size) tt loaded.1 once) λ freed twice.
-            through _ _ (after_later (map_pages new_size) (some address) freed.1 twice)
-              λ mapped thrice. past (assumed mapped.0) _ λ moved.
-                through _ _ (after_later (store moved new_size 1 loaded.0) tt mapped.1 thrice)
-                  λ _ has. has
+        past (require (not (maps_file w.memory p))) _ λ _.
+          through _ _ (after_plain (load p size 1) tt) λ loaded once.
+            through _ _ (after_later (unmap_pages p size) tt loaded.1 once) λ freed twice.
+              through _ _ (after_later (map_pages new_size) (some address) freed.1 twice)
+                λ mapped thrice. past (assumed mapped.0) _ λ moved.
+                  through _ _ (after_later (store moved new_size 1 loaded.0) tt mapped.1 thrice)
+                    λ _ has. has
     after_request (atomic acquire_release o p size) age =
         through (perform_atomic target me o p size age w) _ (after_atomic o p size age) λ _ has. has
     after_request (atomic seq_cst o p size) age =
@@ -253,23 +256,6 @@ mod _ (target : Target) (me : ThreadId) (first : World) where
           then_done (send_buffers target me junk rest loaded.1) _ Leaves Leaves
             (sending_leaves junk rest loaded.1 still) λ _ last. last
 
-  filling_leaves : (buffers : List Buffer) (received : List (List ℕ)) (w : World)
-      → LeavesThreads first w
-      → IfDone (fill_buffers target me buffers received w) (LeavesThreads first)
-  filling_leaves [] received w h =
-      any_done (assume (eqb (length received) 0)) _ (LeavesThreads first) λ _. h
-  filling_leaves (buffer ∷ rest) received w h =
-      let new = map (λ n. byte n no_provenance) (get_or received 0 []) in
-      any_done (assume (leb (length new) buffer.size && all is_byte new)) _ (LeavesThreads first)
-        λ _.
-          any_done (load_bytes w.memory buffer.start buffer.size 1) _ (LeavesThreads first) λ old.
-            let o =
-              store buffer.start buffer.size 1
-                (overwrite (range 0 (length new)) (from_list new) old) in
-            then_done (perform_plain target me o tt w) _ Leaves (LeavesThreads first)
-              (plain_leaves o tt w h)
-              λ stored still. filling_leaves rest (drop 1 received) stored.1 still
-
   pub call_keeps :
       (found : Option SystemCall) (name : String) (operands : List Value) (junk : ℕ → ℕ)
       (call : OpenCall) (after : World)
@@ -296,8 +282,15 @@ mod _ (target : Target) (me : ThreadId) (first : World) where
       → IfDone (perform target me (await_reply call) choice first) Leaves
   reply_leaves call (received, result) =
       let it : Exchange = record { request = call.request; received = received; result = result } in
-      then_done (fill_buffers target me call.filled received first) _ (LeavesThreads first)
-        (Leaves {A = ℤ}) (filling_leaves call.filled received first (refl, λ _. ⊆_refl))
+      then_done
+        (cond (call.row.maps && eqb (length call.filled) 0)
+          (map_file target me received result first)
+          (fill_buffers target me call.filled received first))
+        _ (LeavesThreads first) (Leaves {A = ℤ})
+        (replying target me (LeavesThreads first)
+          (λ o choice w _ is h. when_done (plain_leaves o choice w h) is) (λ _ _ _ h. h)
+          (call.row.maps && eqb (length call.filled) 0)
+          call.filled received result first (refl, λ _. ⊆_refl))
         λ _ last.
           any_done (assume (fits (signed_word target) result && call.row.allows first.trace it)) _
             (Leaves {A = ℤ}) λ _. last

@@ -1,0 +1,86 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A call that maps a file makes a new block, which can be read, written and unmapped, but not
+-- remapped. If the call fails, there is nothing to read.
+
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Platform use Event, replied, requested
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Syntax use
+    Body, Local, cast, constant, copy, int, intrinsic, isize, load, non_null, raw_pointer,
+    remap_pages, return, skip, store, u8, unit, unmap_pages, usize, with_exposed_provenance,
+    with_storage, ◌⨾◌
+from RattleLanguage.Target use x86_64
+use RattleLanguage.Value
+from RattleMachine.Machine use faulted, returned
+from RattleMachineTests.Build use at, fn, program, word, ◌≔◌
+from RattleMachineTests.Run use is_refused
+from RattleMachineTests.SystemCalls use asking, sys, whole_call
+from RattleMachineTests.Threads use Scheduled, scheduled
+from std.List use List, [], ◌∷◌
+from std.Path use refl
+
+-- After `steps`, it reads the first byte of a file of one byte, whose address it got.
+abbrev reads_after : ((page moved done : Local) → Body → Body) → Program
+reads_after steps =
+    program x86_64 []
+      [ fn [] (int u8) [ raw_pointer, raw_pointer, isize, usize, int u8, unit ]
+          λ page moved given address result done.
+            given ≔ sys "mmap" [ word 0, word 1 ]
+            ⨾ address ≔ cast isize usize (copy given)
+            ⨾ page ≔ intrinsic with_exposed_provenance [ copy address ]
+            ⨾ steps page moved done
+                (result ≔ load (at page (int u8)) ⨾ return (copy result) ⨾ skip) ]
+
+abbrev maps_one_byte : (address : ℕ) → List Event
+maps_one_byte = whole_call (asking "mmap" [ 0, 1 ] []) [ [ 65 ] ]
+
+a_mapped_file_can_be_read :
+    Scheduled
+      (reads_after λ _ _ _ rest. rest)
+      (returned (Value.int u8 (pos 65)))
+      (maps_one_byte 4096)
+a_mapped_file_can_be_read = scheduled [ (0, 0), (0, 65) ] refl
+
+-- The file keeps its own byte, which MIR has no word for.
+a_mapped_file_can_be_written :
+    Scheduled
+      (reads_after λ page _ _ rest. store (at page (int u8)) (constant (int u8) 66) ⨾ rest)
+      (returned (Value.int u8 (pos 66)))
+      (maps_one_byte 4096)
+a_mapped_file_can_be_written = scheduled [ (0, 0), (0, 65) ] refl
+
+an_unmapped_file_can't_be_read :
+    Scheduled
+      (reads_after λ page _ done rest. done ≔ intrinsic unmap_pages [ copy page, word 1 ] ⨾ rest)
+      faulted
+      (maps_one_byte 4096)
+an_unmapped_file_can't_be_read = scheduled [ (0, 0), (0, 65) ] refl
+
+-- What it gained could lie past the file's end, where Linux raises SIGBUS.
+a_mapped_file_can't_grow :
+    Scheduled
+      (reads_after
+        λ page moved _ rest. moved ≔ intrinsic remap_pages [ copy page, word 1, word 8192 ] ⨾ rest)
+      faulted
+      (maps_one_byte 4096)
+a_mapped_file_can't_grow = scheduled [ (0, 0), (0, 65) ] refl
+
+a_failed_call_leaves_nothing_to_read :
+    Scheduled (reads_after λ _ _ _ rest. rest) faulted [ requested 0 (asking "mmap" [ 0, 1 ] []),
+      replied 0 (record { request = asking "mmap" [ 0, 1 ] []; received = []; result = negsuc 0 }) ]
+a_failed_call_leaves_nothing_to_read = scheduled [ (0, 0), (0, is_refused) ] refl
+
+-- It takes no address, so no block that the program has can become a mapping of a file.
+abbrev maps_over_the_stack : Program
+maps_over_the_stack =
+    program x86_64 []
+      [ fn [] unit [ non_null, isize ] λ buffer given.
+          with_storage buffer (int u8) (given ≔ sys "mmap" [ word 0, copy buffer, word 1 ] ⨾ skip)
+          ⨾ return (constant unit 0)
+          ⨾ skip ]
+
+the_stack_can't_be_mapped : Scheduled maps_over_the_stack faulted []
+the_stack_can't_be_mapped = scheduled [] refl

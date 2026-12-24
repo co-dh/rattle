@@ -13,6 +13,7 @@ pub mod BufferLists
 pub mod Fields
 pub mod Messages
 pub mod Attributes
+pub mod Files
 pub mod ThreadLocals
 pub mod Ledger
 pub mod Blocking

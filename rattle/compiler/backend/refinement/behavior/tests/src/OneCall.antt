@@ -59,6 +59,10 @@ roomy = record {
 abbrev pub world_with : List Event → World
 world_with = world_in []
 
+-- Its reply neither fills a buffer nor maps a file.
+abbrev pub UsesNoMemory : OpenCall → Type 0
+UsesNoMemory own = (own.filled ≡ []) × (own.row.maps ≡ false)
+
 -- It uses no memory, and gets a reply.
 pub record HarmlessCall : Type 0 where
   pub is_launched : Bool  -- whether the program that makes it has inputs
@@ -70,7 +74,7 @@ pub record HarmlessCall : Type 0 where
       → start_call x86_64 0 (platform name) name operands junk (world_in memory [])
         ≡ done (opened, world_in memory [ requested 0 opened.request ])
   pub goes_on : opened.row.exits ≡ false
-  pub fills_nothing : opened.filled ≡ []
+  pub uses_no_memory : UsesNoMemory opened
 
 abbrev pub IsOneCall : List Event → Type 0
 IsOneCall [ requested _ _, replied _ _ ] = Unit
@@ -81,7 +85,7 @@ HasOnly world events = (world ≡ world_in world.memory events) × (is_tidy worl
 
 abbrev HasOpened : Result (OpenCall × World) → Type 0
 HasOpened (done (own, world)) =
-    (own.row.exits ≡ false) × (own.filled ≡ []) × HasOnly world [ requested 0 own.request ]
+    (own.row.exits ≡ false) × UsesNoMemory own × HasOnly world [ requested 0 own.request ]
 HasOpened _ = ⊥
 
 abbrev OnlyLogs : Result (ℤ × World) → Type 0
@@ -102,7 +106,7 @@ if_allowed false _ _ _ _ = tt
 
 reply_logs :
     (own : OpenCall) (choice : List (List ℕ) × ℤ) (world : World) (got : Result (ℤ × World))
-    → own.filled ≡ []
+    → UsesNoMemory own
     → HasOnly world [ requested 0 own.request ]
     → perform x86_64 0 (await_reply own) choice world ≡ got
     → OnlyLogs got
@@ -110,8 +114,9 @@ reply_logs own (received, result) world _ unfilled is_first went =
     let it : Exchange = record { request = own.request; received = received; result = result } in
     subst OnlyLogs
       ((λ i.
-          perform x86_64 0 (await_reply (record own { filled = sym unfilled i })) (received, result)
-            (sym is_first.0 i))
+          let row = record own.row { maps = sym unfilled.1 i } in
+          perform x86_64 0 (await_reply (record own { row = row; filled = sym unfilled.0 i }))
+            (received, result) (sym is_first.0 i))
         ∙ went)
       (if_allowed (eqb (length received) 0)
         (fits i64 result && own.row.allows [ requested 0 own.request ] it) it world.memory
@@ -176,7 +181,7 @@ mod _ (it : HarmlessCall) where
       × ([ pure ] ≡ callers)
       × (events ≡ [])
   AtStage (at_node (op (inl (on_world (await_reply own))) next) callers) events =
-      (own.filled ≡ [])
+      UsesNoMemory own
       × ((answer : ℤ) → root (next answer) ≡ ret success)
       × ([ pure ] ≡ callers)
       × (events ≡ [ requested 0 own.request ])
@@ -252,7 +257,7 @@ mod _ (it : HarmlessCall) where
                 start_call x86_64 0 (it.platform (same_name i)) (same_name i) (same_operands i) junk
                   (first i))
             ∙ went)
-          (it.goes_on, it.fills_nothing, (refl, is_plain.1))
+          (it.goes_on, it.uses_no_memory, (refl, is_plain.1))
 
     some_left : (thread : Thread) → 0 < steps_left (running [ thread ] world)
     some_left (at_node (op (inr _) _) _) = omega

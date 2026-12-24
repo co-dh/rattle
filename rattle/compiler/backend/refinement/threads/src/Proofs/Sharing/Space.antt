@@ -13,8 +13,8 @@ from RattleLanguage.Options use any, is_some
 from RattleLanguage.Syntax use StaticId
 from RattleLanguage.Value use BlockId
 from RattleMemory.Memory use
-    Block, BlockKind, Memory, ThreadId, has_address, holds_static, is_pages, is_stack, pages, stack,
-    static, thread_local
+    Block, BlockKind, Memory, ThreadId, file_pages, has_address, holds_static, is_pages, is_stack,
+    pages, stack, static, thread_local
 from RattleThreads.Buffers use Holds
 from RattleThreads.Build use
     ArePages, Build, IsRegion, Region, aligned_up, in_region, in_slots, locals_in, pages_under,
@@ -35,6 +35,18 @@ from std.Path use ap, ap₂, refl, subst, sym, transport, ◌∙◌, ◌≡◌
 
 pub both_true : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
 both_true _ _ both = grind_qf
+
+-- What holds of both kinds of pages, a program's own and a file's.
+pub on_pages : (P : BlockKind → Type 0) (kind : BlockKind)
+    → is_pages kind ≡ true
+    → P pages
+    → P file_pages
+    → P kind
+on_pages _ pages _ own _ = own
+on_pages _ file_pages _ _ filed = filed
+on_pages _ (static _) never _ _ = absurd (false≢true never)
+on_pages _ stack never _ _ = absurd (false≢true never)
+on_pages _ (thread_local _ _) never _ _ = absurd (false≢true never)
 
 pub data Owner : Type 0 where
   nobody executable slots : Owner
@@ -106,6 +118,14 @@ mod _ {processor : Processor} (build : Build processor) where
   is_backed _ address (region_of zero) = build.host.is_loaded_writable address
   is_backed mapped address _ = mapped address
 
+  abbrev pub OwnsPages : Map → BlockId → (addresses : Range) (holes : List Range) → Type 0
+  OwnsPages chart id addresses holes =
+      (address neighbor : ℕ)
+      → in_range addresses address ≡ true
+      → in_holes holes address ≡ false
+      → neighbor / 4096 ≡ address / 4096
+      → chart.owner neighbor ≡ pages_of id
+
   -- Where a live block of this kind is.
   abbrev pub LiesAs :
       Map
@@ -120,12 +140,8 @@ mod _ {processor : Processor} (build : Build processor) where
             × (in_cache build.host.image address ≡ false)
             × (writable ≡ true
                 → build.host.is_loaded_writable address && not (is_outside address) ≡ true))
-  LiesAs chart id addresses holes _ pages =
-      (address neighbor : ℕ)
-      → in_range addresses address ≡ true
-      → in_holes holes address ≡ false
-      → neighbor / 4096 ≡ address / 4096
-      → chart.owner neighbor ≡ pages_of id
+  LiesAs chart id addresses holes _ pages = OwnsPages chart id addresses holes
+  LiesAs chart id addresses holes _ file_pages = OwnsPages chart id addresses holes
   LiesAs chart _ addresses _ _ stack =
       (thread : ThreadId) × (region : Region) × (chart.regions thread ≡ some region)
       × (lies_on region.stack addresses ≡ true)
@@ -147,6 +163,7 @@ mod _ {processor : Processor} (build : Build processor) where
   is_sane count block = elim block.kind [
     | static _ ↦ is_real block && block.live && is_unbroken block.holes
     | pages ↦ block.writable && (is_real block || not block.live && not block.exposed)
+    | file_pages ↦ block.writable && (is_real block || not block.live && not block.exposed)
     | stack ↦ block.writable && (is_real block || not block.exposed) && is_unbroken block.holes
     | thread_local _ thread ↦
         block.writable && is_real block && ltb thread count && is_unbroken block.holes
@@ -298,6 +315,22 @@ mod _ {processor : Processor} {build : Build processor} {memory : Memory} {chart
           (block_at memory id).writable)
         is_kind (space.lies id live)
 
+  -- Both kinds of pages own their addresses alike.
+  pub lies_as_pages : (id : BlockId)
+      → is_pages (block_at memory id).kind ≡ true
+      → (block_at memory id).live ≡ true
+      → LiesAs build chart id
+          (block_at memory id).addresses
+          (block_at memory id).holes
+          (block_at memory id).writable
+          pages
+  lies_as_pages id is_kind live =
+      let Lies =
+        LiesAs build chart id (block_at memory id).addresses (block_at memory id).holes
+          (block_at memory id).writable in
+      on_pages (λ kind. Lies kind → Lies pages) (block_at memory id).kind is_kind (λ lies. lies)
+        (λ lies. lies) (space.lies id live)
+
   -- What a byte of a block says of its address.
   pub data ByteOf (id : BlockId) (address : ℕ) : Type 0 where
     of_static : (item : StaticId)
@@ -308,7 +341,9 @@ mod _ {processor : Processor} {build : Build processor} {memory : Memory} {chart
             → build.host.is_loaded_writable address && not (is_outside build address) ≡ true)
         → ByteOf id address
     of_pages :
-        (block_at memory id).kind ≡ pages → chart.owner address ≡ pages_of id → ByteOf id address
+        is_pages (block_at memory id).kind ≡ true
+        → chart.owner address ≡ pages_of id
+        → ByteOf id address
     of_stack : (thread : ThreadId) (region : Region)
         → (block_at memory id).kind ≡ stack
         → chart.owner address ≡ region_of thread
@@ -340,7 +375,9 @@ mod _ {processor : Processor} {build : Build processor} {memory : Memory} {chart
       by_kind (static item) is_kind lies inside =
           let it = lies.1 address inside in of_static item is_kind it.0 it.1 it.2
       by_kind pages is_kind lies inside =
-          of_pages is_kind (lies address address inside (grind_qf only has) refl)
+          of_pages (ap is_pages is_kind) (lies address address inside (grind_qf only has) refl)
+      by_kind file_pages is_kind lies inside =
+          of_pages (ap is_pages is_kind) (lies address address inside (grind_qf only has) refl)
       by_kind stack is_kind (thread, region, has_region, lies) _ =
           let on_stack : in_range region.stack address ≡ true = grind_qf only (has, lies) in
           of_stack thread region is_kind (stack_owner thread region address has_region on_stack)

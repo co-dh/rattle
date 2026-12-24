@@ -20,12 +20,12 @@ from RattleThreads.Machine use
     KernelStep, Label, Phase, Process, Task, UserStep, abandoned, abandons, absent, acts, advancing,
     answered, asking, asleep, begins, charged, clobbers, clobbers_early, copies, copying,
     count_below, ends, entered, enters, executing, gathers, grants_pages, grants_stack,
-    grants_thread, has_advised, has_copied, has_discarded, has_set_up, has_told, has_yielded,
-    holding, in_kernel, keeps_pages, leaves, moves_pages, other_step, ready, refuses_move,
-    refuses_pages, refuses_stack, refuses_thread, removes_pages, replies, reserves_pages, resumes,
-    retires, retries, sends, set_up, settles, skips_sleep, sleeps, sleeps_at, starts_discard,
-    stops_sleeping, takes_advice, tells_size, uses_stack, wakes_some, with_action, with_task,
-    withdrawn, withdraws, woken_up, word_at, working
+    grants_thread, has_advised, has_copied, has_discarded, has_refused, has_set_up, has_told,
+    has_yielded, holding, in_kernel, keeps_pages, leaves, maps_file, moves_pages, other_step, ready,
+    refuses_file, refuses_move, refuses_pages, refuses_stack, refuses_thread, removes_pages,
+    replies, reserves_pages, resumes, retires, retries, sends, set_up, settles, skips_sleep, sleeps,
+    sleeps_at, starts_discard, stops_sleeping, stores_aside, takes_advice, tells_size, uses_stack,
+    wakes_some, with_action, with_bytes, with_task, withdrawn, withdraws, woken_up, word_at, working
 from RattleThreads.Proofs.Foresight use Foresees, Foresight, KeepsProphecy, Retags, Tags, phase_of
 from RattleThreads.Proofs.Lending use filled_is_written
 from RattleThreads.Proofs.Steps.Background use
@@ -475,6 +475,7 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
             kernel_step_too is_at
               (record now {
                 mapped = λ address. fresh address || now.mapped address;
+                filed = λ address. not (fresh address) && now.filed address;
                 memory.ram = λ address. cond (fresh address) 0 (now.memory.ram address);
               })
               tidy_now.tasks
@@ -653,6 +654,51 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
               within)
             (tt, refl, refl) refl (veiled_action has.veils id (stores piece)) nobody_else new
             foresees (stands_if_equal given _ _ refl)
+      kernel_keeps_core (stores_aside {sent} piece can within) is_at = inl λ new foresees.
+          kernel_step_too is_at (with_action now id (stores piece)) tidy_now.tasks
+            (after_action has.clean id (stores piece)) (asking sent) (asking sent) (asking sent)
+            (stores_aside piece
+              (veiled_can_act has.veils id (stores piece) (λ _ never. absurd (false≢true never))
+                can)
+              within)
+            (tt, refl, refl) refl (veiled_action has.veils id (stores piece)) nobody_else new
+            foresees (stands_if_equal given _ _ refl)
+      kernel_keeps_core (refuses_file {it} {sent} row event is_event is_maps has_row allowed)
+            is_at =
+          inl λ new foresees.
+            kernel_step_too is_at (record now { trace = now.trace ++ [ replied id event ] })
+              tidy_now.tasks has.clean (asking sent) working working
+              (refuses_file row event is_event is_maps has_row allowed) (tt, refl, refl) refl
+              has.veils nobody_else new foresees (stands_if_equal given _ _ refl)
+      kernel_keeps_core
+            (maps_file {it} {sent} row bytes start contents event is_event is_maps positive has_row
+              allowed small are_bytes holds drained aligned low high free)
+            is_at =
+          inl λ new foresees.
+            let pages = whole_pages (range start (length bytes)) in
+            kernel_step_too is_at
+              (record now {
+                mapped = λ address. in_range pages address || now.mapped address;
+                filed = λ address. in_range pages address || now.filed address;
+                memory.ram = with_bytes pages contents now.memory.ram;
+                trace = now.trace ++ [ replied id event ];
+              })
+              tidy_now.tasks (record has.clean { ram = with_bytes pages contents has.clean.ram })
+              (asking sent) (answered (pos start)) (answered (pos start))
+              (maps_file row bytes start contents event is_event is_maps positive has_row allowed
+                small are_bytes holds (veiled_drained has.veils id drained) aligned low high free)
+              (tt, refl, refl) refl
+              (record {
+                ram = λ address fine.
+                    ap (cond (in_range pages address) (contents address))
+                      (has.veils.ram address fine);
+                buffers = has.veils.buffers;
+              })
+              nobody_else new foresees (stands_if_equal given _ _ refl)
+      kernel_keeps_core (has_refused error is_maps) is_at = inl λ new foresees.
+          kernel_step_too is_at now tidy_now.tasks has.clean working (answered (negsuc error))
+            (answered (negsuc error)) (has_refused error is_maps) (tt, refl, refl) refl has.veils
+            nobody_else new foresees (stands_if_equal given _ _ refl)
       kernel_keeps_core (sends {it} {sent}) is_at = inl λ new foresees.
           kernel_step_too is_at
             (record now { trace = now.trace ++ [ requested id (request_for it sent) ] })
@@ -661,7 +707,7 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
             (stands_if_equal given _ _ refl)
       kernel_keeps_core
             (replies {it} {sent} row received result event is_event has_row allowed result_fits
-              received_fits)
+              received_fits no_maps)
             is_at =
           inl λ new foresees.
             let wanted =
@@ -669,7 +715,8 @@ mod _ {processor : Processor} (given : Premises processor) {now : Process proces
             kernel_step_too is_at (record now { trace = now.trace ++ [ replied id event ] })
               tidy_now.tasks has.clean (asking sent) (copying (wanted now.memory) result)
               (copying (wanted has.clean) result)
-              (replies row received result event is_event has_row allowed result_fits received_fits)
+              (replies row received result event is_event has_row allowed result_fits received_fits
+                no_maps)
               (tt, refl, refl) refl has.veils nobody_else new foresees
               (stands_for_copying given registers (transfers it) (wanted has.clean)
                 (wanted now.memory) result

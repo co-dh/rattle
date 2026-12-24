@@ -61,13 +61,12 @@ mod _ {source : Source} where
       inr (on_world (wake address count), reached, same)
   needs_its_call _ (to_transfer {it} operands reached) _ same =
       inr (system_call it.name operands, reached, same)
-  needs_its_call _ (to_map_region it) _ same = inr (spawn it.0 it.1, it.2, is_first same)
-  needs_its_call _ (to_start_thread it) _ same =
-      inr (spawn it.0 it.1, it.2, ◌∈◌.tail (is_first same))
+  needs_its_call _ (to_map_region it) _ same = inr (spawn it.0 it.1, it.2, inl same)
+  needs_its_call _ (to_start_thread it) _ same = inr (spawn it.0 it.1, it.2, inr (is_first same))
   needs_its_call _ (to_unmap_region it) _ same =
-      inr (spawn it.0 it.1, it.2, ◌∈◌.tail (◌∈◌.tail (is_first same)))
+      inr (spawn it.0 it.1, it.2, inr (◌∈◌.tail (is_first same)))
   needs_its_call _ (to_end_thread it) _ same =
-      inr (spawn it.0 it.1, it.2, ◌∈◌.tail (◌∈◌.tail (◌∈◌.tail (is_first same))))
+      inr (spawn it.0 it.1, it.2, inr (◌∈◌.tail (◌∈◌.tail (is_first same))))
 
   pub passes_needs : {host : Host} {launch : Launch} {processor : Processor}
       → IsHost source host launch

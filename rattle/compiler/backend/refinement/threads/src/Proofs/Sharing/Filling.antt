@@ -1,0 +1,303 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A thread maps new pages and writes all of them, and memory then shows its bytes there. Both a
+-- remapping and the mapping of a file end like this.
+
+from Prim.Native.Nat use max, ℕ
+from RattleFunction.Agreement use Encodes, has_byte, is_own, is_real
+from RattleFunction.Processor use Processor
+from RattleFunction.Proofs.Blocks use by_test
+from RattleLanguage.Bytes use in_range, range
+from RattleLanguage.Value use BlockId, byte, no_provenance
+from RattleMachine.History use Access
+from RattleMemory.Memory use Block, BlockKind, ThreadId, is_file, is_pages, is_stack
+from RattleThreads.Buffers use Buffered
+from RattleThreads.Build use Build, Region, setting_of
+from RattleThreads.Proofs.Protocol use Reserve
+from RattleThreads.Proofs.Sharing.Births use replaced_each, replaced_here, unowned
+from RattleThreads.Proofs.Sharing.Blocks use
+    Becomes, SameShape, append_replaces, becomes_each, becomes_then, block_at, own_view, shape_has
+from RattleThreads.Proofs.Sharing.Effect use is_untouched, others_stay
+from RattleThreads.Proofs.Sharing.Halves use SecondHalf, zero_pages
+from RattleThreads.Proofs.Sharing.Invariant use Core, Global, Others, Settled, writes_to
+from RattleThreads.Proofs.Sharing.Pages use after_mapping, away_maps, only_write, pages_are_real
+from RattleThreads.Proofs.Sharing.Recorded use
+    core_recorded, others_recorded, recorded, recorded_writes
+from RattleThreads.Proofs.Sharing.Regions use AreFree
+from RattleThreads.Proofs.Sharing.Repainting use
+    Repaint, core_repainted, others_repainted, repaint_becomes, settled_repainted
+from RattleThreads.Proofs.Sharing.Rewrites use core_rewritten, each_shape, others_rewritten
+from RattleThreads.Proofs.Sharing.Space use
+    Owner, byte_of, nobody, of_local, of_pages, of_stack, of_static, on_pages, owns_own_stack,
+    pages_of
+from RattleThreads.Proofs.Sharing.Sync use
+    Away, HasMade, assigned_here, core_released, others_released, released, same_settled,
+    whole_write
+from RattleThreads.Proofs.SharingLaws use Local, cache_of
+from native.List use length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Which pages are a file's
+
+mod _ {processor : Processor} (build : Build processor) (g : Global processor)
+    (filed : ℕ → Bool) where
+  core_filed :
+      ((address : ℕ) (block : BlockId)
+        → filed address ≡ true
+        → g.mapped address ≡ true
+        → g.chart.owner address ≡ pages_of block
+        → is_file (block_at g.memory block).kind ≡ true)
+      → Core build g
+      → Core build (record g { filed = filed })
+  core_filed files core = record {
+    space = core.space;
+    landing = core.landing;
+    encodes = core.encodes;
+    has_bytes = core.has_bytes;
+    has_image = core.has_image;
+    has_cache = core.has_cache;
+    aside = core.aside;
+    buffered = core.buffered;
+    real_bytes = core.real_bytes;
+    held_writable = core.held_writable;
+    files = files;
+    unborn = core.unborn;
+  }
+
+  others_filed : (id : ThreadId) (region : Region) (locals : ThreadId → Option (Local processor))
+      → g.chart.regions id ≡ some region
+      → Core build g
+      → Others build g locals id
+      → Others build (record g { filed = filed }) locals id
+  others_filed id region locals has_region core =
+      others_stay build {id = id} {region = region} {g = g} {after = record g { filed = filed }}
+        core.space
+        (record {
+          has_region = has_region;
+          others = λ _ _ _. (refl, refl, refl);
+          grows = omega;
+          blocks = λ _. is_untouched refl;
+          misses = λ _ _ _ _ _ missed. missed;
+          in_blocks = λ _ _ has. inl (has, refl, refl);
+          elsewhere = λ _. inl refl;
+          tables = inl refl;
+        })
+        locals
+
+-- ## Filling the pages
+
+mod _ {processor : Processor} (build : Build processor) (g : Global processor)
+    (locals : ThreadId → Option (Local processor)) (id : ThreadId) (region : Region)
+    (spare : Option Reserve) (away : Away build g locals id region spare) (new_size start : ℕ)
+    (free : AreFree build g.mapped (range start (max 1 new_size))) (filled : Block)
+    (is_kind : is_pages filled.kind ≡ true)
+    (shape : SameShape (zero_pages id new_size start filled.kind) filled)
+    (is_blank : (address : ℕ)
+      → in_range (range start new_size) address ≡ false
+      → filled.contents address ≡ byte 0 no_provenance)
+    (half : SecondHalf id new_size start filled g.memory g.history) where
+  abbrev new_write : Access
+  new_write = whole_write (length g.memory) (range start new_size)
+
+  abbrev pub zeros : Global processor
+  zeros =
+      after_mapping build g locals id region spare away new_size start free filled.kind is_kind
+        half.once_mapped
+
+  has_zeros :
+      Away build zeros locals id region spare
+      × Becomes (setting_of build region) g.memory g.flat zeros.memory zeros.flat
+  has_zeros =
+      let it =
+        away_maps build g locals id region spare away new_size start free filled.kind is_kind
+          half.once_mapped half.has_mapped in
+      (it.0, it.1)
+
+  was_zero : block_at zeros.memory (length g.memory) ≡ zero_pages id new_size start filled.kind
+  was_zero = replaced_here (append_replaces g.memory (zero_pages id new_size start filled.kind))
+
+  abbrev writing : Global processor
+  writing = recorded build zeros id new_write half.history
+
+  abbrev pub stored : Global processor
+  stored = record writing { memory = half.memory }
+
+  was_real : is_real (block_at zeros.memory (length g.memory)) ≡ true
+  was_real =
+      ap is_real was_zero
+      ∙ pages_are_real build g locals id region spare away new_size start free filled.kind is_kind
+
+  pub is_stored :
+      Core build stored
+      × Others build stored locals id
+      × Settled build stored id region spare
+      × Becomes (setting_of build region) zeros.memory zeros.flat half.memory zeros.flat
+  is_stored =
+      let before = has_zeros.0 in
+      let setting = setting_of build region in
+      let has_region = before.settled.has_region in
+      let core =
+        core_recorded build zeros id new_write half.history region before.core has_region
+          half.has_stored refl λ _ _ _ i. (was_zero i).writable in
+      let same : SameShape (block_at zeros.memory (length g.memory)) filled =
+        subst (λ it. SameShape it filled) (sym was_zero) shape in
+      let changed : (address : ℕ)
+          → (filled.contents address ≡ (block_at zeros.memory (length g.memory)).contents address)
+            ⊎ (writes_to (writing.held id) (length g.memory) address ≡ true) =
+        λ address.
+          by_test (in_range (range start new_size) address)
+            (λ inside.
+              inr (recorded_writes build zeros id new_write half.history address refl inside))
+            λ outside. inl (is_blank address outside ∙ sym λ i. (was_zero i).contents address) in
+      let shapes = each_shape build writing core id half.replaces same changed in
+      (core_rewritten build writing core id half.replaces same changed
+          λ _. ap (λ test. test || (block_at zeros.memory (length g.memory)).exposed) was_real,
+        others_rewritten build writing core id half.replaces same changed region has_region
+          (ap (λ test. test || is_own setting (block_at zeros.memory (length g.memory))) was_real)
+          locals
+          (others_recorded build zeros id new_write half.history region before.core has_region
+            half.has_stored locals before.others),
+        record {
+          has_region = has_region;
+          has_spare = before.settled.has_spare;
+          locals_live = λ block item is_kind.
+              (shapes block).live
+              ∙ before.settled.locals_live block item (sym (shapes block).kind ∙ is_kind);
+          locals_zero = λ address among. elim (before.settled.locals_zero address among) [
+            | inl (block, has) ↦ inl (block, shape_has (shapes block) address ∙ has)
+            | inr is_zero ↦ inr is_zero
+          ];
+        },
+        becomes_each setting (λ block _. ((shapes block).kind, (shapes block).addresses))
+          (replaced_each half.replaces
+            (λ other it. own_view setting it ≡ own_view setting (block_at zeros.memory other))
+            (pages_unowned filled.kind is_kind filled shape.kind
+              ∙ sym (pages_unowned filled.kind is_kind _ λ i. (was_zero i).kind))
+            λ _ _. refl)
+          λ _ _. refl)
+    where
+      pages_unowned : (kind : BlockKind)
+          → is_pages kind ≡ true
+          → (block : Block) → block.kind ≡ kind
+          → own_view (setting_of build region) block ≡ none
+      pages_unowned kind is_pages block same =
+          unowned (setting_of build region) block
+            (ap is_stack same ∙ on_pages (λ it. is_stack it ≡ false) kind is_pages refl refl)
+
+  pub filled_is_held : (block : BlockId) (address : ℕ)
+      → (stored.chart.owner address ≡ nobody)
+        ⊎ (stored.chart.owner address ≡ pages_of (length g.memory))
+      → has_byte address (block_at half.memory block) ≡ true
+      → writes_to (stored.held id) block address ≡ true
+  filled_is_held block address owned has =
+      let Fits = λ (owner : Owner). (owner ≡ nobody) ⊎ (owner ≡ pages_of (length g.memory)) in
+      let same : block ≡ length g.memory = elim (byte_of is_stored.0.space block address has) [
+        | of_static _ _ owner _ _ ↦ grind_qf only (subst Fits owner owned)
+        | of_pages _ owner ↦ grind_qf only (subst Fits owner owned)
+        | of_stack _ _ _ owner _ _ _ ↦ grind_qf only (subst Fits owner owned)
+        | of_local _ _ _ _ owner _ _ ↦ grind_qf only (subst Fits owner owned)
+      ] in
+      let here = ap (block_at half.memory) same ∙ replaced_here half.replaces in
+      let inside : has_byte address filled ≡ true = sym (ap (has_byte address) here) ∙ has in
+      ap (λ it. writes_to (stored.held id) it address) same
+      ∙ recorded_writes build zeros id new_write half.history address refl
+          (grind_qf only (inside, shape.addresses))
+
+  mod _ (area : ℕ → Bool) (real : Buffered) (flat : ℕ → ℕ)
+      (paint : Repaint build stored id area real flat) where
+    pub becomes_filled : Becomes (setting_of build region) g.memory g.flat half.memory flat
+    becomes_filled =
+        let setting = setting_of build region in
+        let has_region = away.settled.has_region in
+        becomes_then setting has_zeros.1
+          (owns_own_stack has_zeros.0.core.space id region has_region)
+          (becomes_then setting is_stored.3 (owns_own_stack is_stored.0.space id region has_region)
+            (repaint_becomes build stored id area real flat is_stored.0 paint region has_region))
+
+    mod _ (filed : ℕ → Bool)
+        (files : (address : ℕ)
+          → filed address ≡ true
+          → (stored.filed address ≡ true)
+            ⊎ ((is_file filled.kind ≡ true)
+                × (stored.chart.owner address ≡ pages_of (length g.memory)))) where
+      abbrev pub arrived : Global processor
+      arrived = record stored { real = real; flat = flat; filed = filed }
+
+      pub has_arrived :
+          HasMade build arrived locals id region spare (length g.memory) (range start new_size)
+      has_arrived =
+          let mapped =
+            (away_maps build g locals id region spare away new_size start free filled.kind is_kind
+              half.once_mapped half.has_mapped).2 in
+          let painted = record stored { real = real; flat = flat } in
+          let has_region = away.settled.has_region in
+          let core = core_repainted build stored id area real flat is_stored.0 paint in
+          record {
+            core =
+                core_filed build painted filed
+                  (λ address block is_filed is_mapped owned. elim (files address is_filed) [
+                    | inl before ↦ core.files address block before is_mapped owned
+                    | inr (is_new, new_owner) ↦
+                        let same : block ≡ length g.memory =
+                          grind_qf only (sym owned ∙ new_owner) in
+                        ap (λ it. is_file (block_at half.memory it).kind) same
+                        ∙ ap (λ (it : Block). is_file it.kind) (replaced_here half.replaces)
+                        ∙ is_new
+                  ])
+                  core;
+            others = others_filed build painted filed id region locals has_region core (
+                others_repainted build stored id area real flat is_stored.0 paint region has_region
+                  locals is_stored.1);
+            settled =
+                same_settled build painted arrived
+                  (settled_repainted build stored id area real flat is_stored.0 paint is_stored.2);
+            kind = filled.kind;
+            is_kind = is_kind;
+            contents = filled.contents;
+            is_exposed = filled.exposed;
+            is_new = replaced_here half.replaces ∙ λ i. record {
+              kind = filled.kind;
+              addresses = shape.addresses i;
+              contents = filled.contents;
+              holes = shape.holes i;
+              live = shape.live i;
+              exposed = filled.exposed;
+              writable = shape.writable i;
+            };
+            is_low = mapped.is_low;
+            is_aligned = mapped.is_aligned;
+            holds = assigned_here zeros.held id (new_write ∷ zeros.held id) ∙ λ i.
+                new_write ∷ has_zeros.0.holds_nothing i;
+          }
+
+      pub away_filled :
+          ((address : ℕ)
+            → in_range (range start new_size) address ≡ true
+            → Encodes
+                ((cache_of build).Describes g.tables)
+                half.memory
+                (filled.contents address)
+                (flat address))
+          → Away build (released build arrived id) locals id region spare
+      away_filled encodes = record {
+        core = core_released build arrived id has_arrived.core λ block address _ wrote.
+            let there =
+              only_write build zeros locals id region spare has_zeros.0 new_write half.history block
+                address wrote in
+            subst
+              (λ (it : Block).
+                Encodes ((cache_of build).Describes g.tables) half.memory (it.contents address)
+                  (flat address))
+              (sym (ap (block_at half.memory) there.0 ∙ replaced_here half.replaces))
+              (encodes address there.1);
+        others =
+            others_released build arrived id has_arrived.core locals region away.settled.has_region
+              has_arrived.others;
+        settled = same_settled build arrived (released build arrived id) has_arrived.settled;
+        holds_nothing = assigned_here arrived.held id [];
+      }

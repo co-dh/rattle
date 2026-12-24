@@ -159,7 +159,7 @@ mod _ (first_of : StaticId → ℕ) (declarations : Declarations) where
   still_of :
       (item : Static) (new old : Block) → Outlasts new old → IsBlockOf item old → IsBlockOf item new
   still_of _ new old lasts it = record {
-    kind = lasts.kind ∙ it.kind;
+    kind = lasts.kind (λ are_pages. absurd (cc only (it.kind, are_pages))) ∙ it.kind;
     is_placed = rw lasts.addresses it.is_placed;
     holds = λ layout fixed. still_holds new old lasts (it.holds layout fixed);
     begins = (λ i. (lasts.addresses i).start) ∙ it.begins;

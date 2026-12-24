@@ -22,12 +22,13 @@ from RattleMachine.Machine use
     has_ended, misuses_platform, moves, performs, returned, runs_out as lacks_room, spawn_fails,
     spawns, violates
 from RattleMachine.Proofs.Progress use
-    Goes, after, assuming, atomic_goes, by_option, finishes, has_choice, latest_goes, load_goes,
-    nothing_newer, plain_goes, plain_load, plain_store, record_goes, seq_cst_goes, skips_none
+    Goes, after, answering_goes, assuming, atomic_goes, by_option, finishes, has_choice,
+    latest_goes, load_goes, nothing_newer, plain_goes, plain_load, plain_store, record_goes,
+    seq_cst_goes, skips_none
 from RattleMachine.Thread use
     Caller, Computation, Thread, at_node, calls, chooses, reserves, returns
 from RattleMachine.World use
-    RequestChoice, World, access_at, fill_buffers, perform, perform_plain, send_buffers,
+    RequestChoice, World, access_at, fill_buffers, map_file, perform, perform_plain, send_buffers,
     sent_numbers, start_call
 from RattleMemory.Memory use
     Block, Memory, ThreadId, allocate, find_block, new_block, pages, perform_memory, stack,
@@ -131,15 +132,6 @@ mod _ (target : Target) (me : ThreadId) where
   sending_goes (buffer ∷ rest) w =
       after _ _ (plain_load target me w buffer.start buffer.size 1)
         λ loaded. after _ _ (sending_goes rest loaded.1) λ _. finishes
-
-  filling_goes : (buffers : List Buffer) (w : World) → Goes (fill_buffers target me buffers [] w)
-  filling_goes [] _ = finishes
-  filling_goes (buffer ∷ rest) w = assuming (leb 0 buffer.size && true) _ grind_qf (
-      after _ _ (load_goes w.memory buffer.start buffer.size 1) λ old.
-        after _ _
-          (plain_store target me w buffer.start buffer.size 1
-            (overwrite (range 0 0) (from_list []) old))
-          λ stored. filling_goes rest stored.1)
 
   sent_fits : (junk : ℕ → ℕ) (buffers : List Buffer) (w : World) (sent : List (List ℕ) × World)
       → send_buffers target me junk buffers w ≡ done sent
@@ -460,7 +452,8 @@ mod _ (program : Program) (outside : Outside) (threads : List Thread) (w : World
             no_reply (reply.0, reply.1, λ i. reply.1 i && reply.2 i && not (reply.3 i)) in
       let facts = all_three (small found.0) (allowed found.0) (bad found.0) found.1 in
       answering (await_reply call) ([], found.0) facts.1 refl unforced
-        (after _ _ (filling_goes target me call.filled w)
+        (after _ _ (answering_goes target me (call.row.maps && eqb (length call.filled) 0)
+          call.filled found.0 w)
           λ _. assuming (small found.0 && allowed found.0) _ facts.0 finishes)
 
   -- ---- Any thread

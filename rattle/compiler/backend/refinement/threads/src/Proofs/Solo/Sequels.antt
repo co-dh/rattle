@@ -84,8 +84,8 @@ mod _ {processor : Processor} {build : Build processor} {old new : Sequel build}
   widen_service (for_unmap pointer size next callers is_at in_sync goes) =
       for_unmap pointer size next callers is_at in_sync
         λ result. widen_rest result spare (next tt) callers (goes result)
-  widen_service (for_discard pointer size next callers is_at in_sync is_bare goes) =
-      for_discard pointer size next callers is_at in_sync is_bare λ reached result.
+  widen_service (for_discard pointer size next callers is_at in_sync is_bare is_large goes) =
+      for_discard pointer size next callers is_at in_sync is_bare is_large λ reached result.
         widen_rest result (discarded (range pointer.address size)) (next tt) callers
           (goes reached result)
   widen_service (for_release part pointer size is_spare reached goes) =

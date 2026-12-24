@@ -9,7 +9,7 @@ from RattleContractsTests.Support.CallNames use are_same
 from RattleContractsTests.Support.Files use hangs_at, sets_back_at
 from RattleDenotation.Platform use Event, Footprint, SystemCall, SystemRequest
 from RattleDenotation.Program use Program
-from RattleIntegers.Integer use pos, ℤ
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use Bytes
 from RattleLanguage.Options use bind, find
 from RattleLanguage.Target use Target, bits32, bits64, signed_word
@@ -69,6 +69,14 @@ small_results_fit target =
           | bits32 ↦ (refl, refl)
           | bits64 ↦ (refl, refl)
         ]
+
+failing_fits : (target : Target) → fits (signed_word target) (negsuc 0) ≡ true
+failing_fits target =
+    elim target.pointer_size
+      as (λ size. fits (signed_word (record target { pointer_size = size })) (negsuc 0) ≡ true) [
+        | bits32 ↦ refl
+        | bits64 ↦ refl
+      ]
 
 mod _ (program : Program) (any_outside : Outside) (is_idle input_ends : ℕ → Bool) where
   abbrev outside : Outside
@@ -134,10 +142,12 @@ mod _ (program : Program) (any_outside : Outside) (is_idle input_ends : ℕ → 
   each_is_quiet : (header list : Bytes) → EachRow (IsQuiet header list) rows
   each_is_quiet header list =
       let zero_fits = (small_results_fit program.declarations.target).0 in
-      (λ _ _ _ _ _ _ _. (pos 0, zero_fits, refl, refl), (writes header list,
+      (λ _ _ _ _ _ _ _. (pos 0, zero_fits, refl, refl),
+        (λ _ _ _ _ _ _ _. (negsuc 0, failing_fits program.declarations.target, refl, refl),
+        (writes header list,
         (λ _ _ _ _ _ _ (clash : true ≡ false). absurd (cc only clash),
         (λ _ _ _ _ _ _ (clash : true ≡ false). absurd (cc only clash),
-        (λ _ _ _ _ _ _ (clash : true ≡ false). absurd (cc only clash), tt)))))
+        (λ _ _ _ _ _ _ (clash : true ≡ false). absurd (cc only clash), tt))))))
 
   pub linux_answers :
       HasQuietAnswers

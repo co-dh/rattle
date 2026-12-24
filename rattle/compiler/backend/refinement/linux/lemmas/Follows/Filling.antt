@@ -1,0 +1,386 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The pages that a call fills before the process has them.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.linux.specs.Lemmas.Follows.Follows use FillsPages, Stay, StoresIn, asked_by
+from Rattle.linux.specs.Lemmas.Follows.Relation use in_range_of, scene_has_pages
+from Rattle.linux.specs.Lemmas.Follows.Scene use IsScene, Knows, Scene, Setup, pages_in, sleeps_on
+from Rattle.linux.specs.Lemmas.Follows.Space use
+    HasFilled, Held, Reservations, Reserves, frame_for, fresh_leads, is_held_frame, lookup_by_frame,
+    still_reserves
+from Rattle.linux.specs.Observe use numbers
+from Rattle.x86_processor.specs.Lemmas.User.Kernel use
+    Buffers, first_piece, leads_to, no_more, place_is_listed, places, written_in_order
+from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches, place_of, seen_at
+from Rattle.x86_processor.specs.Lemmas.User.Memory use also_written, assigned_own
+from RattleFunction.Processor use Processor
+from RattleLanguage.Bytes use in_range, range
+from RattleLanguage.Options use is_some
+from RattleMemory.Memory use ThreadId
+from RattleThreads.Buffers use Buffered, seen_by, through
+from RattleThreads.Kernel use filled_with, transfers
+from RattleThreads.Machine use Task, absent, asking, in_kernel
+from RattleThreads.Proofs.Solo.Buffer use through_last
+from RattleThreads.Proofs.Solo.Systems use by_option
+from RattleX86Process.Proofs.Memory use byteAfter_unwritten
+from RattleX86Words.Proofs.Lists use contains_of_mem, map_source, mem-zip, mem_of_contains
+from RattleX86Words.Proofs.Words use toNat-ofNat_of_lt
+from X86.Base.Address use Bytes, Bytes-loc, PAddr
+from X86.Base.Bits use Byte, ofNat, toNat
+use X86.Base.Table
+from X86.Init use eqBits, eqNat, ◌==◌, ◌∈◌
+from X86.Machine.Memory use Memory
+from X86.Proofs.Basics use by_cases
+from X86.State.Translation use AccessKind
+from X86.Std.BitVec use toNat_lt
+use X86.Std.List
+use X86User.Linux.Mm.PageRange
+from X86User.Linux.State use PageMap-space, PageRange
+use X86User.Machine.AddressSpace
+from X86User.Machine.AddressSpace use Buffer, Buffer-forStore
+from X86User.Machine.Interface use U64
+from native.Bool use leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub asking_is_awake : {processor : Processor} (task : Task processor)
+    → is_some (asked_by task) ≡ true
+    → (sleeps_on task ≡ none) × (task ≢ absent)
+asking_is_awake (in_kernel _ (transfers _) (asking _)) _ = (refl, λ never. cc only never)
+asking_is_awake _ never = absurd (false≢true never)
+
+pub asking_sees_nothing : {processor : Processor} (task : Task processor)
+    → is_some (asked_by task) ≡ true
+    → StoresIn task λ _. false
+asking_sees_nothing (in_kernel _ (transfers _) (asking _)) _ = StoresIn.nothing_seen
+asking_sees_nothing _ never = absurd (false≢true never)
+
+pub none_listed : {A : Type 0} (items : List A) → ((it : A) → it ∈ items → ⊥) → items ≡ []
+none_listed [] _ = refl
+none_listed (it ∷ _) missed = absurd (missed it ◌∈◌.head)
+
+pub fills_nothing :
+    (start : ℕ) (old : ℕ → ℕ) → filled_with [ range start 0 ] [ numbers [] ] old ≡ old
+unfolding in_range
+fills_nothing start old = fun_ext λ address. grind_qf
+
+pub all_missed : (places : List PAddr) (bytes : List Byte)
+    → List.length places ≡ List.length bytes
+    → ((it : PAddr) → it ∈ List.map (λ (pair : PAddr × Byte). pair.0) (List.zip places bytes) → ⊥)
+    → bytes ≡ []
+all_missed _ [] _ _ = refl
+all_missed [] (_ ∷ _) never _ = absurd (cc only never)
+all_missed (place ∷ _) (_ ∷ _) _ missed = absurd (missed place ◌∈◌.head)
+
+pub shows_no_piece : {id : ThreadId} {before later : Buffered} (address : ℕ)
+    → Buffers id (λ _. false) before later
+    → seen_by later id address ≡ seen_by before id address
+shows_no_piece _ no_more = refl
+shows_no_piece {id} {before} address (first_piece piece _ within more) =
+    let hidden : piece.patch address ≡ none =
+      by_option (piece.patch address) (λ missing. missing)
+        λ n found. absurd (false≢true (within address (ap is_some found))) in
+    shows_no_piece address more
+    ∙ ap (λ queue. through queue before.ram address)
+        (assigned_own before.buffers id (before.buffers id ++ [ piece ]))
+    ∙ ap (λ (view : ℕ → ℕ). view address) (through_last (before.buffers id) piece before.ram)
+    ∙ grind_qf only hidden
+
+mod _ {setup : Setup} where
+  -- A buffer in pages that the call in this slot still fills.
+  pub record IsHidden (now : Scene setup) (slot : ℕ) (buffer : Buffer) : Type 0 where
+    pub is_there : (id : ThreadId) → now.seats slot ≡ some id → now.process.tasks id ≢ absent
+    pub is_store : buffer.kind ≡ AccessKind.write
+    pub held : (address : ℕ)
+        → toNat buffer.start ≤ address
+        → address < toNat buffer.start + buffer.size
+        → now.reserved.holder (address / 4096) ≡ some slot
+    pub filler : (address : ℕ)
+        → toNat buffer.start ≤ address
+        → address < toNat buffer.start + buffer.size
+        → (pages_in now).aside.filler ((pages_in now).frame_of (address / 4096)) ≡ some slot
+    pub leads : (address : ℕ)
+        → toNat buffer.start ≤ address
+        → address < toNat buffer.start + buffer.size
+        → AddressSpace.lookup (PageMap-space now.kernel.pages) buffer.kind address
+          ≡ some (place_of (pages_in now) address)
+
+  pub filled_is_hidden :
+      {slot : ℕ} {stay : Stay setup} {now : Scene setup} {address : U64} {bytes : List Byte}
+      {Next : Stay setup → Type 0}
+      → IsScene now
+      → Knows slot stay.local now
+      → FillsPages stay address bytes Next
+      → IsHidden now slot (Buffer-forStore address bytes)
+  filled_is_hidden {slot} {stay} {now} {address = start} {bytes} scene knows it = record {
+    is_there = λ id seat gone.
+        let same : id ≡ stay.local.id = cc only (seat, knows.seat) in
+        let awake = asking_is_awake stay.local.task it.is_asking in
+        awake.1 (elim knows.task [
+          | inl own ↦ sym own ∙ sym (ap now.process.tasks same) ∙ gone
+          | inr (sleeps, _) ↦ absurd (false≢true (ap is_some (sym awake.0) ∙ sleeps))
+        ]);
+    is_store = refl;
+    held = λ address low high. (page_facts address low high).0;
+    filler = λ address low high.
+        let facts = page_facts address low high in
+        let placed = (scene.layout.held (address / 4096) (rw facts.0 refl)).0 in
+        grind_qf only (facts.0, facts.1.1, placed.2, placed.3);
+    leads = λ address low high.
+        let facts = page_facts address low high in
+        let entry = (scene.layout.held (address / 4096) (rw facts.0 refl)).1 in
+        lookup_by_frame now.kernel.pages AccessKind.write address _
+          (ap (frame_for AccessKind.write) (rw facts.1.0 at entry) ∙ fresh_leads _);
+  }
+    where
+      page_facts : (address : ℕ)
+          → toNat start ≤ address
+          → address < toNat start + List.length bytes
+          → (now.reserved.holder (address / 4096) ≡ some slot)
+            × ((now.reserved.is_ready (address / 4096) ≡ true)
+                × (now.reserved.is_filling (address / 4096) ≡ true))
+      page_facts address low high =
+          let held = subst (Reserves now.reserved slot) it.is_held knows.reserved in
+          let facts = held.1 (address / 4096) (it.inside address (in_range_of _ _ _ low high)) in
+          (facts.0, (facts.1.0, facts.1.1))
+
+  -- The call in this slot has put bytes in pages of its own.
+  pub record Rewrites (now : Scene setup) (slot : ℕ) (written : ℕ → ℕ) : Type 0 where
+    pub each : (place : ℕ)
+        → leb now.reserved.first_spare (place / 4096)
+            || is_held_frame now.reserved (λ _. true) (place / 4096)
+          ≡ true
+        → (written place ≡ now.reserved.written place)
+          ⊎ ((page : ℕ) × (now.reserved.frame_of page ≡ place / 4096)
+              × (now.reserved.holder page ≡ some slot)
+              × (now.reserved.is_ready page ≡ true))
+
+  pub rewrites_nothing : (now : Scene setup) (slot : ℕ) → Rewrites now slot now.reserved.written
+  rewrites_nothing _ _ = record { each = λ _ _. inl refl }
+
+  mod _ {now : Scene setup} (scene : IsScene now) {slot : ℕ} {written : ℕ → ℕ}
+      (rewrites : Rewrites now slot written) where
+    abbrev after : Reservations
+    after = record now.reserved { written = written }
+
+    pub scene_rewritten : (memory : Buffered)
+        → IsScene (record now { process.memory = memory; reserved.written = written })
+    scene_rewritten memory = record {
+      plain = scene.plain;
+      group = scene.group;
+      layout = record {
+        is_loading = scene.layout.is_loading;
+        is_apart = scene.layout.is_apart;
+        present = scene.layout.present;
+        rights = scene.layout.rights;
+        held = scene.layout.held;
+        unwritten = λ place unready. elim (rewrites.each place (grind_qf only unready)) [
+          | inl same ↦ same ∙ scene.layout.unwritten place unready
+          | inr (page, at_place, mine, ready) ↦
+              let placed = (scene.layout.held page (ap is_some mine)).0 in
+              absurd (grind_qf only (unready, at_place, ready, placed.2, placed.3))
+        ];
+        spare_is_early = scene.layout.spare_is_early;
+        unclaimed = λ never.
+            let it = scene.layout.unclaimed never in
+            record {
+              first_low = it.first_low;
+              executable = it.executable;
+              is_mapped = it.is_mapped;
+              bounds = it.bounds;
+              first_page = it.first_page;
+              gained = it.gained;
+              free = it.free;
+              frames = it.frames;
+              is_sure = it.is_sure;
+              none_held = it.none_held;
+            };
+        is_low = scene.layout.is_low;
+        none_lost = scene.layout.none_lost;
+        has_vdso = scene.layout.has_vdso;
+      };
+      movable = record {
+        are_early = scene.movable.are_early;
+        stack_is_fixed = scene.movable.stack_is_fixed;
+        each = scene.movable.each;
+        held_off_stack = scene.movable.held_off_stack;
+        files = λ one listed.
+            let it = scene.movable.files one listed in
+            record {
+              is_private = it.is_private;
+              has_pages = it.has_pages;
+              are_early = it.are_early;
+              off_stack = it.off_stack;
+              no_other = it.no_other;
+            };
+        first_files = scene.movable.first_files;
+      };
+      leaving = record { each = scene.leaving.each };
+      queue = scene.queue;
+      seating = scene.seating;
+      is_running = scene.is_running;
+      set_up = scene.set_up;
+      ordinary = scene.ordinary;
+      trace = scene.trace;
+      ledger = scene.ledger;
+    }
+
+    pub others_reserve : (other : ℕ) (held : Option Held)
+        → other ≢ slot
+        → Reserves now.reserved other held
+        → Reserves after other held
+    others_reserve other held differ =
+        still_reserves now.reserved after other held
+          (λ page theirs.
+            let placed = (scene.layout.held page (ap is_some theirs)).0 in
+            record {
+              same_holder = refl;
+              same_stage = (refl, refl);
+              same_frame = refl;
+              same_bytes = λ offset small.
+                  let place = now.reserved.frame_of page * 4096 + offset in
+                  let frame : place / 4096 ≡ now.reserved.frame_of page = omega small in
+                  elim (rewrites.each place (grind_qf only (frame, theirs, placed.3))) [
+                    | inl same ↦ same
+                    | inr (own, at_place, mine, _) ↦
+                        let theirs_too = (scene.layout.held own (ap is_some mine)).0 in
+                        let same : own ≡ page =
+                          sym theirs_too.3
+                          ∙ ap now.reserved.page_of (at_place ∙ frame)
+                          ∙ placed.3 in
+                        absurd (differ (cc only (theirs, mine, ap now.reserved.holder same)))
+                  ];
+            })
+          refl
+
+  mod _ {slot : ℕ} {stay : Stay setup} {now : Scene setup} {start : U64} {bytes : List Byte}
+      {Next : Stay setup → Type 0} (scene : IsScene now) (knows : Knows slot stay.local now)
+      (it : FillsPages stay start bytes Next) where
+    abbrev whole : Bytes
+    whole = List.zip (places (pages_in now) (toNat start) (List.length bytes)) bytes
+
+    abbrev its_written : ℕ → ℕ
+    its_written = also_written (scene_has_pages scene).are_valid now.reserved.written whole
+
+    its_page : (page : ℕ)
+        → PageRange.contains it.pages page ≡ true
+        → (now.reserved.holder page ≡ some slot)
+          × HasFilled now.reserved it.pages page
+              (some (record it.filling { is_ready = true; is_buffered = true }))
+    its_page = (subst (Reserves now.reserved slot) it.is_held knows.reserved).1
+
+    mod _ {seats : ℕ → Option ThreadId} {real : Memory ℕ} {middle : Buffered}
+        (matches : MemoryMatches (pages_in now) seats real middle) where
+      is_byte : (place : ℕ)
+          → leb now.reserved.first_spare (place / 4096)
+              || is_held_frame now.reserved (λ _. true) (place / 4096)
+            ≡ true
+          → now.reserved.written place < 256
+      is_byte place aside =
+          by_cases ((pages_in now).aside.is_spare (place / 4096))
+            (λ spare.
+              omega (matches.spare_frames place spare, toNat_lt (Table.get real.contents place)))
+            λ taken.
+              by_option (now.reserved.holder (now.reserved.page_of (place / 4096)))
+                (λ nobody. absurd (grind_qf only (aside, taken, nobody)))
+                λ holder holds.
+                  let filled : (pages_in now).aside.filler (place / 4096) ≡ some holder =
+                    grind_qf only (aside, taken, holds) in
+                  omega (matches.filled_frames place holder filled,
+                    toNat_lt (seen_at real holder place))
+
+      pub rewrites_own : Rewrites now slot its_written
+      unfolding Bytes-loc
+      rewrites_own = record {
+        each = λ place aside.
+            by_cases (List.contains (Bytes-loc whole) place)
+              (λ listed.
+                let found =
+                  map_source (λ (pair : PAddr × Byte). pair.0) whole
+                    (mem_of_contains (Bytes-loc whole) place listed) in
+                let (address, here, low, high) =
+                  place_is_listed (pages_in now) (toNat start) (List.length bytes) place (
+                    subst (◌∈ places (pages_in now) (toNat start) (List.length bytes)) found.2
+                      (mem-zip _ bytes found.1).0) in
+                let facts = its_page _ (it.inside address (in_range_of _ _ _ low high)) in
+                inr (address / 4096, omega here, facts.0, facts.1.0))
+              λ missed. inl (
+                ap toNat (
+                  byteAfter_unwritten whole place _
+                    λ listed. false≢true (sym missed ∙ contains_of_mem listed))
+                ∙ toNat-ofNat_of_lt 8 (now.reserved.written place) (is_byte place aside));
+      }
+
+      abbrev is_own : ℕ → Bool
+      is_own address = PageRange.contains it.pages (address / 4096)
+
+      are_apart : (a b : ℕ)
+          → is_own a ≡ true
+          → is_own b ≡ true
+          → place_of (pages_in now) a ≡ place_of (pages_in now) b
+          → a ≡ b
+      are_apart a b a_is_own b_is_own same =
+          let first = (scene.layout.held _ (ap is_some (its_page (a / 4096) a_is_own).0)).0 in
+          let second = (scene.layout.held _ (ap is_some (its_page (b / 4096) b_is_own).0)).0 in
+          let frame : now.reserved.frame_of (a / 4096) ≡ now.reserved.frame_of (b / 4096) =
+            omega same in
+          let page : a / 4096 ≡ b / 4096 = sym first.3 ∙ ap now.reserved.page_of frame ∙ second.3 in
+          omega (same, frame, page)
+
+      now_has : (address : ℕ)
+          → is_own address ≡ true
+          → its_written (place_of (pages_in now) address)
+            ≡ filled_with
+                [ range (toNat start) (List.length bytes) ]
+                [ numbers bytes ]
+                it.filling.bytes address
+      now_has address own =
+          let place = place_of (pages_in now) address in
+          let (mine, (_, _, _, same)) = its_page (address / 4096) own in
+          let placed = (scene.layout.held (address / 4096) (ap is_some mine)).0 in
+          let frame : place / 4096 ≡ now.reserved.frame_of (address / 4096) = omega in
+          written_in_order (scene_has_pages scene).are_valid is_own are_apart bytes (toNat start)
+            (λ it_too low high. it.inside it_too (in_range_of _ _ _ low high)) address own
+            (ofNat 8 (now.reserved.written place))
+          ∙ ap
+              (cond (in_range (range (toNat start) (length (numbers bytes))) address)
+                (get_or (numbers bytes) (address - toNat start) 0))
+              (toNat-ofNat_of_lt 8 (now.reserved.written place)
+                  (is_byte place (grind_qf only (frame, mine, placed.3)))
+                ∙ same address refl)
+
+      -- What the call then knows of its pages.
+      pub fills_own :
+          Reserves
+            (record now.reserved { written = its_written })
+            slot
+            (some (record {
+              pages = it.pages;
+              filling = some (record it.filling {
+                is_ready = true;
+                is_buffered = true;
+                bytes =
+                    filled_with
+                      [ range (toNat start) (List.length bytes) ]
+                      [ numbers bytes ]
+                      it.filling.bytes;
+              });
+              opening = it.opening;
+            }))
+      fills_own = ((subst (Reserves now.reserved slot) it.is_held knows.reserved).0,
+          λ page inside.
+            let (mine, (ready, filling, frame, _)) = its_page page inside in
+            (mine, (ready, filling, frame,
+              λ address here.
+                subst
+                  (λ (at : ℕ).
+                    its_written (now.reserved.frame_of at * 4096 + address % 4096)
+                    ≡ filled_with [ range (toNat start) (List.length bytes) ] [ numbers bytes ]
+                        it.filling.bytes address)
+                  here (now_has address (ap (PageRange.contains it.pages) here ∙ inside)))))

@@ -10,11 +10,11 @@ from Rattle.linux.specs.Lemmas.Follows.Mapping.Layouts use
     after_claiming, after_growing, by_cases, contains_is, has_entry, is_gained, not_gained,
     with_gained
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Movable use
-    FixesFrom, fixes_none, lifting_fixes, still_movable
+    FixesFrom, fixes_none, is_unlisted, lifting_fixes, still_movable
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Opened use opens_within
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Steps use
-    bytes_unchanged, changes_space, gives, handed_over, new_task, no_change, same_pages, same_tasks,
-    wp_allocate
+    bytes_unchanged, changes_space, gives, handed_over, loose_is_mapped, new_task, no_change,
+    same_pages, same_tasks, wp_allocate
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Updates use not_lifted, rest_of
 from Rattle.linux.specs.Lemmas.Follows.Mapping.Windows use Opens
 from Rattle.linux.specs.Lemmas.Follows.Rules use
@@ -22,11 +22,12 @@ from Rattle.linux.specs.Lemmas.Follows.Rules use
     wp_fail, wp_fail_if, wp_get, wp_get_modify, wp_pure, wp_weaken, wp_when, ◌◁◌
 from Rattle.linux.specs.Lemmas.Follows.Scene use Scene, Sees, Setup, allocator_of, host_of, pages_in
 from Rattle.linux.specs.Lemmas.Follows.Space use
-    IsLayout, IsUnclaimed, Loading, Reservations, growth_of, layout_has_pages, layout_of,
-    layout_with, stack_page
+    IsLayout, IsUnclaimed, Loading, Reservations, growth_of, keeps_page, layout_has_pages,
+    layout_of, layout_with, pages_of, stack_page
 from Rattle.linux.specs.Lemmas.Services use probe_service, register
 from Rattle.x86_processor.specs.Instruction use Registers
 from Rattle.x86_processor.specs.Lemmas.User.Kernel use buffer_is_placed
+from Rattle.x86_processor.specs.Lemmas.User.Matches use place_of
 from Rattle.x86_processor.specs.Lemmas.User.Thread use IsContext
 from RattleIntegers.Integer use negsuc
 from RattleLanguage.Bytes use in_range, is_inside, range
@@ -194,6 +195,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (prob
         let task = (at_phase (answered (negsuc 13))).local.task in
         changes_space (at_phase entered) sees mm
           (record (no_change now) { tasks = assigned now.process.tasks id task }) task none
+          (λ _ it. it)
           (then_steps id sees.scene.is_running (by_kernel (own_task sees refl) refuses_stack) stays)
           (new_task (at_phase entered) sees task refl refl refl refl)
           (inl (assigned_own now.process.tasks id task)) (refl, refl, refl)
@@ -260,10 +262,10 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (prob
           FixesFrom mm.nextFrame (layout_of now.kernel)
             (layout_with now.kernel.vdsoMap (handed_over wanted (λ _. extendStack page) mm it)) in
         let fixes : Fixes found = elim found as Fixes [
-          | none ↦ fixes_none (refl, refl) omega
+          | none ↦ fixes_none (refl, refl, refl) omega
           | some _ ↦
               lifting_fixes now.kernel.vdsoMap wanted (extendStack page mm)
-                (unfold extendStack in grind_qf) unfold extendStack in grind_qf
+                (unfold extendStack in grind_qf) unfold extendStack in (grind_qf, grind_qf)
         ] in
         let Grows = λ (it : Option PageRange).
           Opens setup.loading (layout_of now.kernel)
@@ -274,17 +276,19 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (prob
           | some _ ↦ opens_free
         ] in
         changes_space (at_phase entered) sees (handed_over wanted (λ _. extendStack page) mm found)
-          (no_change now) _ none stays (same_tasks (at_phase entered) sees) sees.knows.task
-          (refl, refl, refl) opens (λ _ _ it. it) holds.0
+          (no_change now) _ none (λ _ it. it) stays (same_tasks (at_phase entered) sees)
+          sees.knows.task (refl, refl, refl) opens (λ _ _ it. it) holds.0
           (record {
             is_layout = holds.1;
             movable =
-                still_movable sees.scene.layout sees.scene.movable now.reserved.holder _ fixes
-                  (λ _ own. grind_qf only own) λ _ held. held;
+                still_movable sees.scene.layout (loose_is_mapped now) sees.scene.movable
+                  now.reserved.holder _ fixes (λ _ own. grind_qf only own)
+                  λ _ held. grind_qf only held;
             leaving = record { each = λ address left. absurd (none_leave address left) };
             keeps_memory = bytes_unchanged (pages_in now) now.process.memory.ram now.process.stable;
             keeps_stable = λ _ _ _ it. it;
-            keeps_holders = λ _ _ _ it. it;
+            keeps_holders = λ page _ _ _. keeps_page now.reserved page;
+            same_opened = refl;
           })
           tt
           (accounts_allocation sees.scene.ledger _ (wanted, found) refl refl
@@ -325,13 +329,14 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (prob
           (record (no_change now) {
             tasks = assigned now.process.tasks id task;
             mapped = in_range part;
+            filed = λ _. false;
             stable = λ other address. in_range part address && now.process.stable other address;
             ram = with_bytes part bytes ram;
             reserved = with_gained sees.scene.layout was;
             has_stack = true;
             main_stack = part;
           })
-          task none
+          task none (λ _ it. it)
           (then_steps id sees.scene.is_running
             (by_kernel (own_task sees refl) (
               grants_stack bytes λ address inside.
@@ -347,20 +352,45 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (prob
               stack_is_fixed = sees.scene.movable.stack_is_fixed;
               each =
                   λ address never. absurd (grind_qf only (never, was.none_held (address / 4096)));
+              held_off_stack = λ page never. absurd (grind_qf only (never, was.none_held page));
+              files = λ one listed.
+                  absurd (is_unlisted (sees.scene.movable.first_files is_first.0) listed);
+              first_files = λ never. absurd (false≢true (sym never));
             };
             leaving = record { each = λ address left. absurd (none_leave address left) };
             keeps_memory = record {
               same_bytes = λ address found. grind_qf only (found, new.is_apart address);
               same_frames = λ address found _. rw (not_gained sees.scene.layout was address found);
               new_pages = λ address off on.
-                  grind_qf only
-                    (off, on, is_gained sees.scene.layout was (in_range part) is_above address);
-              fewer_spare = λ _ spare.
-                  grind_qf only (rw was.none_held at spare, sees.scene.layout.spare_is_early);
+                  let gained = is_gained sees.scene.layout was (in_range part) is_above address in
+                  let spare : leb now.reserved.first_spare
+                        ((with_gained sees.scene.layout was).frame_of (address / 4096))
+                      ≡ true =
+                    grind_qf only (off, on, gained) in
+                  (grind_qf only spare,
+                    grind_qf only (off, on,
+                      sees.scene.layout.unwritten (
+                        place_of
+                          (pages_of setup.loading (with_gained sees.scene.layout was)
+                            (in_range part))
+                          address),
+                      spare));
+              aside = record {
+                was_spare = λ place spare. (refl,
+                    inl (grind_qf only (spare, was.none_held (now.reserved.page_of (place / 4096)),
+                      was.none_held ((with_gained sees.scene.layout was).page_of (place / 4096)),
+                      sees.scene.layout.spare_is_early)));
+                still_filled = λ _. inr λ frame found.
+                    absurd (grind_qf only (found, was.none_held (now.reserved.page_of frame)));
+                was_filled = λ place _ found. absurd (
+                    grind_qf only (found,
+                      was.none_held ((with_gained sees.scene.layout was).page_of (place / 4096))));
+              };
               less_stable = λ _ _ found. grind_qf only found;
             };
             keeps_stable = λ _ _ found _. grind_qf only found;
-            keeps_holders = λ _ _ _ it. it;
+            keeps_holders = λ page _ _ held. absurd (grind_qf only (held, was.none_held page));
+            same_opened = refl;
           })
           tt sees.scene.ledger
 

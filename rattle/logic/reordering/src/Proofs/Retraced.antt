@@ -9,10 +9,10 @@ from RattleDenotation.Operations use
     AtomicOp, Request, RequestAnswer, atomic, await_reply, fence, find_thread_local, plain,
     remap_pages, wait, wake
 from RattleDenotation.Platform use Buffer, Event, Exchange, OpenCall, SystemCall, replied, requested
-from RattleIntegers.Integer use ℤ
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Bytes use Bytes, from_list, overwrite, range, read_number
 from RattleLanguage.Layout.Scalars use is_byte
-from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, load, map_pages, store, unmap_pages
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, expose, load, map_pages, store, unmap_pages
 from RattleLanguage.Options use all, is_some
 from RattleLanguage.Syntax use acquire_release, seq_cst
 from RattleLanguage.Target use Target, signed_word
@@ -21,10 +21,11 @@ from RattleMachine.History use
     Access, History, Message, insert_message, join, learn, message_at_age, messages_at,
     record_access
 from RattleMachine.World use
-    RequestChoice, World, access_at, before_seq_cst, fill_buffers, may_write, needs_a_number,
-    perform, perform_atomic, perform_plain, plain_access, reads, refusals, send_buffers,
-    skips_nothing_fenced, start_call, written
-from RattleMemory.Memory use MemoryChoice, ThreadId, load_bytes, perform_memory, store_bytes
+    RequestChoice, World, access_at, before_seq_cst, fill_buffers, map_file, may_write,
+    needs_a_number, perform, perform_atomic, perform_plain, plain_access, reads, refusals,
+    send_buffers, skips_nothing_fenced, start_call, written
+from RattleMemory.Memory use
+    MemoryChoice, ThreadId, block_id, load_bytes, maps_file, mark_file, perform_memory, store_bytes
 from RattleMemory.Result use
     Result, assume, assumed, done, impossible, require, required, undefined, ◌>>=◌
 from RattleMemory.ThreadLocals use own_copy
@@ -158,15 +159,16 @@ mod _ (target : Target) (me : ThreadId) (trace : List Event) where
   performing (plain o) _ choice world = plainly o choice world
   performing (remap_pages _ _ _) _ none _ = refl
   performing (remap_pages pointer size new_size) _ (some address) world =
-      let first = load pointer size 1 in
-      after _ _ _ same (perform_plain target me first tt world) (plainly first tt world) λ loaded.
-        let old = unmap_pages pointer size in
-        after _ _ _ same (perform_plain target me old tt loaded.1) (plainly old tt loaded.1)
-          λ freed.
-            let new = map_pages new_size in
-            after _ _ _ (retrace λ (found : MemoryAnswer new). refusals new found trace)
-              (perform_plain target me new (some address) freed.1)
-              (plainly new (some address) freed.1) (storing new_size loaded.0)
+      through _ _ _ (require (not (maps_file world.memory pointer))) λ _.
+        let first = load pointer size 1 in
+        after _ _ _ same (perform_plain target me first tt world) (plainly first tt world) λ loaded.
+          let old = unmap_pages pointer size in
+          after _ _ _ same (perform_plain target me old tt loaded.1) (plainly old tt loaded.1)
+            λ freed.
+              let new = map_pages new_size in
+              after _ _ _ (retrace λ (found : MemoryAnswer new). refusals new found trace)
+                (perform_plain target me new (some address) freed.1)
+                (plainly new (some address) freed.1) (storing new_size loaded.0)
   performing (atomic acquire_release o pointer size) _ age world =
       after _ _ _ same (perform_atomic target me o pointer size age world)
         (atomically o pointer size age world) λ _. refl
@@ -231,6 +233,51 @@ mod _ (target : Target) (me : ThreadId) (trace : List Event) where
           after _ _ _ same (perform_plain target me o tt world) (plainly o tt world)
             λ stored. filling rest (drop 1 received) stored.1
 
+  abbrev shown_in : Bytes → (size : ℕ) → Option Pointer × World → Result World
+  shown_in bytes size new = do
+    start ← assumed new.0
+    stored ← perform_plain target me (store start size 1 bytes) tt new.1
+    exposed ← perform_plain target me (expose start) tt stored.1
+    done (record exposed.1 { memory = mark_file (block_id start) exposed.1.memory })
+
+  showing : (bytes : Bytes) (size : ℕ) (new : Option Pointer × World)
+      → shown_in bytes size
+          (retrace (λ (found : Option Pointer). refusals (map_pages size) found trace) new)
+        ≡ mapped (λ (it : World). traced it trace) (shown_in bytes size new)
+  showing _ _ (none, _) = refl
+  showing bytes size (some start, world) =
+      let o = store start size 1 bytes in
+      after _ _ _ same (perform_plain target me o tt world) (plainly o tt world) λ stored.
+        let last = expose start in
+        let marked : Unit {0} × World → Result World = λ exposed.
+          done (record exposed.1 { memory = mark_file (block_id start) exposed.1.memory }) in
+        after (λ (it : World). traced it trace) marked marked same
+          (perform_plain target me last tt stored.1) (plainly last tt stored.1) λ _. refl
+
+  mapping : (received : List (List ℕ)) (result : ℤ) (world : World)
+      → map_file target me received result (traced world trace)
+        ≡ mapped (λ (it : World). traced it trace) (map_file target me received result world)
+  mapping [] _ _ = refl
+  mapping [ numbers ] (pos address) world =
+      let bytes = map (λ (n : ℕ). byte n no_provenance) numbers in
+      through _ _ _ (assume (all is_byte bytes)) λ _.
+        let new = map_pages (length bytes) in
+        after _ _ _ (retrace λ (found : MemoryAnswer new). refusals new found trace)
+          (perform_plain target me new (some address) world) (plainly new (some address) world)
+          (showing (from_list bytes) (length bytes))
+  mapping [ _ ] (negsuc _) _ = refl
+  mapping (_ ∷ _ ∷ _) _ _ = refl
+
+  answering : (maps : Bool) (buffers : List Buffer) (reply : List (List ℕ) × ℤ) (world : World)
+      → cond maps (map_file target me reply.0 reply.1 (traced world trace))
+          (fill_buffers target me buffers reply.0 (traced world trace))
+        ≡ mapped
+            (λ (it : World). traced it trace)
+            (cond maps (map_file target me reply.0 reply.1 world)
+              (fill_buffers target me buffers reply.0 world))
+  answering true _ reply world = mapping reply.0 reply.1 world
+  answering false buffers reply world = filling buffers reply.0 world
+
   pub replying : (call : OpenCall) (reply : List (List ℕ) × ℤ) (world : World)
       → call.row.allows trace (exchange call reply)
         ≡ call.row.allows world.trace (exchange call reply)
@@ -241,7 +288,10 @@ mod _ (target : Target) (me : ThreadId) (trace : List Event) where
   replying call reply world alike =
       let fitting = λ (b : Bool). assume (fits (signed_word target) reply.1 && b) in
       after _ _ _ (λ (it : World). traced it trace)
-        (fill_buffers target me call.filled reply.0 world) (filling call.filled reply.0 world)
+        (cond (call.row.maps && eqb (length call.filled) 0)
+          (map_file target me reply.0 reply.1 world)
+          (fill_buffers target me call.filled reply.0 world))
+        (answering (call.row.maps && eqb (length call.filled) 0) call.filled reply world)
         λ filled.
           let last : ℤ × World =
             (reply.1, traced filled (trace ++ [ replied me (exchange call reply) ])) in
