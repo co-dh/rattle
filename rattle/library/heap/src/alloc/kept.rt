@@ -3,15 +3,15 @@
 
 //! Freed blocks that had pages of their own stay mapped here, so that a later request finds its pages ready.
 //!
-//! Each doubling of size up to 64 MiB has slots of its own. Those below 8 MiB have 16, since many threads may each
-//! hold one block. Larger ones have fewer, so about 400 MiB at most stays resident, or twice that if they shrank.
+//! Each doubling of size up to 256 MiB has slots of its own. Those below 8 MiB have 16, since many threads may each
+//! hold one block. Larger ones have fewer, so about 1.1 GiB at most stays resident, or twice that if they shrank.
 
 use core::marker::Owns;
 use core::operations::{addr, load, swap, unmap_pages, with_addr};
 use super::{END, header_of, lent};
 use crate::{shared, vacant};
 
-const SLOTS: usize = 85;
+const SLOTS: usize = 92;
 
 /// The first slots are for every size below this.
 const FIRST_LIMIT: usize = 524288;
@@ -136,7 +136,9 @@ fn slots_below(units: usize) -> usize
         8..16 => 64,
         16..32 => 80,
         32..64 => 82,
-        64..128 => 84,
+        64..128 => 86,
+        128..256 => 89,
+        256..512 => 91,
         _ => SLOTS,
     }
 }

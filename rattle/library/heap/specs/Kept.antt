@@ -18,7 +18,7 @@ from std.List use []
 from std.Option use none
 
 abbrev pub slots : ℕ
-slots = 85
+slots = 92
 
 abbrev pub Slots : Concrete
 Slots = array_of raw_pointer_type slots
