@@ -1,0 +1,94 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Gathers with a mask. The lanes that it leaves out have addresses that would fault.
+
+ghost {
+  from RattleAssembly.Mnemonics use
+    at, ecx, indexed, k1, kmovq, machine_code, rax, rcx, rdi, rdx, ret, rsi, vmovdqu32, vmovdqu64,
+    vpbroadcastd, vpbroadcastq, vpcmpltud, vpcmpltuq, vpgatherdd, vpgatherqq, vzeroupper, zmm0, zmm1,
+    zmm2
+};
+
+/// Its result is the mask after the loads: the processor has cleared it.
+#[total]
+asm fn pick_wide(to: &mut [u64; 8], places: &[usize; 8], from: &[u64]) -> u64
+    ensures { specs.ArePicked 8 to.old places.now from.now to.new × result ≡ 0 }
+    for "x86-64-v4+vbmi2+vnni+vpopcntdq" {
+        machine_code [
+            -- `to` is in rdi, `places` in rsi, and `from` in rdx and rcx.
+            vpbroadcastq zmm2 rcx,
+            vmovdqu64 zmm1 (at rsi 0),
+            vmovdqu64 zmm0 (at rdi 0),
+            vpcmpltuq k1 zmm1 zmm2,
+            vpgatherqq zmm0 k1 (indexed rdx zmm1 8 0),
+            vmovdqu64 (at rdi 0) zmm0,
+            kmovq rax k1,
+            vzeroupper,
+            ret
+        ]
+    }
+{
+    let mut index = 0;
+    while index < 8 {
+        let place = places[index];
+        if place < from.len() {
+            to[index] = from[place];
+        }
+        index += 1;
+    }
+    0
+}
+
+/// Its result is the mask after the loads: the processor has cleared it.
+#[total]
+asm fn pick(to: &mut [u32; 16], places: &[u32; 16], from: &[u32]) -> u64
+    requires { length from.now ≤ 2 ^ 31 }
+    ensures { specs.ArePicked 16 to.old places.now from.now to.new × result ≡ 0 }
+    for "x86-64-v4+vbmi2+vnni+vpopcntdq" {
+        machine_code [
+            -- `to` is in rdi, `places` in rsi, and `from` in rdx and rcx.
+            vpbroadcastd zmm2 ecx,
+            vmovdqu32 zmm1 (at rsi 0),
+            vmovdqu32 zmm0 (at rdi 0),
+            vpcmpltud k1 zmm1 zmm2,
+            vpgatherdd zmm0 k1 (indexed rdx zmm1 4 0),
+            vmovdqu32 (at rdi 0) zmm0,
+            kmovq rax k1,
+            vzeroupper,
+            ret
+        ]
+    }
+{
+    let mut index = 0;
+    while index < 16 {
+        let place = places[index] as usize;
+        if place < from.len() {
+            to[index] = from[place];
+        }
+        index += 1;
+    }
+    0
+}
+
+#[unconfined]
+fn main() {
+    let squares = [0, 1, 4, 9, 16, 25, 36, 49, 64, 81, 100, 121];
+    let mut wide = [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007];
+    let left = pick_wide(
+        &mut wide,
+        &[11, 0, 1 << 40, 3, 3, 12, usize::MAX, 7],
+        &squares,
+    );
+    println!("{left} {wide:?}");
+    let left = pick_wide(&mut wide, &[12, 13, 14, 15, 1 << 60, 17, 18, 19], &squares);
+    println!("{left} {wide:?}");
+
+    let cubes = [0, 1, 8, 27, 64, 125, 216, 343, 512, 729, 1000, 1331];
+    let mut narrow = [7; 16];
+    let places = [
+        0, 11, 1, 10, 2, 9, 3, 12, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 4, 4, 1 << 30, 8, 5,
+    ];
+    let left = pick(&mut narrow, &places, &cubes);
+    println!("{left} {narrow:?}");
+}

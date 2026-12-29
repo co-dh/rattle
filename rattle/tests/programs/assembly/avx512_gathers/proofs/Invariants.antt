@@ -1,0 +1,23 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.avx512_gathers.crate.given use pick-given, pick_wide-given
+from Rattle.avx512_gathers.specs use IsDone
+
+abbrev pub pick_wide {𝓁} : pick_wide-given {𝓁, _}
+pick_wide = record {
+  loop-index = λ now.
+      now.index ≤ 8 × IsDone now.index now.args.to.old now.args.places.now now.args.from.now now.to.old;
+  loop-index-measure = λ now. 8 - now.index;
+}
+
+abbrev pub pick {𝓁} : pick-given {𝓁, _}
+pick = record {
+  loop-index = λ now.
+      now.index ≤ 16
+      × IsDone now.index now.args.to.old now.args.places.now now.args.from.now now.to.old;
+  loop-index-measure = λ now. 16 - now.index;
+}

@@ -1,0 +1,31 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- One turn of the reference's loop.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.avx512_gathers.specs use IsDone, picked
+from native.Bool use ltb
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, length-set, set
+from std.Bool use false, true
+from std.List use List
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+mod _ (old places from to new : List ℕ) (index next place : ℕ) (is_next : next ≡ index + 1) (done : IsDone index old places from to)
+    (fits_places : index < length places) (is_place : get_elem? places index ≡ some place) where
+  pub writes : (value : ℕ)
+      → place < length from
+      → index < length to
+      → get_elem? from place ≡ some value
+      → new ≡ set to index value
+      → IsDone next old places from new
+  writes value is_inside fits is_value is_new = rw (is_new, is_next) (length-set _ _ _ ∙ done.0,
+      λ i is_done. grind (get_elem?-eq-get_or places 0 fits_places, get_elem?-eq-get_or from 0 is_inside,
+          get_or-set-ne, get_or-set_same to index value 0 fits, done.1 i),
+      λ i is_left. grind (get_or-set-ne, done.2 i))
+
+  pub skips : length from ≤ place → new ≡ to → IsDone next old places from new
+  skips is_outside is_new = rw (is_new, is_next) (done.0,
+      λ i is_done. grind (get_elem?-eq-get_or places 0 fits_places, done.1 i, done.2 i),
+      λ i is_left. done.2 i omega)

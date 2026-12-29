@@ -1,0 +1,161 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The code of `pick_wide` and `pick` meets its contract. A place is asked for only below `from`'s length.
+from RattleGenerated.Prelude use ThisTarget
+mod Picks {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleAssembly.Body use
+    AreValid, Argument, Implements, array, passed, returned, shared, shared_slice, unique, unsigned
+from RattleAssembly.Proofs.Filling use get_or-tabulated, is_tabulated, length-tabulated, tabulated
+from RattleAssembly.Proofs.Gathering use gathered
+from RattleAssembly.Proofs.Lanes use lane-joined
+from RattleAssembly.Proofs.Masks use has_bit-with_bits
+from RattleAssembly.Proofs.Running use Job, areas_in, begin, job, stored, within
+from RattleAssembly.State use Size, bits, joined, lane, rcx, size32, size64
+from RattleAssembly.Wide use has_bit, with_bits
+use Rattle.avx512_gathers.crate.assembly as assembly
+from Rattle.avx512_gathers.specs use ArePicked, picked
+from native.Bool use ltb
+from native.List use get_or, length
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+stored-first : (size : Size) (count value i : ℕ) (old : ℕ → ℕ)
+    → i < count
+    → stored size 0 count value old i ≡ lane size i value
+unfolding stored
+stored-first _ _ _ i _ is_in = let first : i - 0 ≡ i = omega in rw first grind_qf
+
+mod _ (size : Size) (count : ℕ) (to places from : List ℕ) where
+  AreSmall : (count : ℕ) → List ℕ → Type 0
+  AreSmall count all = (i : ℕ) → i < count → get_or all i 0 < 2 ^ bits size
+
+  abbrev wanted : ℕ → ℕ
+  wanted = picked to places from
+
+  wanted-small : AreSmall count to → AreSmall (length from) from → (i : ℕ) → i < count
+      → wanted i < 2 ^ bits size
+  unfolding AreSmall
+  wanted-small small_to small_from i is_in = by_test (ltb (get_or places i 0) (length from)) refl
+    where
+      by_test : (is_inside : Bool)
+          → ltb (get_or places i 0) (length from) ≡ is_inside
+          → cond is_inside (get_or from (get_or places i 0) 0) (get_or to i 0) < 2 ^ bits size
+      by_test true inside = small_from _ grind_qf
+      by_test false _ = small_to i is_in
+
+  -- What a register holds after a load from the start of an area.
+  abbrev whole : List ℕ → ℕ
+  whole all = joined size count λ i. get_or all (0 + i) 0
+
+  lane-whole : (all : List ℕ) (k : ℕ) → AreSmall count all → k < count
+      → lane size k (whole all) ≡ get_or all k 0
+  unfolding AreSmall
+  lane-whole all k small is_in =
+      let first : 0 + k ≡ k = omega in
+      rw (lane-joined size k count _ is_in, first) (mod-eq_of_lt (small k is_in))
+
+  abbrev mask : (limit : ℕ) → ℕ
+  mask limit = with_bits count λ j.
+      ltb (lane size j (whole places)) (lane size j (joined size count λ _. limit))
+
+  bit-mask : (limit k : ℕ)
+      → AreSmall count places
+      → limit % 2 ^ bits size ≡ length from
+      → k < count
+      → has_bit (mask limit) k ≡ ltb (get_or places k 0) (length from)
+  bit-mask limit k small same is_in = rw (has_bit-with_bits count _ k is_in,
+      lane-whole places k small is_in, lane-joined size k count _ is_in, same) refl
+
+  lane-wanted : (limit k : ℕ)
+      → AreSmall count to
+      → AreSmall count places
+      → AreSmall (length from) from
+      → limit % 2 ^ bits size ≡ length from
+      → k < count
+      → cond (ltb k count && has_bit (mask limit) k) (get_or from (get_or places k 0) 0)
+          (lane size k (whole to)) % 2 ^ bits size
+        ≡ get_or (tabulated count wanted) k 0
+  lane-wanted limit k small_to small_places small_from same is_in =
+      let inside : ltb k count ≡ true = grind_qf in
+      rw (get_or-tabulated count wanted k is_in, bit-mask limit k small_places same is_in,
+          lane-whole to k small_to is_in, inside)
+        (mod-eq_of_lt (wanted-small small_to small_from k is_in))
+
+mod _ (to places from : List ℕ) where
+  abbrev wide-arguments : List Argument
+  wide-arguments = [ unique (array (unsigned size64) 8) to, shared (array (unsigned size64) 8) places,
+      shared_slice (unsigned size64) from ]
+
+  pub wide : AreValid wide-arguments
+      → Implements (assembly.pick_wide-body {𝓁}) wide-arguments (some (unsigned size64))
+          λ result left. ArePicked 8 to places from left.0 × (result ≡ 0)
+  unfolding AreSmall
+  wide valid = record {
+    result = 0;
+    left = (tabulated 8 (picked to places from), tt);
+    is_valid = (omega, ((length-tabulated 8 _, λ i is_in.
+        rw (get_or-tabulated 8 (picked to places from) i is_in)
+          (wanted-small size64 8 to places from valid.0.1 valid.1.1.0.1 i is_in)), tt));
+    is_allowed = (get_or-tabulated 8 _, refl);
+    is_only = λ _ others fit each.
+        let same = is_tabulated 8 _ others.0 fit.1.0.0 each.0 in (each.1, λ i. (same i, tt));
+    computes = begin omega λ entry known.
+        let passes = known.passes in
+        let this : Job = job (assembly.pick_wide-body {𝓁}).code
+          (passed wide-arguments (tabulated 8 (picked to places from), tt))
+          (returned (some (unsigned size64)) 0) entry in
+        within 1 0 omega (within 0 0 omega (
+          gathered (areas_in this) 2 (λ k. get_or places k 0) refl 8 _
+            (λ k is_in is_asked.
+              let less : ltb (get_or places k 0) (length from) ≡ true =
+                sym (bit-mask size64 8 to places from (entry.general rcx) k valid.1.0.1 omega is_in)
+                ∙ is_asked in
+              let inside : get_or places k 0 < length from = grind_qf in
+              rw (lane-whole size64 8 to places from places k valid.1.0.1 is_in) (grind_qf (inside, passes)))
+            λ lanes are_lanes. within 0 0 omega (refl, refl, (λ i is_in.
+              rw (stored-first size64 8 _ i _ is_in, lane-joined size64 i 8 _ is_in, are_lanes i)
+                (lane-wanted size64 8 to places from (entry.general rcx) i valid.0.1 valid.1.0.1
+                  valid.1.1.0.1 omega is_in), tt))));
+  }
+
+  abbrev narrow-arguments : List Argument
+  narrow-arguments = [ unique (array (unsigned size32) 16) to,
+      shared (array (unsigned size32) 16) places, shared_slice (unsigned size32) from ]
+
+  pub narrow : AreValid narrow-arguments
+      → length from ≤ 2 ^ 31
+      → Implements (assembly.pick-body {𝓁}) narrow-arguments (some (unsigned size64))
+          λ result left. ArePicked 16 to places from left.0 × (result ≡ 0)
+  unfolding AreSmall
+  narrow valid is_short = record {
+    result = 0;
+    left = (tabulated 16 (picked to places from), tt);
+    is_valid = (omega, ((length-tabulated 16 _, λ i is_in.
+        rw (get_or-tabulated 16 (picked to places from) i is_in)
+          (wanted-small size32 16 to places from valid.0.1 valid.1.1.0.1 i is_in)), tt));
+    is_allowed = (get_or-tabulated 16 _, refl);
+    is_only = λ _ others fit each.
+        let same = is_tabulated 16 _ others.0 fit.1.0.0 each.0 in (each.1, λ i. (same i, tt));
+    computes = begin omega λ entry known.
+        let passes = known.passes in
+        let this : Job = job (assembly.pick-body {𝓁}).code
+          (passed narrow-arguments (tabulated 16 (picked to places from), tt))
+          (returned (some (unsigned size64)) 0) entry in
+        within 1 0 omega (within 0 0 omega (
+          gathered (areas_in this) 2 (λ k. get_or places k 0) refl 16 _
+            (λ k is_in is_asked.
+              let less : ltb (get_or places k 0) (length from) ≡ true =
+                sym (bit-mask size32 16 to places from (entry.general rcx % 2 ^ 32) k valid.1.0.1 omega is_in)
+                ∙ is_asked in
+              let inside : get_or places k 0 < length from = grind_qf in
+              rw (lane-whole size32 16 to places from places k valid.1.0.1 is_in) (grind_qf (inside, passes, is_short)))
+            λ lanes are_lanes. within 0 0 omega (refl, refl, (λ i is_in.
+              rw (stored-first size32 16 _ i _ is_in, lane-joined size32 i 16 _ is_in, are_lanes i)
+                (lane-wanted size32 16 to places from (entry.general rcx % 2 ^ 32) i valid.0.1
+                  valid.1.0.1 valid.1.1.0.1 omega is_in), tt))));
+  }

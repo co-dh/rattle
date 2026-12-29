@@ -8,6 +8,7 @@ pub mod Decodes
 pub mod Shuffles
 pub mod Selecting
 pub mod Masks
+pub mod Gather
 pub mod Counting
 pub mod Broadcasts
 pub mod Moves

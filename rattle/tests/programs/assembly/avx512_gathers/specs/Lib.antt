@@ -1,0 +1,26 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from native.Bool use ltb
+from native.List use get_or, length
+from std.Bool use cond
+from std.List use List
+from std.Path use ◌≡◌
+
+abbrev pub at : List ℕ → (index : ℕ) → ℕ
+at all i = get_or all i 0
+
+-- Where a place lies outside `from`, the old number stays.
+abbrev pub picked : (old places from : List ℕ) (index : ℕ) → ℕ
+picked old places from i = cond (ltb (at places i) (length from)) (at from (at places i)) (at old i)
+
+abbrev pub ArePicked : (count : ℕ) (old places from new : List ℕ) → Type 0
+ArePicked count old places from new = (i : ℕ) → i < count → at new i ≡ picked old places from i
+
+-- The lanes before `index` are done, and the others are as they were.
+abbrev pub IsDone : (index : ℕ) (old places from new : List ℕ) → Type 0
+IsDone index old places from new =
+    (length new ≡ length old)
+    × ((i : ℕ) → i < index → at new i ≡ picked old places from i)
+    × ((i : ℕ) → index ≤ i → at new i ≡ at old i)
