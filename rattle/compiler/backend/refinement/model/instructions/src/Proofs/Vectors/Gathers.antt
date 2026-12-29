@@ -10,12 +10,12 @@ from RattleLemmas.Proofs.Memory use update_other, update_same
 from RattleLemmas.Proofs.Tests use by_equality
 from RattleLists.Cases use by_test
 from RattleX86Execution.Accesses use CanAccess
-from RattleX86Execution.Environment use
-    CanFault, CanPage, Environment, Permits, context_of, places_of
+from RattleX86Execution.Environment use CanPage, Environment, Post, Wp, context_of, places_of
 from RattleX86Execution.Proofs.Addresses use Yields-linearAddress, Yields-programAccess
 from RattleX86Execution.Proofs.Loads use Finds-load
 from RattleX86Execution.Proofs.Places use Permits_ends_low, Permits_of_allowed
 from RattleX86Execution.Proofs.Representation use Represents_is_user
+from RattleX86Execution.Proofs.Rules use Wp-bind, Wp-pure
 from RattleX86Execution.Proofs.Sharing use FromNowOn-read_only
 from RattleX86Execution.Proofs.Translation use Finds-locate
 from RattleX86Execution.Proofs.Yields use Yields-bind, Yields-cpu, Yields-pure, Yields-regs
@@ -28,21 +28,24 @@ from RattleX86Instructions.Operands use offset_of
 from RattleX86Instructions.Proofs.Addresses use Yields-effectiveAddress
 from RattleX86Instructions.Proofs.Vectors.Attempts use
     Settles, Settles-Yields, Settles-bind, Settles-lift
+from RattleX86Instructions.Proofs.Vectors.Masks use Wp-readMask, Wp-writeMask
 from RattleX86Instructions.Proofs.Vectors.Wide use toNat-register_bits_wide
-from RattleX86Instructions.Vectors use IsVector, register_bits
+from RattleX86Instructions.Vectors use ContinuesFrom, IsMask, IsVector, register_bits
 from RattleX86Words.Lists use Every
+from RattleX86Words.Proofs.Bits use bit-and, bit-not, bit-ofFlags, bit_beyond
 from RattleX86Words.Proofs.Lanes use lane-setLanes, ofLanes_congr
 from RattleX86Words.Proofs.Lists use
     all_weaken, contains-filter, contains_of_mem, length-filter-lt, mem_of_contains, range'_bounds
 from RattleX86Words.Proofs.Sizes use Size-bytes_bounds
-from RattleX86Words.Proofs.Words use eq-ofNat
+from RattleX86Words.Proofs.Words use eq-ofNat, ofNat-toNat, toNat-mod
 from X86.Arith.Lanes use setLanes
 from X86.Base.Address use Contents, Loc
 from X86.Base.Bits use Bits, bit, lane, ofLanes, ofNat, toNat
 from X86.Base.Size use Size, bits as Size-bits, bytes as Size-bytes
 from X86.Init use eqNat
-from X86.Insn.Simd.MaskedMove use elementOffset
-from X86.Insn.Simd.VecMemory use locateLane
+from X86.Insn.Simd.MaskedMove use
+    LaneMask, LaneMask-assign, LaneMask-clear, LaneMask-select, LaneMask-tidy, elementOffset
+from X86.Insn.Simd.VecMemory use locateLane, writeMask
 from X86.Insn.Simd.VecOperand use readVec
 from X86.Proofs.Basics use mem_of_filter
 from X86.Sem.Access use loadAs
@@ -55,7 +58,7 @@ from X86.Std.BitVec use toNat_lt
 from X86.Std.List use List, contains, filter, map, range, ◌∈◌
 from X86.Syntax.Operand use Encoding, Vsib
 from native.Nat use mod-add-div, mod-eq_of_lt, mul-le-mul_left, mul-suc
-from std.Bool use cond, not, true, ◌&&◌
+from std.Bool use Bool, cond, not, true, ◌&&◌
 from std.Logic use ◌≢◌
 from std.Path use fun_ext, refl, sym, ◌∙◌, ◌≡◌
 
@@ -116,10 +119,10 @@ mod _ {view : View} {env : Environment} {core : Core view.isa} {pc : ℕ} {regs 
     fits_page = omega (Size-bytes_bounds gather.lane_size);
   }
 
-  abbrev place : Loc
+  abbrev pub place : Loc
   place = places_of env (first_byte gather core k) (Size-bytes gather.lane_size)
 
-  Settles-find :
+  pub Settles-find :
       Settles env regs memory
         (◌>>=◌
           (elementOffset gather.lane_size places k)
@@ -129,7 +132,7 @@ mod _ {view : View} {env : Environment} {core : Core view.isa} {pc : ℕ} {regs 
       Settles-bind (Settles-Yields (Yields-elementOffset gather.lane_size places k))
         (Settles-locateLane gather.lane_size can_page CanAccess_lane)
 
-  Settles-load : (atomicity : Atomicity)
+  pub Settles-load : (atomicity : Atomicity)
       → Settles env regs memory
           (◌>>=◌
             (◌>>=◌
@@ -146,17 +149,17 @@ mod _ {view : View} {env : Environment} {core : Core view.isa} {pc : ℕ} {regs 
 -- ## What a part leaves
 
 -- The registers after some of the lanes, with this mask.
-abbrev after_part : {I : Architecture} → Gather → Core I → (kept : List ℕ) (mask : ℕ) → Core I
+abbrev pub after_part : {I : Architecture} → Gather → Core I → (kept : List ℕ) (mask : ℕ) → Core I
 after_part gather core kept mask =
     let word =
       setLanes (whole_word gather core gather.to) (map (λ k. (k, loaded gather core k)) kept) in
     set_mask (set_whole core gather.to (toNat word)) gather.mask mask
 
 -- The mask asks for the lanes that aren't kept, and for no others.
-record AsksRest {I : Architecture} (gather : Gather) (core : Core I) (kept : List ℕ) (mask : ℕ)
+pub record AsksRest {I : Architecture} (gather : Gather) (core : Core I) (kept : List ℕ) (mask : ℕ)
     : Type 0 where
-  only_asked : (k : ℕ) → bit (ofNat 64 mask) k ≡ true → is_asked gather core k ≡ true
-  rest : (k : ℕ)
+  pub only_asked : (k : ℕ) → bit (ofNat 64 mask) k ≡ true → is_asked gather core k ≡ true
+  pub rest : (k : ℕ)
       → k < lane_count gather
       → bit (ofNat 64 mask) k ≡ (is_asked gather core k && not (contains kept k))
 
@@ -175,16 +178,16 @@ update_agree {table} {other} {key} {value} agree =
     fun_ext {f = update table key value}
       λ n. by_equality n key (λ same. rw same grind_qf) λ differs. grind_qf (agree n differs)
 
-update_twice : (table : ℕ → ℕ) (key first second : ℕ)
+pub update_twice : (table : ℕ → ℕ) (key first second : ℕ)
     → update (update table key first) key second ≡ update table key second
 update_twice table key first _ = update_agree (update_other table key first)
 
 mod _ {I : Architecture} (gather : Gather) (fills : lane_bits gather * lane_count gather ≡ 512)
     (apart : gather.indices ≢ gather.to) where
-  lane_fits : (k : ℕ) → k < lane_count gather → lane_bits gather * k + lane_bits gather ≤ 512
+  pub lane_fits : (k : ℕ) → k < lane_count gather → lane_bits gather * k + lane_bits gather ≤ 512
   lane_fits k inside = rw (mul-suc, fills) at (mul-le-mul_left (lane_bits gather) inside)
 
-  asked_of_kept : (core : Core I) {kept : List ℕ}
+  pub asked_of_kept : (core : Core I) {kept : List ℕ}
       → Every kept (◌∈ filter (is_asked gather core) (range (lane_count gather)))
       → (k : ℕ) → contains kept k ≡ true
       → is_asked gather core k ≡ true
@@ -199,12 +202,12 @@ mod _ {I : Architecture} (gather : Gather) (fills : lane_bits gather * lane_coun
     same_ask : (k : ℕ) → may_read gather core k ≡ true → may_read gather left k ≡ true
     same_ask k allowed = rw (part.keeps.perm, same_place k) allowed
 
-    can_gather_left : can_gather gather core ≡ true → can_gather gather left ≡ true
+    pub can_gather_left : can_gather gather core ≡ true → can_gather gather left ≡ true
     can_gather_left = all_weaken (range (lane_count gather)) λ k _ permitted.
         by_test (is_asked gather left k) (λ asked. grind_qf (part.only_asked k asked, same_ask k))
           λ not_asked. rw not_asked
 
-    gathered_left : gathered gather left ≡ gathered gather core
+    pub gathered_left : gathered gather left ≡ gathered gather core
     gathered_left =
         let same_words : ofLanes 512 (lane_bits gather) (final_lane gather left)
             ≡ ofLanes 512 (lane_bits gather) (final_lane gather core) =
@@ -213,7 +216,7 @@ mod _ {I : Architecture} (gather : Gather) (fills : lane_bits gather * lane_coun
         rw (same_words, part.gpr, part.keeps.flags, part.keeps.mem, part.keeps.perm,
           update_agree part.vec, update_agree part.high, update_agree part.mask)
 
-  IsPart-self : (core : Core I) → IsPart gather core core
+  pub IsPart-self : (core : Core I) → IsPart gather core core
   IsPart-self core = record {
     keeps = record { flags = refl; mem = refl; perm = refl };
     gpr = refl;
@@ -249,7 +252,7 @@ mod _ {I : Architecture} (gather : Gather) (fills : lane_bits gather * lane_coun
     other_word =
         rw (update_other core.vec gather.to _ _ apart, update_other core.high gather.to _ _ apart)
 
-    IsPart-after : IsPart gather core left
+    pub IsPart-after : IsPart gather core left
     IsPart-after = record {
       keeps = record { flags = refl; mem = refl; perm = refl };
       gpr = refl;
@@ -262,7 +265,7 @@ mod _ {I : Architecture} (gather : Gather) (fills : lane_bits gather * lane_coun
             (grind_qf (asked_of_kept core are_asked k));
     }
 
-    to_do-lt : {k : ℕ} → k ∈ kept → to_do gather left < to_do gather core
+    pub to_do-lt : {k : ℕ} → k ∈ kept → to_do gather left < to_do gather core
     to_do-lt {k} member =
         let among = are_asked k member in
         let is_kept = contains_of_mem member in
@@ -272,3 +275,47 @@ mod _ {I : Architecture} (gather : Gather) (fills : lane_bits gather * lane_coun
           (λ i _ asked. asks.only_asked i (sym (asked_left i) ∙ asked)) (mem_of_filter _ _ among)
           (rw (asked_left k, asks.rest k inside, is_kept) grind_qf)
           (asked_of_kept core are_asked k is_kept)
+
+-- ## Writing the mask
+
+mod _ {view : View} {env : Environment} {core : Core view.isa} {pc : ℕ} {regs : Regs}
+    {memory : Contents} (represents : Represents view env core pc regs memory) {n : ℕ} {mask : KReg}
+    (is_mask : IsMask n mask) (size : Size) (places : List ℕ) {Then : Post Unit} where
+  -- After the write the mask asks for those that it asked for and that pass the test.
+  abbrev pub Narrows : (ℕ → Bool) → Type 0
+  Narrows test =
+      (value : ℕ)
+      → ((k : ℕ) → bit (ofNat 64 value) k ≡ (bit (ofNat 64 (core.mask n)) k && test k))
+      → ContinuesFrom view env (set_mask core n value) pc memory Then
+
+  narrowed : (test : ℕ → Bool) (word : Bits 64)
+      → ((k : ℕ) → bit word k ≡ (bit (ofNat 64 (core.mask n)) k && test k))
+      → Narrows test
+      → Wp env (writeMask mask word) regs memory Then
+  narrowed _ word bits rest =
+      Wp-writeMask represents is_mask word (toNat word) (sym (toNat-mod word))
+        (rest _ λ k. rw ofNat-toNat (bits k))
+
+  pub Wp-clear :
+      Narrows (λ k. not (contains places k))
+      → Wp env (LaneMask-clear size places (LaneMask.opmask mask)) regs memory Then
+  unfolding LaneMask-clear
+  Wp-clear rest = Wp-bind (
+      Wp-readMask represents is_mask (
+        narrowed _ _
+          (λ k.
+            rw (bit-and, bit-not, bit-ofFlags) (grind_qf (bit_beyond (ofNat 64 (core.mask n)) k)))
+          rest))
+
+  pub Wp-tidy :
+      Narrows (contains places)
+      → Wp env (LaneMask-tidy (LaneMask.opmask mask) size places) regs memory Then
+  unfolding LaneMask-tidy LaneMask-select LaneMask-assign
+  Wp-tidy rest = Wp-bind (Wp-bind (
+        Wp-readMask represents is_mask (
+          Wp-pure _ (
+            narrowed _ _
+              (λ k.
+                rw (bit-ofFlags, contains-filter)
+                  (grind_qf (bit_beyond (ofNat 64 (core.mask n)) k)))
+              rest))))

@@ -4,6 +4,7 @@
 -- The rules for trying an action on each of several lanes, where any lane may find its page out.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from RattleLists.Cases use same_some
 from RattleX86Execution.Environment use Environment, IsPaging, Post, Wp, context_of
 from RattleX86Execution.Proofs.Rules use
     Wp-Yields, Wp-bind, Wp-detach, Wp-if, Wp-lift, Wp-pure, Wp-shows
@@ -382,3 +383,17 @@ mod _ {env : Environment} {regs : Regs} {memory : Contents} {A : Type 0} (value 
   Wp-completed {results} tried rest = completes results false tried.outcomes _ λ kept only whole.
       rest kept (λ it member. tried.only it (only it member))
         λ no_fault it member. whole refl no_fault it (tried.whole no_fault it member)
+
+-- The first fault of the tries is that a page is out.
+pub IsPaging-firstFault :
+    {env : Environment} {memory : Contents} {A : Type 0} {value : ℕ → A}
+    (results : List (ℕ × (Exception ⊎ A))) {fault : Exception}
+    → Every results (λ it. Outcome env memory value it.0 it.1)
+    → firstFault results ≡ some fault
+    → IsPaging env memory fault
+unfolding firstFault
+IsPaging-firstFault [] _ never = absurd (some≢none (sym never))
+IsPaging-firstFault {env} {memory} ((_, inl _) ∷ _) outcomes found =
+    subst (IsPaging env memory) (same_some found) (outcomes _ head)
+IsPaging-firstFault ((_, inr _) ∷ rest) outcomes found =
+    IsPaging-firstFault rest (Every-tail outcomes) found

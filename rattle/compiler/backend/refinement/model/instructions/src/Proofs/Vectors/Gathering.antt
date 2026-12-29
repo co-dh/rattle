@@ -1,0 +1,502 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The model's gather, from the first load to the mask that says how far it got.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from RattleLemmas.Processor use Core, State, at, set_mask, set_whole
+from RattleLemmas.Proofs.Memory use update_same
+from RattleLists.Cases use by_test, same_some
+from RattleX86Execution.Environment use CanPage, Environment, IsPaging, Post, SavingWp, Wp
+from RattleX86Execution.Proofs.Progress use
+    SavingWp-commitProgress, SavingWp_before, SavingWp_while, Wp-suspendInstruction
+from RattleX86Execution.Proofs.Representation use Represents_of_eq, overwrites_nothing
+from RattleX86Execution.Proofs.Rules use
+    CanFault_of_stores, Wp-bind, Wp-if, Wp-pure, Wp-raise, Wp-shows, Wp-when, Wp-whenShown
+from RattleX86Execution.Proofs.Saving use SavingWp-bind, SavingWp_weaken
+from RattleX86Execution.Representation use CanBeSaved, ExecutesInParts, IsLeft, Represents, View
+from RattleX86Execution.User use IsEnabled
+from RattleX86Instructions.Gathers use
+    Gather, IsGather, IsPart, can_gather, final_lane, gather_meaning, gathered, is_asked, lane_bits,
+    lane_count, loaded, may_read, to_do, whole_word
+from RattleX86Instructions.Proofs.Vectors.Attempts use
+    IsPaging-firstFault, Tried, Tries, Tries-attemptLoads, Wp-completed
+from RattleX86Instructions.Proofs.Vectors.Gathers use
+    AsksRest, IsPart-after, IsPart-self, Settles-find, Settles-load, Wp-clear, Wp-tidy, after_part,
+    asked_of_kept, can_gather_left, gathered_left, lane_fits, to_do-lt, update_twice
+from RattleX86Instructions.Proofs.Vectors.Masks use Wp-readMask, Wp-writeMask
+from RattleX86Instructions.Proofs.Vectors.Registers use Wp-writeVec
+from RattleX86Instructions.Proofs.Vectors.Wide use Wp-readVec_512
+from RattleX86Instructions.Vectors use ContinuesFrom, IsMask
+from RattleX86Words.Lists use Every
+from RattleX86Words.Proofs.Lanes use eq-ofLanes, lane-setLanes
+from RattleX86Words.Proofs.Lists use
+    before_first, contains-filter, contains-range', contains_of_mem, length-filter-le,
+    mem_of_contains, passes_of_all, range'_bounds
+from RattleX86Words.Proofs.Words use toNat-zero
+from X86.Arith.Lanes use setLanes
+from X86.Base.Address use Contents
+from X86.Base.Bits use Bits, bit, lane, ofFlags, ofLanes, ofNat, toNat
+from X86.Base.Size use Size, bits as Size-bits
+from X86.Config.Choice use Choice
+from X86.Init use eqNat, if◌then◌else◌
+use X86.Insn.Instr
+from X86.Insn.Simd.MaskedMove use
+    LaneMask, LaneMask-assign, LaneMask-clear, LaneMask-keepLow, LaneMask-select, LaneMask-tidied,
+    LaneMask-tidy, attemptLoads, elementCount, elementOffset, finishLanes, firstFault, gatherLanes,
+    keptBits
+from X86.Insn.Simd.VecMemory use locateLane
+from X86.Proofs.Basics use mem_of_filter
+from X86.Sem.Access use atomicUnless, loadAs
+from X86.Sem.Physical use Atomicity
+from X86.Sem.Progress use commitProgress, suspendInstruction
+use X86.Sem.Sem
+from X86.Sem.Sem use Sem, ◌>>=◌, ◌>>◌
+from X86.State.Interrupt use Exception
+from X86.State.Regs use KReg, Regs, VReg
+from X86.State.Translation use AccessKind
+from X86.Std.List use List, [], contains, filter, head, headD, isEmpty, map, range, ◌∈◌, ◌∷◌
+from X86.Syntax.Instr use Instr
+from X86.Syntax.Operand use Encoding, Length, Vsib
+from X86.Syntax.VecShape use Shape, Shape-bits, Shape-lanes, Shape-whole
+from native.Bool use ltb
+from native.Nat use mul_comm
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+mod _ {view : View} {env : Environment} {core : Core view.isa} {next : ℕ} {memory : Contents}
+    (gather : Gather) (fills : lane_bits gather * lane_count gather ≡ 512)
+    (apart : gather.indices ≢ gather.to) {mask : KReg} (is_mask : IsMask gather.mask mask) where
+  abbrev asked_lanes : List ℕ
+  asked_lanes = filter (is_asked gather core) (range (lane_count gather))
+
+  mod _ {kept : List ℕ} where
+    abbrev Goes : Post Unit → Type 0
+    Goes Then =
+        (now : ℕ)
+        → AsksRest gather core kept now
+        → ContinuesFrom view env (after_part gather core kept now) next memory Then
+
+    mod _ {now : ℕ} {regs : Regs} {Then : Post Unit} (asks : AsksRest gather core kept now)
+        (represents : Represents view env (after_part gather core kept now) next regs memory)
+        (goes : Goes Then) where
+      -- A test that every lane still to do passes narrows the mask, and loses no such lane.
+      goes_narrower : (test : ℕ → Bool)
+          → ((k : ℕ)
+              → k < lane_count gather
+              → (is_asked gather core k && not (contains kept k)) ≡ true
+              → test k ≡ true)
+          → (value : ℕ)
+          → ((k : ℕ)
+              → bit (ofNat 64 value) k
+                ≡ (bit (ofNat 64 ((after_part gather core kept now).mask gather.mask)) k && test k))
+          → ContinuesFrom view env
+              (set_mask (after_part gather core kept now) gather.mask value)
+              next memory Then
+      goes_narrower test passes value bits after written =
+          let bits_now : (k : ℕ) → bit (ofNat 64 value) k ≡ (bit (ofNat 64 now) k && test k) =
+            λ k. rw (update_same core.mask gather.mask now) at (bits k) in
+          goes value
+            (record {
+              only_asked = λ k asked. grind_qf (bits_now k, asks.only_asked k);
+              rest = λ k inside. grind_qf (bits_now k, asks.rest k inside, passes k inside);
+            })
+            after (Represents_of_eq (rw (update_twice core.mask gather.mask now value)) written)
+
+      Wp-clear_more : (size : Size) (places : List ℕ)
+          → ((k : ℕ)
+              → k < lane_count gather
+              → (is_asked gather core k && not (contains kept k)) ≡ true
+              → not (contains places k) ≡ true)
+          → Wp env (LaneMask-clear size places (LaneMask.opmask mask)) regs memory Then
+      Wp-clear_more size places passes =
+          Wp-clear represents is_mask size places
+            (goes_narrower (λ k. not (contains places k)) passes)
+
+      Wp-tidy_more : (size : Size) (places : List ℕ)
+          → ((k : ℕ)
+              → k < lane_count gather
+              → (is_asked gather core k && not (contains kept k)) ≡ true
+              → contains places k ≡ true)
+          → Wp env (LaneMask-tidy (LaneMask.opmask mask) size places) regs memory Then
+      Wp-tidy_more size places passes =
+          Wp-tidy represents is_mask size places (goes_narrower (contains places) passes)
+
+      goes_same : Then tt regs memory
+      goes_same = goes now asks regs represents
+
+    -- The lanes before the first that is still to do.
+    done_before : (k : ℕ)
+        → k < lane_count gather
+        → (is_asked gather core k && not (contains kept k)) ≡ true
+        → not (contains (range (headD (filter (λ i. not (contains kept i)) asked_lanes) 0)) k)
+          ≡ true
+    done_before k inside pending =
+        let first = headD (filter (λ i. not (contains kept i)) asked_lanes) 0 in
+        by_test (ltb k first)
+          (λ below. absurd (
+            cc only (pending,
+              before_first (is_asked gather core) (λ i. not (contains kept i)) 0 (lane_count gather)
+                k (grind_qf only below) omega omega)))
+          λ not_below. rw (contains-range' 0 first k) (grind_qf only not_below)
+
+  mod _ {pc : ℕ} (at_start : toNat env.start.rip ≡ pc)
+      (can_save : CanBeSaved view env (IsPart gather core) pc memory) where
+    abbrev Fails : Exception → Regs → Contents → Type 0
+    Fails fault last contents =
+        IsPaging env contents fault × IsLeft view env (IsPart gather core) pc last memory
+
+    abbrev Stops : Regs → Contents → Type 0
+    Stops =
+        IsLeft view env (λ left. IsPart gather core left × to_do gather left < to_do gather core) pc
+
+    mod _ {kept : List ℕ} where
+      -- What is left to prove once the mask asks for the lanes still to do.
+      abbrev Goes_on : Sem Unit → (Unit → Regs → Regs → Contents → Type 0) → Type 0
+      Goes_on action Then =
+          (now : ℕ) (saved regs : Regs)
+          → AsksRest gather core kept now
+          → Represents view env core pc saved memory
+          → Represents view env (after_part gather core kept now) next regs memory
+          → SavingWp env Fails action saved regs memory Then
+
+      SavingWp-whenShown :
+          {choice : Choice} {action second : Sem Unit}
+          {Then : Unit → Regs → Regs → Contents → Type 0} {now : ℕ} {saved regs : Regs}
+          → AsksRest gather core kept now
+          → Represents view env core pc saved memory
+          → Represents view env (after_part gather core kept now) next regs memory
+          → ((After : Post Unit) → Goes {kept = kept} After → Wp env action regs memory After)
+          → Goes_on second Then
+          → SavingWp env Fails (◌>>◌ (Sem.whenShown choice action) second) saved regs memory Then
+      SavingWp-whenShown {choice} asks saved_core left_now narrows goes_on =
+          SavingWp_before can_save (IsPart-self gather fills apart core) saved_core (
+            Wp-whenShown
+              (narrows _ λ now asks_now after is_left saved is_saved.
+                goes_on now saved after asks_now is_saved is_left)
+              (λ saved is_saved. goes_on _ saved _ asks is_saved left_now) choice)
+
+      mod _ (are_asked : Every kept (◌∈ asked_lanes)) {fault : Exception}
+          (is_paging : IsPaging env memory fault) where
+        -- The progress is saved. Then the fault is raised, or the instruction ends at its address.
+        SavingWp-stop :
+            Goes_on
+              (◌>>◌ commitProgress (
+                ◌>>=◌ (Sem.shows Choice.gatherDefersFault) λ defers.
+                  ◌>>◌ (Sem.raiseIf (isEmpty kept || not defers) fault) suspendInstruction))
+              λ _ _. Stops
+        unfolding Sem.raiseIf
+        SavingWp-stop now saved regs asks saved_core left_now =
+            let part = IsPart-after gather fills apart are_asked asks in
+            SavingWp-bind (
+              SavingWp-commitProgress left_now saved_core.rip
+                (λ it is_left. can_save.may_save _ it part is_left)
+                λ progress is_left. SavingWp_before can_save part is_left (
+                  Wp-shows _
+                    λ defers it is_it. SavingWp_before can_save part is_it (raises defers part)))
+          where
+            fewer : (some_kept : List ℕ)
+                → kept ≡ some_kept
+                → isEmpty some_kept ≡ false
+                → to_do gather (after_part gather core kept now) < to_do gather core
+            fewer [] _ never = absurd (cc only never)
+            fewer (first ∷ _) same _ =
+                to_do-lt gather fills apart are_asked asks {k = first} (rw same head)
+
+            raises : (defers : Bool)
+                → IsPart gather core (after_part gather core kept now)
+                → Wp env
+                    (Sem.raiseIf (isEmpty kept || not defers) fault)
+                    regs memory
+                    λ _ after last. (it : Regs)
+                      → Represents view env (after_part gather core kept now) pc it memory
+                      → SavingWp env Fails suspendInstruction it after last λ _ _. Stops
+            raises defers part =
+                Wp-when _ (λ _. Wp-raise is_paging)
+                  λ not_raised it is_it. SavingWp_while can_save part is_it (
+                    Wp-suspendInstruction left_now at_start λ after is_left _ _.
+                      (_, (part, fewer kept refl (grind_qf only not_raised)), is_left))
+
+        -- The lanes that were loaded stay, and the mask asks for the others.
+        SavingWp-finish_fault : {saved regs : Regs}
+            → Represents view env core pc saved memory
+            → let loads = map (λ k. (k, loaded gather core k)) kept in
+              let word = setLanes (whole_word gather core gather.to) loads in
+              Represents view env (set_whole core gather.to (toNat word)) next regs memory
+              → SavingWp env Fails
+                  (finishLanes
+                    (Shape-whole Encoding.evex Length.v512 gather.lane_size)
+                    (LaneMask.opmask mask)
+                    asked_lanes kept
+                    (some fault))
+                  saved regs memory
+                  λ _ _. Stops
+        unfolding finishLanes LaneMask-tidied Shape-lanes
+        SavingWp-finish_fault saved_core written =
+            let size = gather.lane_size in
+            SavingWp_before can_save (IsPart-self gather fills apart core) saved_core (
+              Wp-clear written is_mask size kept λ first bits after cleared saved is_saved.
+                let asks : AsksRest gather core kept first = record {
+                  only_asked = λ k asked. grind_qf only (bits k, asked);
+                  rest = λ k _. bits k;
+                } in
+                SavingWp-whenShown asks is_saved cleared
+                  (λ _ goes. Wp-clear_more asks cleared goes size _ (done_before {kept = kept}))
+                  λ second saved2 regs2 asks2 is_saved2 left2.
+                    SavingWp-whenShown asks2 is_saved2 left2
+                      (λ _ goes.
+                        Wp-tidy_more asks2 left2 goes size _
+                          λ k inside _. rw (contains-range' 0 (lane_count gather) k) grind_qf)
+                      λ third saved3 regs3 asks3 is_saved3 left3.
+                        SavingWp-whenShown asks3 is_saved3 left3
+                          (λ _ goes. Wp-tidy_more asks3 left3 goes size _ λ k inside pending.
+                            rw
+                              (contains-filter (is_asked gather core) (range (lane_count gather)) k,
+                                contains-range' 0 (lane_count gather) k)
+                              (grind_qf only (inside, pending)))
+                          SavingWp-stop)
+
+    -- No page was out, so every lane was loaded.
+    SavingWp-finish : {kept : List ℕ} {saved regs : Regs}
+        → Every kept (◌∈ asked_lanes)
+        → Every asked_lanes (◌∈ kept)
+        → Represents view env core pc saved memory
+        → let loads = map (λ k. (k, loaded gather core k)) kept in
+          let word = setLanes (whole_word gather core gather.to) loads in
+          Represents view env (set_whole core gather.to (toNat word)) next regs memory
+          → SavingWp env Fails
+              (finishLanes
+                (Shape-whole Encoding.evex Length.v512 gather.lane_size)
+                (LaneMask.opmask mask)
+                asked_lanes kept none)
+              saved regs memory
+              λ _ _ last contents. Represents view env (gathered gather core) next last contents
+    unfolding finishLanes LaneMask-assign ofFlags
+    SavingWp-finish {kept} are_asked are_kept saved_core written =
+        let word =
+          setLanes (whole_word gather core gather.to) (map (λ k. (k, loaded gather core k)) kept) in
+        let same_word : word ≡ ofLanes 512 (lane_bits gather) (final_lane gather core) =
+          eq-ofLanes (lane_bits gather) word (final_lane gather core) fills λ k inside.
+            lane-setLanes (lane_bits gather) (loaded gather core) kept
+              (whole_word gather core gather.to) k
+              (lane_fits {I = view.isa} gather fills apart k inside)
+            ∙ ap
+                (λ it.
+                  cond it (loaded gather core k)
+                    (lane (whole_word gather core gather.to) (lane_bits gather) k))
+                (all_kept k inside) in
+        SavingWp_while can_save (IsPart-self gather fills apart core) saved_core (
+          Wp-writeMask written is_mask (ofFlags 64 []) 0 (toNat-zero 64)
+            λ _ cleared _ _. Represents_of_eq (rw same_word) cleared)
+      where
+        all_kept : (k : ℕ) → k < lane_count gather → contains kept k ≡ is_asked gather core k
+        all_kept k inside =
+            let listed : contains asked_lanes k ≡ is_asked gather core k =
+              rw (contains-filter (is_asked gather core) (range (lane_count gather)) k,
+                  contains-range' 0 (lane_count gather) k)
+                (grind_qf only inside) in
+            by_test (is_asked gather core k)
+              (λ asked.
+                rw asked
+                  (contains_of_mem (are_kept k (mem_of_contains asked_lanes k (listed ∙ asked)))))
+              λ not_asked.
+                by_test (contains kept k)
+                  (λ is_kept. absurd (
+                    cc only (asked_of_kept gather fills apart core are_asked k is_kept, not_asked)))
+                  λ not_kept. rw (not_asked, not_kept)
+
+map-first : {A : Type 0} (f : ℕ → A) (kept : List ℕ)
+    → map (λ (it : ℕ × A). it.0) (map (λ k. (k, f k)) kept) ≡ kept
+map-first _ [] = refl
+map-first f (first ∷ rest) = ap (first ∷◌) (map-first f rest)
+
+-- Every lane is loaded or keeps its old value, and a stop leaves a part.
+mod _ {view : View} {env : Environment} {core : Core view.isa} {pc next : ℕ} {saved regs : Regs}
+    {memory : Contents} (gather : Gather) (fills : lane_bits gather * lane_count gather ≡ 512)
+    {target : VReg} {places : Vsib} {mask : KReg} (is_gather : IsGather gather target places mask)
+    (is_enabled : IsEnabled env.start Encoding.evex) (can_page : CanPage env memory)
+    (at_start : toNat env.start.rip ≡ pc)
+    (can_save : CanBeSaved view env (IsPart gather core) pc memory)
+    (saved_core : Represents view env core pc saved memory)
+    (represents : Represents view env core next regs memory)
+    (can : can_gather gather core ≡ true) where
+  abbrev shape : Shape
+  shape = Shape-whole Encoding.evex Length.v512 gather.lane_size
+
+  same_count : elementCount shape gather.lane_size ≡ lane_count gather
+  unfolding elementCount
+  same_count = ap (512 /◌) grind_qf
+
+  inside : (k : ℕ)
+      → k ∈ filter (is_asked gather core) (range (lane_count gather))
+      → k < lane_count gather × (may_read gather core k ≡ true)
+  inside k member =
+      let listed = mem_of_filter (is_asked gather core) _ member in
+      let asked : is_asked gather core k ≡ true = grind_qf only (contains_of_mem member,
+        contains-filter (is_asked gather core) (range (lane_count gather)) k) in
+      (omega (range'_bounds 0 (lane_count gather) listed),
+        grind_qf only (asked,
+          passes_of_all (λ i. not (is_asked gather core i) || may_read gather core i) listed can))
+
+  Wp-keptBits : {now : Regs} {Then : Post ℕ} (faulted : Bool) (cuts : Choice)
+      → Then 512 now memory
+      → Wp env (keptBits shape gather.lane_size faulted cuts) now memory Then
+  unfolding keptBits Sem.showsIf
+  Wp-keptBits {now} {Then} faulted cuts rest =
+      let used : elementCount shape gather.lane_size * lane_bits gather ≡ 512 =
+        rw same_count (mul_comm (lane_count gather) (lane_bits gather) ∙ fills) in
+      let ends : (clears : Bool)
+          → Wp env
+              (if not faulted || clears
+                then Sem.pure (elementCount shape gather.lane_size * lane_bits gather)
+                else ◌>>=◌ (Sem.shows cuts) λ it. Sem.pure (if it then Shape-bits shape else 512))
+              now memory Then =
+        λ clears.
+          Wp-if _ (λ _. Wp-pure _ (rw used rest))
+            λ _. Wp-bind (Wp-shows cuts λ it. Wp-pure _ (same_either it)) in
+      Wp-bind (Wp-if faulted (λ _. Wp-shows _ ends) λ _. Wp-pure _ (ends false))
+    where
+      same_either : (it : Bool) → Then (if it then Shape-bits shape else 512) now memory
+      same_either true = rest
+      same_either false = rest
+
+  abbrev Failing : Exception → Regs → Contents → Type 0
+  Failing = Fails {next = next} gather fills is_gather.apart is_gather.is_mask at_start can_save
+
+  whole_part : IsPart gather core core
+  whole_part = IsPart-self gather fills is_gather.apart core
+
+  abbrev Ends : Unit {0} → Regs → Regs → Contents → Type 0
+  Ends _ _ last contents =
+      Represents view env (gathered gather core) next last contents
+      ⊎ Stops {next = next} gather fills is_gather.apart is_gather.is_mask at_start can_save last
+          contents
+
+  pub SavingWp-gatherLanes :
+      SavingWp env Failing
+        (gatherLanes shape gather.lane_size target places (LaneMask.opmask mask))
+        saved regs memory Ends
+  unfolding gatherLanes LaneMask-select atomicUnless LaneMask-keepLow
+  SavingWp-gatherLanes = rw same_count (
+      SavingWp_before can_save whole_part saved_core (
+        Wp-bind (
+          Wp-readMask represents is_gather.is_mask (
+            Wp-pure _ λ _ core1. SavingWp_before can_save whole_part core1 (
+              Wp-bind (
+                Wp-shows _ λ _. Wp-pure _ λ _ core2. SavingWp_before can_save whole_part core2 (
+                  loads _ _ λ results tried _ core3. SavingWp_before can_save whole_part core3 (
+                    Wp-completed _ tried λ kept are_asked whole _ core4.
+                      SavingWp_before can_save whole_part core4 (
+                        Wp-keptBits _ _ λ _ core5. SavingWp_before can_save whole_part core5 (
+                          Wp-readVec_512 represents is_enabled is_gather.is_target λ _ core6.
+                            SavingWp_before can_save whole_part core6 (
+                              Wp-writeVec represents is_gather.is_target Encoding.evex _ omega omega
+                                λ after written _ core7. SavingWp_before can_save whole_part core7 (
+                                  Wp-keptBits _ _ λ _ core8.
+                                    SavingWp_before can_save whole_part core8 (
+                                      Wp-pure _ λ _ core9.
+                                        rw (map-first (loaded gather core) kept) (
+                                          finish results tried kept are_asked whole _ core9 written
+                                            _ refl))))))))))))))
+    where
+      lanes : List ℕ
+      lanes = filter (is_asked gather core) (range (lane_count gather))
+
+      loads : (atomicity : Atomicity)
+          → Tries {env = env} {regs = regs} {memory = memory} (loaded gather core) lanes (
+              attemptLoads
+                (λ k.
+                  ◌>>=◌
+                    (elementOffset gather.lane_size places k)
+                    λ offset. locateLane gather.lane_size places.seg offset AccessKind.read)
+                (λ k.
+                  ◌>>=◌
+                    (◌>>=◌
+                      (elementOffset gather.lane_size places k)
+                      λ offset. locateLane gather.lane_size places.seg offset AccessKind.read)
+                    (loadAs atomicity (lane_bits gather)))
+                lanes)
+      loads atomicity =
+          Tries-attemptLoads _ (loaded gather core) lanes
+            (λ k member.
+              let is_in = inside k member in
+              Settles-find represents is_enabled gather is_gather can_page is_in.0 is_in.1)
+            λ k member.
+              let is_in = inside k member in
+              Settles-load represents is_enabled gather is_gather can_page is_in.0 is_in.1 atomicity
+
+      finish : (results : List (ℕ × (Exception ⊎ Bits (lane_bits gather))))
+          → Tried env memory (loaded gather core) lanes results
+          → (kept : List ℕ) → Every kept (◌∈ lanes)
+          → (firstFault results ≡ none → Every lanes (◌∈ kept))
+          → (now : Regs) → Represents view env core pc now memory
+          → {after : Regs}
+          → Represents view env
+              (set_whole core gather.to (
+                toNat (
+                  setLanes
+                    (whole_word gather core gather.to)
+                    (map (λ k. (k, loaded gather core k)) kept))))
+              next after memory
+          → (found : Option Exception) → firstFault results ≡ found
+          → SavingWp env Failing
+              (finishLanes shape (LaneMask.opmask mask) lanes kept (firstFault results))
+              now after memory Ends
+      finish results tried kept are_asked whole now core_now written none no_fault = rw no_fault (
+          SavingWp_weaken
+            (SavingWp-finish gather fills is_gather.apart is_gather.is_mask at_start can_save
+              are_asked (whole no_fault) core_now written)
+            λ _ _ _ _. inl)
+      finish results tried kept are_asked whole now core_now written (some _) fault = rw fault (
+          SavingWp_weaken
+            (SavingWp-finish_fault gather fills is_gather.apart is_gather.is_mask at_start can_save
+              are_asked (IsPaging-firstFault results tried.outcomes fault) core_now written)
+            λ _ _ _ _. inr)
+
+-- ## The row
+
+mod _ {view : View} (gather : Gather) (fills : lane_bits gather * lane_count gather ≡ 512)
+    {target : VReg} {places : Vsib} {mask : KReg}
+    (is_gather : IsGather gather target places mask) where
+  -- An answer means that every lane the mask asks for may be read.
+  answered : {next : ℕ} {core : Core view.isa} {after : State view.isa}
+      → gather_meaning gather next core ≡ some after
+      → (can_gather gather core ≡ true) × (at next (gathered gather core) ≡ after)
+  answered {core} ran =
+      by_test (can_gather gather core) (λ can. (can, same_some (rw can at ran)))
+        λ cannot. absurd (cc only (cannot, ran))
+
+  pub Gather_in_parts : (instruction : Instr)
+      → Instr.exec instruction
+        ≡ gatherLanes
+            (Shape-whole Encoding.evex Length.v512 gather.lane_size)
+            gather.lane_size target places
+            (LaneMask.opmask mask)
+      → ExecutesInParts view Encoding.evex (gather_meaning gather) instruction
+  Gather_in_parts _ runs = record {
+    overwrites = overwrites_nothing {view = view};
+    is_lost = λ _. false;
+    ignores_lost = λ next core. rw (view.forget_none core.flags);
+    MayLeave = IsPart gather;
+    may_stay = IsPart-self gather fills is_gather.apart;
+    to_do = to_do gather;
+    leaves = λ part. part.keeps;
+    same_writes = λ _. refl;
+    never_more = λ {core} {left} part.
+        length-filter-le (is_asked gather left) (is_asked gather core) (range (lane_count gather))
+          λ k _. part.only_asked k;
+    same_end = λ next {core} part ran.
+        let (can, same) = answered ran in
+        rw (can_gather_left gather fills is_gather.apart part can,
+            gathered_left gather fills is_gather.apart part)
+          (ap some same);
+    out =
+        λ env is_enabled core pc next saved regs memory after at_start saved_core represents
+            can_fault _ can_save ran _.
+          let (can, same) = answered ran in
+          rw (runs, ← same)
+            (SavingWp-gatherLanes gather fills is_gather is_enabled
+              (CanFault_of_stores can_fault).can_page at_start can_save saved_core represents can);
+  }

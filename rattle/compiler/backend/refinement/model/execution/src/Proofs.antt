@@ -8,6 +8,7 @@ pub mod User
 pub mod Yields
 pub mod Rules
 pub mod Saving
+pub mod Progress
 pub mod Representation
 pub mod Addresses
 pub mod Places

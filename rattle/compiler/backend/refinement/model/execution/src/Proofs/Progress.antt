@@ -1,0 +1,117 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The rules for an instruction that saves how far it got, and runs again from there.
+
+from Prim.Native.Nat use ℕ
+from RattleLemmas.Processor use Core
+from RattleX86Execution.Environment use Environment, IsPaging, Post, SavingWp, Wp, context_of
+from RattleX86Execution.Proofs.Representation use Represents_is_user
+from RattleX86Execution.Proofs.Rules use
+    Wp-Yields, Wp-bind, Wp-modifyRegs, Wp-shows, Wp-startRegs, Wp-when
+from RattleX86Execution.Proofs.Saving use
+    SavingWp-bind, SavingWp_of_Wp_keeping, SavingWp_of_same_tree
+from RattleX86Execution.Proofs.Yields use Yields-regs, bind_of_Yields
+from RattleX86Execution.Representation use CanBeSaved, IsLeft, Represents, View
+from RattleX86Execution.User use Yields, fixed_part
+from X86.Base.Address use Contents
+from X86.Base.Bits use Bits, toNat
+use X86.Machine.Prog
+from X86.Machine.Request use Req
+from X86.Sem.Progress use
+    commitProgress, restart, setResumeFlag, suspendInstruction, unfinishedShadow
+from X86.Sem.Registers use setSystemFlags
+use X86.Sem.Sem
+from X86.Sem.Sem use Sem, ◌>>=◌
+from X86.State.Interrupt use Exception
+from X86.State.Regs use InterruptShadow, Regs
+from std.Bool use Bool, true
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+-- These registers, but at this instruction, and with this resume flag.
+abbrev pub restarted : Regs → Bits 64 → Bool → Regs
+restarted regs address rf = record regs {
+  rip = address;
+  interruptShadow = InterruptShadow.none;
+  systemFlags.rf = rf;
+}
+
+mod _ {view : View} {env : Environment} {left : Core view.isa} {next : ℕ} {regs : Regs}
+    {memory : Contents} (represents : Represents view env left next regs memory) where
+  Represents-restarted : (address : Bits 64) (rf : Bool)
+      → Represents view env left (toNat address) (restarted regs address rf) memory
+  unfolding fixed_part
+  Represents-restarted address rf =
+      let same : fixed_part (restarted regs address rf) ≡ fixed_part regs =
+        rw⁻¹ (Represents_is_user represents).no_interrupt_shadow refl in
+      let arrives : toNat address ≡ toNat address = refl in
+      assumption (same ∙ represents.same_fixed)
+
+  Yields-unfinishedShadow :
+      {now : Regs} → Yields (context_of env) now unfinishedShadow InterruptShadow.none
+  unfolding unfinishedShadow Sem.◌>>=◌ Prog.bind Sem.startRegs Sem.pure
+  Yields-unfinishedShadow = record { out = rw env.is_user.no_interrupt_shadow refl }
+
+  pub SavingWp-commitProgress :
+      {pc : ℕ} {Faults : Exception → Regs → Contents → Type 0} {saved : Regs}
+      {Then : Unit → Regs → Regs → Contents → Type 0}
+      → toNat saved.rip ≡ pc
+      → ((now : Regs) → Represents view env left pc now memory → env.space.MayBeSaved now)
+      → ((now : Regs) → Represents view env left pc now memory → Then tt now regs memory)
+      → SavingWp env Faults commitProgress saved regs memory Then
+  unfolding commitProgress Sem.ask Sem.lift Prog.bind Prog.request
+  SavingWp-commitProgress {saved} at_pc may_save rest =
+      let now = restarted regs saved.rip saved.systemFlags.rf in
+      let progress : Represents view env left _ now memory =
+        rw at_pc at (Represents-restarted saved.rip saved.systemFlags.rf) in
+      let save : Req = Req.persist λ last. restarted regs last.rip last.systemFlags.rf in
+      SavingWp_of_same_tree {other = Sem.ask save}
+        (bind_of_Yields Yields-regs _ ∙ bind_of_Yields Yields-unfinishedShadow _)
+        (record { out = (may_save now progress, λ _ _. rest now progress) })
+
+  Wp-restart : {pc : ℕ} {Then : Post Unit} (rf : Bool)
+      → toNat env.start.rip ≡ pc
+      → ((now : Regs) → Represents view env left pc now memory → Then tt now memory)
+      → Wp env restart (record regs { systemFlags.rf = rf }) memory Then
+  unfolding restart
+  Wp-restart rf at_pc rest = Wp-bind (Wp-startRegs (Wp-bind (
+        Wp-Yields Yields-unfinishedShadow
+          (Wp-modifyRegs _ (rest _ (rw at_pc at (Represents-restarted env.start.rip rf)))))))
+
+  pub Wp-suspendInstruction : {pc : ℕ} {Then : Post Unit}
+      → toNat env.start.rip ≡ pc
+      → ((now : Regs) → Represents view env left pc now memory → Then tt now memory)
+      → Wp env suspendInstruction regs memory Then
+  unfolding suspendInstruction setResumeFlag setSystemFlags
+  Wp-suspendInstruction at_pc rest = Wp-bind (Wp-startRegs (Wp-bind (
+        Wp-shows _ λ _. Wp-bind (
+          Wp-when _ (λ _. Wp-modifyRegs _ (Wp-restart true at_pc rest))
+            λ _. Wp-restart regs.systemFlags.rf at_pc rest))))
+
+-- Until it saves its own progress, only harmless changes come to the saved registers.
+mod _ {view : View} {env : Environment} {MayLeave : Core view.isa → Type 0} {core : Core view.isa}
+    {pc : ℕ} {saved regs : Regs} {memory : Contents}
+    (can_save : CanBeSaved view env MayLeave pc memory) (may_leave : MayLeave core)
+    (represents : Represents view env core pc saved memory) where
+  abbrev Faults : Exception → Regs → Contents → Type 0
+  Faults fault last contents = IsPaging env contents fault × IsLeft view env MayLeave pc last memory
+
+  pub SavingWp_while : {A : Type 0} {action : Sem A} {Then : A → Regs → Regs → Contents → Type 0}
+      → Wp env action regs memory (λ result after last.
+        (left : Regs) → Represents view env core pc left memory → Then result left after last)
+      → SavingWp env Faults action saved regs memory Then
+  SavingWp_while =
+      SavingWp_of_Wp_keeping (λ left. Represents view env core pc left memory)
+        (λ change left is_harmless now.
+          let kept = can_save.keeps change core left is_harmless may_leave now in
+          (can_save.may_save core (change left) may_leave kept, kept))
+        represents λ _ _ left is_paging now. (is_paging, (core, may_leave, now))
+
+  pub SavingWp_before :
+      {A B : Type 0} {first : Sem A} {second : A → Sem B}
+      {Then : B → Regs → Regs → Contents → Type 0}
+      → Wp env first regs memory (λ result after last. (left : Regs)
+          → Represents view env core pc left memory
+          → SavingWp env Faults (second result) left after last Then)
+      → SavingWp env Faults (◌>>=◌ first second) saved regs memory Then
+  SavingWp_before holds = SavingWp-bind (SavingWp_while holds)
