@@ -143,6 +143,7 @@ mod _ {perm : ℕ → Permission} {next : ℕ} {result : Option Backend.State} {
               → allowed can_read perm (bytes size) (address k) ≡ true)
           → Matches perm next result (rest lanes) memory)
       → Matches perm next result (load_lanes size asked address old count rest) memory
+  unfolding load_lanes
   loads zero rest holds = holds old (λ _. grind_qf) λ k never. absurd (omega only never)
   loads (suc count) rest holds =
       loads count _ λ lanes same may.

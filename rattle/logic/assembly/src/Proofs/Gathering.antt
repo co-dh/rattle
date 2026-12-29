@@ -20,9 +20,9 @@ bytes-self size16 = refl
 bytes-self size32 = refl
 bytes-self size64 = refl
 
-mod _ {areas : List Area} {size : Size} {asked : ℕ → Bool} {address old : ℕ → ℕ} {c : Contents}
+mod _ {size : Size} {asked : ℕ → Bool} {address old : ℕ → ℕ} {c : Contents}
     {Then : Registers → Contents → Type 0}
-    (area : ℕ) (index : ℕ → ℕ) (same : (area_at areas area).size ≡ size) where
+    (areas : List Area) (area : ℕ) (index : ℕ → ℕ) (same : (area_at areas area).size ≡ size) where
   abbrev IsPlaced : ℕ → Type 0
   IsPlaced k =
       (address k ≡ address_of (area_at areas area) (index k)) × index k < (area_at areas area).count
@@ -31,11 +31,12 @@ mod _ {areas : List Area} {size : Size} {asked : ℕ → Bool} {address old : �
   AreGathered count lanes =
       (k : ℕ) → lanes k ≡ cond (ltb k count && asked k) (c area (index k)) (old k)
 
-  -- As `within` for one load: the area, and the element that each lane starts at.
+  -- As `within` for one load: the areas, which one, and the element that each lane starts at.
   pub gathered : (count : ℕ) (rest : (ℕ → ℕ) → Step)
       → ((k : ℕ) → k < count → asked k ≡ true → IsPlaced k)
       → ((lanes : ℕ → ℕ) → AreGathered count lanes → Needs areas (rest lanes) c Then)
       → Needs areas (load_lanes size asked address old count rest) c Then
+  unfolding load_lanes
   gathered zero _ _ met = met old (λ _. grind_qf)
   gathered (suc count) rest are_at met =
       gathered count _ (λ k is_in. are_at k omega) λ lanes are_lanes.

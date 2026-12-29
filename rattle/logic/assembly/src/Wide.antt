@@ -61,8 +61,8 @@ selected size (suc count) first mask vector =
     let rest = selected size count (suc first) mask vector in
     cond (has_bit mask first) (lane size first vector + 2 ^ bits size * rest) rest
 
--- Lanes from memory where `is_asked`, and otherwise the old ones.
-abbrev pub load_lanes :
+-- Lanes from memory where `is_asked`, and otherwise the old ones. `Proofs/Gathering` states what it needs.
+unfoldable pub load_lanes :
     Size → (is_asked : ℕ → Bool) (address old : ℕ → ℕ) (count : ℕ) → ((ℕ → ℕ) → Step) → Step
 load_lanes _ _ _ old zero rest = rest old
 load_lanes size is_asked address old (suc count) rest =
