@@ -15,6 +15,7 @@ use crate::instances::Added;
 use crate::layers::Place;
 use crate::link::items::pick_name;
 use crate::link::routines::STAND_INS;
+use crate::verdict::{calls, main_trust};
 use antt::{Fields, Location, Module, Term};
 use base::ItemPath;
 use goals::{Library, instances, linking};
@@ -79,15 +80,39 @@ pub fn program_path() -> ItemPath
 
 /// What a program is linked for.
 #[derive(Clone, Copy)]
-pub struct Host {
+pub struct Host<'a> {
     pub limits: CompilationConfig,
     /// If so, `program` gets `routines` later, and their stand-ins have a crate.
     pub has_routines: bool,
     /// If so, the imports' stand-ins have that crate, and the proof stands under `foreign` and `axioms`.
     pub has_imports: bool,
+    /// Whether `main` has a `requires trust`.
+    pub trusts: bool,
+    pub main_crate: &'a str,
 }
 
-impl Host {
+impl Host<'_> {
+    /// This item of `RattleLinuxHost`, for the program's trust and limits.
+    #[never_panics]
+    pub fn cite(&self, module: &str, plain: &str, trusting: &str) -> Term {
+        let item = if self.trusts {
+            cite("RattleLinuxHost", module, trusting).apply(main_trust(self.main_crate))
+        } else {
+            cite("RattleLinuxHost", module, plain)
+        };
+        item.apply(quote_limits(self.limits))
+    }
+
+    #[never_panics]
+    pub fn itself(&self) -> Term {
+        self.cite("Host", "linux_host", "linux_host_trusting")
+    }
+
+    #[never_panics]
+    fn known(&self) -> Term {
+        self.cite("Proofs", "known_linux", "known_linux_trusting")
+    }
+
     #[total]
     fn has_stand_ins(&self) -> bool {
         self.has_routines || self.has_imports
@@ -101,7 +126,7 @@ pub fn is_verified(
     program: &mut Module,
     theorems: &[&Theorem],
     main_crate: &str,
-    host: &Host,
+    host: &Host<'_>,
 ) -> Term {
     // The link looks up each system call that a crate makes.
     program.unfold(ItemPath::root("RattleLinux").child("Proofs"), "call_table");
@@ -140,8 +165,8 @@ fn from_headers(lemma: &str, crates: &[Place<'_>], limits: CompilationConfig) ->
 }
 
 #[never_panics]
-fn loads(crates: &[Place<'_>], host: &Host) -> Term {
-    let calls = || cite("RattleLinux", "SystemCalls", "linux_calls");
+fn loads(crates: &[Place<'_>], host: &Host<'_>) -> Term {
+    let calls = || calls(host.trusts, host.main_crate);
     let loads = from_headers("program_loads", crates, host.limits)
         .apply(calls())
         .apply(linking("refl"));
@@ -171,7 +196,7 @@ fn stand_ins() -> Term {
 }
 
 #[never_panics]
-fn linked_code(host: &Host) -> Term {
+fn linked_code(host: &Host<'_>) -> Term {
     let crates = if host.has_stand_ins() {
         "linked_crates"
     } else {
@@ -203,9 +228,8 @@ fn own(name: &str) -> Term {
 }
 
 #[never_panics]
-fn on_linux(definition: Term, host: &Host) -> Term {
-    let limits = host.limits;
-    let mut known = cite("RattleLinuxHost", "Proofs", "known_linux").apply(quote_limits(limits));
+fn on_linux(definition: Term, host: &Host<'_>) -> Term {
+    let mut known = host.known();
     if host.has_routines {
         let knowing = cite("RattleSwapping", "Linking", "knowing_routines");
         known = apply_all(knowing, vec![own("routines"), known, linking("refl")]);
@@ -217,7 +241,7 @@ fn on_linux(definition: Term, host: &Host) -> Term {
         );
     }
     definition
-        .apply(cite("RattleLinuxHost", "Host", "linux_host").apply(quote_limits(limits)))
+        .apply(host.itself())
         .apply(known)
 }
 
@@ -315,7 +339,7 @@ fn is_correct(
     program: &mut Module,
     theorems: &[&Theorem],
     main_crate: &str,
-    host: &Host,
+    host: &Host<'_>,
     loads: Term,
 ) -> Term {
     let mut linked = Vec::new();
@@ -365,7 +389,7 @@ fn is_correct(
             .apply(Term::Innermost(1))
             .apply(Term::Innermost(0));
         let correct = apply_all(
-            correct_assuming(&linked, main_crate, host.limits),
+            correct_assuming(&linked, main_crate, host),
             arguments,
         );
         return correct.apply(Term::Innermost(1)).apply(kept);
@@ -459,7 +483,7 @@ fn with_instances(
 
 /// Applies one of Linux's definitions to the crates and to `main`'s claim.
 #[never_panics]
-fn of_program(name: &str, linked: &[&Theorem], main_crate: &str, host: &Host) -> Term {
+fn of_program(name: &str, linked: &[&Theorem], main_crate: &str, host: &Host<'_>) -> Term {
     let claim = Term::global(
         &statements::Library::Contracts.path(main_crate),
         "main-claim",
@@ -474,13 +498,13 @@ fn of_program(name: &str, linked: &[&Theorem], main_crate: &str, host: &Host) ->
 }
 
 #[never_panics]
-fn correct_assuming(linked: &[&Theorem], main_crate: &str, limits: CompilationConfig) -> Term {
+fn correct_assuming(linked: &[&Theorem], main_crate: &str, host: &Host<'_>) -> Term {
     let module = ItemPath::root("RattleForeign")
         .child("Linking")
         .child("Program");
     Term::global(&module, "correct_assuming")
-        .apply(cite("RattleLinuxHost", "Host", "linux_host").apply(quote_limits(limits)))
-        .apply(cite("RattleLinuxHost", "Proofs", "known_linux").apply(quote_limits(limits)))
+        .apply(host.itself())
+        .apply(host.known())
         .apply(own("assumed"))
         .apply(staged_crates(linked))
         .apply(Term::global(

@@ -178,6 +178,7 @@ pub fn stand_in_theorem(mir: Unit, named: Vec<ItemId>) -> Theorem {
         typing: IdVec::new(),
         typed_with: None,
         type_depth: 0,
+        trust: None,
         leveled: Leveled::none(),
         used: IdVec::new(),
         items: IdVec::new(),

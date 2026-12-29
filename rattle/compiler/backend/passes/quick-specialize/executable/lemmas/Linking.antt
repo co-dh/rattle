@@ -28,9 +28,11 @@ pub fast_build :
     → Loading.IsStaticPie bytes
     → Loading.WhenLoaded bytes (HasProgram (as_linked objects))
     → IsCompiledBeside foreign limits config old main bytes
-fast_build foreign limits config old main objects bytes it can_link is_static loads =
-    declaring_build foreign limits config old it.new it.declared main it.keeps bytes it.specializes
-      it.are_instances it.keeps_declared
+fast_build foreign limits config old main objects bytes it can_link is_static loads trust =
+    let it = it trust in
+    declaring_build trust foreign limits config old it.new it.declared main it.keeps bytes
+      it.specializes it.are_instances it.keeps_declared
       λ closed.
-        let (holds, has_declared) = it.hold closed in
-        rw (← has_declared) (objects_run_with_copies _ objects bytes holds can_link is_static loads)
+        let (holds, has_declared, same_trust) = it.hold closed in
+        rw (has_declared, same_trust) at
+          (objects_run_with_copies _ objects bytes holds can_link is_static loads)

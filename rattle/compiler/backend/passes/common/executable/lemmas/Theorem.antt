@@ -5,14 +5,13 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.codegen.specs.Closed use IsClosed
-from Rattle.codegen.specs.Lemmas.Closed use correct_is_closed
+from Rattle.codegen.specs.Lemmas.AnyClaim use is_built
 from Rattle.codegen.specs.Program use IsBuiltFrom, program_of
 from Rattle.inlined.specs.Lemmas.Closed use stays_closed
 from Rattle.inlined.specs.Lemmas.Hosts use still_hosts
 from Rattle.inlined.specs.Optimized use AreOptimized
 from Rattle.link.specs.Loading use file_of
 from Rattle.linux.specs.Executable use IsCompiledFrom, IsExecutableOf
-from Rattle.linux.specs.Lemmas.Claim use executable_meets_claim
 from Rattle.linux.specs.Lemmas.Instances use runs_as_old
 from Rattle.linux.specs.Settings use config_at
 from RattleBehavior.Behavior use Allows, Behavior, HangingCalls, IsSafe, Source
@@ -24,7 +23,7 @@ from RattleGuarantees.Guarantee use main_call
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use Function, Ty, u8
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Inlined use with_functions
 from RattleMirOptimizer.Proofs.BlockIds.Linux use linux_ignores_ids
 from RattleMirOptimizer.Proofs.Lists use in_either, in_left, in_right
@@ -44,32 +43,32 @@ Explains old new =
           → Allows new may_hang behavior
           → Allows old may_hang behavior)
 
-mod _ (limits : CompilationConfig) (config : RuntimeConfig) (old new : List CrateCode) (main : ℕ)
-    (bytes : List ℕ)
-    (same_rest : program_of limits new
-      ≡ with_functions (program_of limits old) (program_of limits new).functions)
+mod _ (trust : Trust) (limits : CompilationConfig) (config : RuntimeConfig)
+    (old new : List CrateCode) (main : ℕ) (bytes : List ℕ)
+    (same_rest : program_of trust limits new
+      ≡ with_functions (program_of trust limits old) (program_of trust limits new).functions)
     (has_signature : (f : Function)
-      → (program_of limits old).functions main ≡ some f
+      → (program_of trust limits old).functions main ≡ some f
       → (f.generics.parameter_count ≡ 0) × (f.parameters ≡ []) × (f.result ≡ Ty.int u8))
     (built : IsBuiltFrom limits config new main bytes) where
   abbrev changed : Program
-  changed = with_functions (program_of limits old) (program_of limits new).functions
+  changed = with_functions (program_of trust limits old) (program_of trust limits new).functions
 
   abbrev under : Program → Source
   under program = source_of program (main_call main) config
 
-  mod _ (still_closed : IsClosed (program_of limits old) → IsClosed changed)
+  mod _ (still_closed : IsClosed (program_of trust limits old) → IsClosed changed)
       (explains : (sizes : RuntimeConfig)
         → Explains
-            (source_of (program_of limits old) (main_call main) sizes)
+            (source_of (program_of trust limits old) (main_call main) sizes)
             (source_of changed (main_call main) sizes))
       (needs : (sizes : RuntimeConfig)
         → NeedsNoMore
             (source_of changed (main_call main) sizes)
-            (source_of (program_of limits old) (main_call main) sizes)) where
+            (source_of (program_of trust limits old) (main_call main) sizes)) where
     is_executable_too :
-        IsExecutableOf (under changed) (file_of bytes)
-        → IsExecutableOf (under (program_of limits old)) (file_of bytes)
+        IsExecutableOf trust (under changed) (file_of bytes)
+        → IsExecutableOf trust (under (program_of trust limits old)) (file_of bytes)
     is_executable_too given = record {
       loads = given.loads;
       no_writable_code = given.no_writable_code;
@@ -84,22 +83,15 @@ mod _ (limits : CompilationConfig) (config : RuntimeConfig) (old new : List Crat
     }
 
     is_compiled_too :
-        IsClosed (program_of limits old)
-        → IsCompiledFrom config (program_of limits old) main (file_of bytes)
+        IsClosed (program_of trust limits old)
+        → IsCompiledFrom trust config (program_of trust limits old) main (file_of bytes)
     is_compiled_too closed = record {
       is_for_linux = (refl, refl);
       has_signature = has_signature;
       is_executable = is_executable_too (
-          subst (λ (p : Program). IsExecutableOf (under p) (file_of bytes)) same_rest
-            (built.is_compiled
+          subst (λ (p : Program). IsExecutableOf trust (under p) (file_of bytes)) same_rest
+            (built.is_compiled trust
               (subst IsClosed (sym same_rest) (still_closed closed))).is_executable);
-    }
-
-    is_built_too : IsBuiltFrom limits config old main bytes
-    is_built_too = record {
-      meets = λ _ verified. executable_meets_claim verified (file_of bytes) (
-          is_compiled_too (correct_is_closed limits linux_calls old verified.typed verified.loads));
-      is_compiled = is_compiled_too;
     }
 
 pub optimized_build :
@@ -108,8 +100,9 @@ pub optimized_build :
     → AreOptimized limits old new main
     → IsBuiltFrom limits config new main bytes
     → IsBuiltFrom limits config old main bytes
-optimized_build limits config old new main bytes it built =
-    is_built_too limits config old new main bytes it.same_rest it.has_signature built
+optimized_build limits config old new main bytes it built = is_built λ trust.
+    let it = it trust in
+    is_compiled_too trust limits config old new main bytes it.same_rest it.has_signature built
       (stays_closed (it.passes.changed ++ it.passes.shared)
         (λ id. elim (it.passes.others id) [
           | inl p ↦ inl (in_left id it.passes.changed it.passes.shared p)
@@ -122,8 +115,10 @@ optimized_build limits config old new main bytes it built =
         ])
         λ id f listed. it.names id f (in_either id it.passes.changed it.passes.shared listed))
       (λ sizes.
-        optimizing_composes sizes (program_of limits old) (program_of limits new).functions
-          (main_call main) it.passes (λ _. refl) linux_ignores_ids)
+        optimizing_composes sizes (program_of trust limits old)
+          (program_of trust limits new).functions (main_call main) it.passes (λ _. refl)
+          (linux_ignores_ids trust))
       λ sizes.
-        optimizing_needs_no_more sizes (program_of limits old) (program_of limits new).functions
-          (main_call main) it.passes (λ _. refl) linux_ignores_ids
+        optimizing_needs_no_more sizes (program_of trust limits old)
+          (program_of trust limits new).functions (main_call main) it.passes (λ _. refl)
+          (linux_ignores_ids trust)

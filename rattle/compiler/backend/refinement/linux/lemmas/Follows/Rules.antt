@@ -41,7 +41,7 @@ from std.Bool use Bool, cond, false, false≢true, true, true≢false, ◌&&◌
 from std.List use List, [], foldl, foldl-append, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some
-from std.Path use fun_ext, ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub assigned_own : {A : Type 0} (table : ℕ → A) (id : ℕ) (new : A) → assigned table id new id ≡ new
 assigned_own _ _ _ = grind_qf
@@ -82,7 +82,8 @@ pub trace_snoc : {shown : Shown} (events : List LinuxEvent) (event : LinuxEvent)
 trace_snoc events event same =
     ap (λ it. show_event it event) same ∙ sym (foldl-append show_event _ events [ event ])
 
-pub memory_unchanged : {seats : ℕ → Option ThreadId} (pages : Pages) (memory : Buffered) (stable : ThreadId → ℕ → Bool)
+pub memory_unchanged :
+    {seats : ℕ → Option ThreadId} (pages : Pages) (memory : Buffered) (stable : ThreadId → ℕ → Bool)
     → KeepsMemory seats pages pages memory memory stable stable
 memory_unchanged _ _ _ = record {
   same_frames = λ _ _ _. refl;
@@ -544,7 +545,7 @@ mod _ {setup : Setup} {slot : ℕ} {Fails : ℕ → Stay setup → Type 0} {stay
           × (is_over now.kernel ≡ true → Then slot stay now now.kernel now.events (Returns none))
           × ((found : Request-Reply asked)
               → fits found ≡ true
-              → WasGiven now.world asked found
+              → WasGiven now slot asked found
               → Then slot stay now now.kernel
                   (now.events ++ [ Interface.reply slot asked found ])
                   (Returns (some found))))

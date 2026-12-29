@@ -19,6 +19,7 @@ use Rattle.x86_processor.specs.Instruction as Processor
 use RattleBehavior.Behavior
 from RattleLanguage.Syntax use FunctionId, StaticId
 from RattleLanguage.Value use Callee
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMini.Item use Places, descriptor_item, function_item
 from RattleMini.Symbols use symbol_for
 from RattleMiniProof.Data.Given use IsGiven
@@ -64,7 +65,7 @@ mod _ (source : Behavior.Source) (host : Processor.Host) (mapped : Mapped) {plac
           (x86_chip host)
           interface
           (linked_of mapped)
-          (build_with source host mapped space interface)
+          (build_with source host mapped space interface trusts_nothing)
   has_descriptors by_words space _ _ bytes origin callee _ _ has_image (address, is_at, is_origin) =
       let (code, (offset, found, is_code), has_word) =
         (has_tables mapped given space (symbol_in interface)).descriptor callee address is_at in

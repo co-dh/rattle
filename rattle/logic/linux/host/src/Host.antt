@@ -7,8 +7,15 @@ mod Host {𝓁} where
 from RattleDescriptions.Use {𝓁} use Host
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Target use x86_64
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use Trust, linux_calls_trusting, trusts_nothing
 from std.Bool use true
 
+abbrev pub linux_host_trusting : Trust → CompilationConfig → Host
+linux_host_trusting trust limits = record {
+  target = x86_64;
+  limits = limits;
+  system_calls = linux_calls_trusting trust;
+}
+
 abbrev pub linux_host : CompilationConfig → Host
-linux_host limits = record { target = x86_64; limits = limits; system_calls = linux_calls }
+linux_host = linux_host_trusting trusts_nothing

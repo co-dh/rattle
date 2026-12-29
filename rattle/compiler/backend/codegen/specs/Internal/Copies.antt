@@ -46,6 +46,7 @@ from RattleInstances.Proofs.Calls.Trees use Foreign
 from RattleLanguage.Limits use CompilationConfig
 use RattleLanguage.Syntax as Mir
 from RattleLanguage.Value use Callee
+from RattleLinux.SystemCalls use Trust
 from RattleTables.Table use IsIn
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true
@@ -66,19 +67,28 @@ abbrev pub with_foreign : Program → Foreign → Program
 with_foreign program foreign = record program { foreign = foreign }
 
 -- An optimizer has to show that each copy stands for what its description calls.
-pub record IsBuiltBeside (foreign : Foreign) (limits : CompilationConfig) (config : RuntimeConfig)
-    (crates : List Crate) (copies : List (Named Function)) (main : ℕ) (bytes : List ℕ)
-    : Type 1 where
+pub record IsBuiltTrusting (trust : Trust) (foreign : Foreign) (limits : CompilationConfig)
+    (config : RuntimeConfig) (crates : List Crate) (copies : List (Named Function)) (main : ℕ)
+    (bytes : List ℕ) : Type 1 where
   pub instances : Instances
   pub are_listed : AreListed copies instances
   pub if_closed :
-      let program = with_foreign (program_of limits (map code_of crates)) foreign in
+      let program = with_foreign (program_of trust limits (map code_of crates)) foreign in
       IsClosed program
-      → Backend.IsExecutableOf
+      → Backend.IsExecutableOf trust
           (declaring
             (record { program = program; main = main_call main; config = config })
             instances)
           (file_of bytes)
+
+abbrev pub IsBuiltBeside :
+    Foreign
+    → CompilationConfig
+    → RuntimeConfig
+    → List Crate
+    → (copies : List (Named Function)) (main : ℕ) (bytes : List ℕ) → Type 1
+IsBuiltBeside foreign limits config crates copies main bytes =
+    (trust : Trust) → IsBuiltTrusting trust foreign limits config crates copies main bytes
 
 abbrev pub IsBuiltWith :
     CompilationConfig

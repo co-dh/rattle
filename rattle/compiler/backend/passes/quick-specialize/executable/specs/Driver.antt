@@ -14,6 +14,7 @@ from RattleGuarantees.Crates use CrateCode
 from RattleInstances.Program use Instances
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use FunctionId
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Foreign use Foreign
 from RattleMirOptimizer.Inlined use Functions, with_functions
 from RattleSpecializer.Specialized use DeclaresAmong
@@ -22,16 +23,28 @@ from std.List use List
 from std.Path use ◌≡◌
 
 -- Whatever was specialized, on any number of threads and in any number of crates.
-pub record AreBuiltFast (foreign : Foreign) (limits : CompilationConfig) (config : RuntimeConfig)
-    (old : List CrateCode) (main : FunctionId) (objects : List Object) : Type 1 where
+pub record AreBuiltFastTrusting (trust : Trust) (foreign : Foreign) (limits : CompilationConfig)
+    (config : RuntimeConfig) (old : List CrateCode) (main : FunctionId) (objects : List Object)
+    : Type 1 where
   pub new : Functions
-  pub specializes : Specializes (program_beside foreign limits old) new main
+  pub specializes : Specializes (program_beside trust foreign limits old) new main
   pub declared : Instances  -- the copies that tables may lead to
   pub are_instances : DeclaresAmong specializes.functions.instances declared
   pub keeps : ℕ → Bool
-  pub keeps_declared : KeepsDeclared (program_beside foreign limits old) new declared main keeps
+  pub keeps_declared :
+      KeepsDeclared (program_beside trust foreign limits old) new declared main keeps
   pub hold :
-      let linked = with_functions (program_beside foreign limits old) (only_kept keeps new) in
-      IsClosed (program_beside foreign limits old)
+      let linked = with_functions (program_beside trust foreign limits old) (only_kept keeps new) in
+      IsClosed (program_beside trust foreign limits old)
       → (it : HoldsProgram (running config linked main) objects) × (it.choices.tables.copies
           ≡ declared)
+        × (it.fits.trust ≡ trust)
+
+abbrev pub AreBuiltFast :
+    Foreign
+    → CompilationConfig
+    → RuntimeConfig
+    → List CrateCode
+    → (main : FunctionId) (objects : List Object) → Type 1
+AreBuiltFast foreign limits config old main objects =
+    (trust : Trust) → AreBuiltFastTrusting trust foreign limits config old main objects

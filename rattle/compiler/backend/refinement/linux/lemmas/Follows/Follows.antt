@@ -123,7 +123,9 @@ IsPending task is_over (Request.syscall call args _) _ =
 IsPending _ _ Request.threadId admit =
     (kernel : State) → admit (OrError.error EAGAIN) kernel ≡ some kernel
 IsPending _ _ (Request.readMapping _ _ size) admit =
-    (kernel : State) → admit (replicate size (0 # 8)) kernel ≡ some kernel
+    (kernel : State) (bytes : List Byte)
+    → List.length bytes ≡ size
+    → admit bytes kernel ≡ some kernel
 IsPending _ _ _ _ = Unit
 
 -- The thread stores to pages that Linux has given it, but not yet the process.
@@ -162,9 +164,11 @@ pub record FillsPages {setup : Setup} (stay : Stay setup) (address : U64) (bytes
   })
 
 -- What holds of a reply, once the world has given it.
-abbrev pub WasGiven : Subscription → (asked : Request) → Request-Reply asked → Type 0
-WasGiven world Request.threadId (OrError.ok _) = may_spawn world ≡ true
-WasGiven _ asked found = MayReply asked found
+abbrev pub WasGiven :
+    {setup : Setup} → Scene setup → (slot : ℕ) (asked : Request) → Request-Reply asked → Type 0
+WasGiven now _ Request.threadId (OrError.ok _) = may_spawn now.world ≡ true
+WasGiven {setup} now slot asked found =
+    MayReply setup.subscription.trust (now.reserved.opened slot) asked found
 
 abbrev pub newborn : {setup : Setup} → ThreadId → UserRegs → Local setup
 newborn id registers = record {
@@ -386,7 +390,7 @@ mod _ {setup : Setup} (slot : ℕ) where
         × (is_over now.kernel ≡ true → Then stay now now.kernel now.events (Next none))
         × ((found : Request-Reply it) (after : State)
             → admit found now.kernel ≡ some after
-            → WasGiven now.world it found
+            → WasGiven now slot it found
             → Then stay now after (now.events ++ [ Interface.reply slot it found ])
                 (Next (some found)))
   Asks _ _ _ = ⊥

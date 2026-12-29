@@ -9,6 +9,7 @@ use limits::Limit;
 pub enum Error {
     ClauseInConstant,
     ClauseOnMain,
+    TrustNotOnMain,
     SignatureOfMain,
     AssumedInBody,
     ForeignSyncWithoutSend,
@@ -116,7 +117,9 @@ impl Error {
             Error::ClauseInConstant =>
                 "this closure is never called, so nothing would check its clauses",
             Error::ClauseOnMain =>
-                "`main` may have only `ensures` and `always` clauses, or a `spec`",
+                "`main` may have only `ensures` and `always` clauses, or a `spec`, and a `requires trust`",
+            Error::TrustNotOnMain =>
+                "only a `main` can say `requires trust`, since the verdict names one trust for the whole program",
             Error::AsmNotTotal =>
                 "an `asm fn` has to be `#[total]`, since its machine code always returns",
             Error::ForeignRows =>

@@ -9,6 +9,7 @@ from Rattle.linux_tests.specs.Lemmas.WrongFiles use
     WhenLoaded, compiled, is_reached, runs_as, when_loaded
 from RattleBehaviorTests.OneCall use HarmlessCall
 from RattleLanguage.Options use all, is_some
+from RattleLinux.SystemCalls use trusts_nothing
 from X86.Base.Bits use toNat
 from X86.Init use ◌==◌
 from X86.Machine.Prog use Prog
@@ -116,15 +117,17 @@ has_no_rights _ _ _ never _ = false≢true never
 
 stopping_is_wrong : (call : HarmlessCall) (file : File)
     → WhenLoaded (loaded file) Stops
-    → ¬ IsExecutableOf (compiled call) file
+    → ¬ IsExecutableOf trusts_nothing (compiled call) file
 stopping_is_wrong call file stops claim =
     let (first, found, has_stopped) = when_loaded (loaded file) Stops stops in
     let time = steps_to_stop first 40 in
     has_no_rights (after_steps first time) _ refl has_stopped
       ((runs_as call file first found claim).has_rights _ (is_reached call first time))
 
-storing_is_wrong : (call : HarmlessCall) → ¬ IsExecutableOf (compiled call) stores_to_nothing
+storing_is_wrong :
+    (call : HarmlessCall) → ¬ IsExecutableOf trusts_nothing (compiled call) stores_to_nothing
 storing_is_wrong call = stopping_is_wrong call stores_to_nothing store_stops
 
-growing_is_wrong : (call : HarmlessCall) → ¬ IsExecutableOf (compiled call) grows_its_stack
+growing_is_wrong :
+    (call : HarmlessCall) → ¬ IsExecutableOf trusts_nothing (compiled call) grows_its_stack
 growing_is_wrong call = stopping_is_wrong call grows_its_stack push_stops

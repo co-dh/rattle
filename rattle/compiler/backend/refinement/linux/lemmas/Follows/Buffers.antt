@@ -57,7 +57,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub IsExpected : {setup : Setup} → Scene setup → Option LinuxEvent → Type 0
 IsExpected now (some (Interface.notice _ (Notice.sigprocmask _ _))) = HasHeardBlock now
-IsExpected now (some (Interface.reply _ asked found)) = WasGiven now.world asked found
+IsExpected now (some (Interface.reply slot asked found)) = WasGiven now slot asked found
 IsExpected _ _ = Unit
 
 pub between_is_awake :

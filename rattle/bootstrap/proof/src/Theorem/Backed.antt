@@ -46,6 +46,7 @@ from RattleLanguage.Types use scalar
 from RattleLanguage.Value use Callee
 from RattleLemmas.Quantifiers use All
 from RattleLemmas.Text use codes
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMini.Code use is_valid
 from RattleMini.Control use compiled, function_code
 from RattleMini.Data use local_contents
@@ -298,7 +299,7 @@ mod _ (source : Source) (ids : List StaticId) (hints : Hints)
         chip = x86_chip chip;
         follows = follows;
         places = places hints;
-        setting = setting_of (build_with run chip mapped space interface) region;
+        setting = setting_of (build_with run chip mapped space interface trusts_nothing) region;
         has_code = image_has_code mapped space (symbol_in interface);
         is_for_x86 = is_given.is_for_x86;
         is_not_null = omega only mapped.program.has_bounds.is_above_null;
@@ -369,7 +370,7 @@ mod _ (source : Source) (ids : List StaticId) (hints : Hints)
 
       backed : (entry : Symbol)
           → symbol_for (places hints) (function_item (main_callee source)) ≡ some entry
-          → IsBacked run chip mapped source.main entry [] []
+          → IsBacked run chip mapped trusts_nothing source.main entry [] []
       backed entry has_entry = record {
         interface = interface;
         cache = λ _ _. interface.cache;
@@ -391,9 +392,9 @@ mod _ (source : Source) (ids : List StaticId) (hints : Hints)
         implements = λ space _ region. implements space region;
       }
 
-    pub is_executable : IsExecutableOf (declaring given no_instances) (file_of bytes)
+    pub is_executable : IsExecutableOf trusts_nothing (declaring given no_instances) (file_of bytes)
     is_executable =
-        backed_is_executable given [ object ] bytes linked.can_link linked.is_pie
+        backed_is_executable trusts_nothing given [ object ] bytes linked.can_link linked.is_pie
           (λ symbol offset. offset ≡ offset_of hints symbol) linked.loads served.it locals_fit
           no_instances
           λ _ _ size is_host follows mapped same_objects same_instances offsets.

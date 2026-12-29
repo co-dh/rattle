@@ -14,6 +14,7 @@ from Rattle.mir.specs.Types.Items.ItemFunction use Function as Stored
 from RattleGuarantees.Crates use CrateCode, all_code, with_id
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use Function, Static
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Foreign use Foreign, IsTame
 from RattleMirOptimizer.Inlined use with_functions
 from RattleMirOptimizer.Operands use EachBy, both_empty, both_next
@@ -113,16 +114,16 @@ same_declarations (both_next {b} first rest) = λ i.
       thread_locals = own.thread_locals ++ others.thread_locals;
     }
 
-mod _ (foreign : Foreign) (limits : CompilationConfig) (old new : List Crate)
+mod _ (trust : Trust) (foreign : Foreign) (limits : CompilationConfig) (old new : List Crate)
     (each : AreFolded old new) where
   pub same_rest :
-      program_beside foreign limits (map code_of new)
+      program_beside trust foreign limits (map code_of new)
       ≡ with_functions
-          (program_beside foreign limits (map code_of old))
-          (program_of limits (map code_of new)).functions
+          (program_beside trust foreign limits (map code_of old))
+          (program_of trust limits (map code_of new)).functions
   same_rest = λ i.
       let code = same_declarations each i in
-      record (program_beside foreign limits (map code_of new)) {
+      record (program_beside trust foreign limits (map code_of new)) {
         declarations.types = with_id code.types;
         declarations.impls = with_id code.impls;
         declarations.thread_locals = with_id code.thread_locals;
@@ -132,6 +133,6 @@ mod _ (foreign : Foreign) (limits : CompilationConfig) (old new : List Crate)
   pub is_folded :
       IsTame foreign
       → IsFolded
-          (program_beside foreign limits (map code_of old))
-          (program_of limits (map code_of new)).functions
+          (program_beside trust foreign limits (map code_of old))
+          (program_of trust limits (map code_of new)).functions
   is_folded is_tame = record { each = found (kept_in_all each); is_tame = is_tame }

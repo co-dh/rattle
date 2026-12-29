@@ -13,6 +13,7 @@ from Rattle.recurred.specs.Recurred use IsPassedOver, IsReplaced, OutcomesSuffic
 from Rattle.recursion_outcome.specs.Outcome use IsOutcome
 from RattleGuarantees.Crates use CrateCode, all_code, with_id
 from RattleLanguage.Syntax use Function
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Foreign use no_code_is_tame
 from RattleMirOptimizer.Operands use EachBy, both_empty, both_next
 from RattleRecursion.Recurred use IsTurned
@@ -108,10 +109,10 @@ same_declarations (both_next {b} first rest) = λ i.
     }
 
 pub outcomes_suffice : OutcomesSuffice
-outcomes_suffice limits old new each = record {
+outcomes_suffice limits old new each trust = record {
   same_rest = λ i.
       let code = same_declarations each i in
-      record (program_of limits (map code_of new)) {
+      record (program_of trust limits (map code_of new)) {
         declarations.types = with_id code.types;
         declarations.impls = with_id code.impls;
         declarations.thread_locals = with_id code.thread_locals;

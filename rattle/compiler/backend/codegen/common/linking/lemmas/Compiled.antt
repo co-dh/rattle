@@ -37,8 +37,8 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
-abbrev pub is_compiled : (source : Behavior.Source) (choices : Choices) (mapped : Mapped)
-    → FitsBackend source
+abbrev pub is_compiled :
+    (source : Behavior.Source) (choices : Choices) (mapped : Mapped) (fits : FitsBackend source)
     → HoldsCode source.program choices (items mapped)
     → (statics : HoldsStatics source.program (items mapped)) (ids : List ℕ)
     → HoldsFills source.program choices.tables.needs choices.tables.has_globals statics.compiled ids
@@ -49,7 +49,7 @@ abbrev pub is_compiled : (source : Behavior.Source) (choices : Choices) (mapped 
     → (host : Processor.Host) → IsVersion3 host
     → HoldsForeign host.uses_avx512 source.program.foreign (items mapped)
     → Follows (x86_chip host)
-    → IsCompiled source host mapped ids (holes_of (items mapped))
+    → IsCompiled source host mapped fits.trust ids (holes_of (items mapped))
 is_compiled source choices mapped fits code statics _ fills growth serves host is_version_3 foreign
       follows =
     record {

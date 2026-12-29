@@ -17,6 +17,7 @@ from RattleBehavior.Behavior use Snapshot, Source, Status, exited, panicked
 from RattleBehavior.Budget use RuntimeConfig
 from RattleBehaviorTests.OneCall use never_hangs
 from RattleGuarantees.Guarantee use main_call
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMachineTests.Build use usual_limits
 use X86.Base.Bits
 from X86User.Abi.Elf use File
@@ -56,7 +57,7 @@ at_the_end : {config : RuntimeConfig} (bytes : List ℕ) (status : Status)
       × (size : ℕ) × ∥ IsExplained (launched launch size (source config)) seen ∥₁
 at_the_end bytes status is_plain ends built =
     let file = file_of bytes in
-    let meets = built.meets (λ _. claim) is_verified in
+    let meets = built.meets trusts_nothing (λ _. claim) is_verified in
     let (first, found, ending) = when_loaded (loaded file) (SoonEndsAs status) ends in
     let runs = usually_runs_well (
       meets.runs plain_host launch never_hangs (in_world first) (host_exists is_plain)

@@ -14,7 +14,7 @@ from RattleBehaviorTests.OneCall use never_hangs, roomy
 from RattleBehaviorTests.OnePage use is_page, one_page, page_source
 from RattleDenotation.Program use Program
 from RattleGuarantees.Guarantee use Claim
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use linux_calls, trusts_nothing
 from RattleLinuxInputs.Inputs use Inputs
 from X86User.Abi.Elf use File, File-ofList
 from X86User.Proofs.Unfold use all as x86_user-specs-Proofs-Unfold-all
@@ -39,7 +39,7 @@ unfolding x86_user-specs-Proofs-Unfold-all proceed
 does_exit = (refl, refl)
 
 abbrev Meets : Claim {0, 0} → File → Type 0
-Meets claim = MeetsClaim roomy (one_page linux_calls false) 0 λ _. claim
+Meets claim = MeetsClaim trusts_nothing roomy (one_page linux_calls false) 0 λ _. claim
 
 at_the_end : (claim : Claim {0, 0}) (file : File) (status : Status)
     → WhenLoaded (loaded file) (SoonEndsAs status)
@@ -88,7 +88,7 @@ counting claim inputs = record claim { ensures = λ status _. status ≡ length 
 
 -- `launch` has one argument.
 a_wrong_count_is_refused : (program : Program) (claim : Claim {0, 0})
-    → ¬ (MeetsClaim roomy program 0 (counting claim) just_exits)
+    → ¬ (MeetsClaim trusts_nothing roomy program 0 (counting claim) just_exits)
 a_wrong_count_is_refused _ _ meets =
     let (first, found, ending) =
       when_loaded (loaded just_exits) (SoonEndsAs (exited 0)) does_exit in

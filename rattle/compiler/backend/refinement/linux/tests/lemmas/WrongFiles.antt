@@ -17,6 +17,7 @@ from RattleBehavior.Proofs.Behavior use IsUnfinished
 from RattleBehavior.Proofs.Locals use none_need_nothing
 from RattleBehaviorTests.OneCall use
     HarmlessCall, may_not_skip_call, may_not_spin, never_hangs, one_call, one_call_is_safe, roomy
+from RattleLinux.SystemCalls use trusts_nothing
 from X86.Base.Bits use toNat
 from X86.Base.Lts use Reachable
 from X86.Decode.Decoder use decode
@@ -241,7 +242,7 @@ mod _ (any_call : HarmlessCall) where
 
   pub runs_as : (file : File) (first : Machine)
       → loaded file ≡ some first
-      → IsExecutableOf compiled file
+      → IsExecutableOf trusts_nothing compiled file
       → RunsAs (one_call call) host never_hangs (in_world first) linux
   unfolding launch_sizes
   runs_as file first found claim =
@@ -268,7 +269,7 @@ mod _ (any_call : HarmlessCall) where
       on_a_fair_run (one_call call) (one_call_is_safe call) never_hangs _
         (proof.is_explained now reached)
 
-  skipping_the_call_is_wrong : ¬ (IsExecutableOf compiled skips_the_call)
+  skipping_the_call_is_wrong : ¬ (IsExecutableOf trusts_nothing compiled skips_the_call)
   skipping_the_call_is_wrong claim =
       let (first, found, ends) = does_exit in
       let proof = runs_as skips_the_call first found claim in
@@ -276,13 +277,13 @@ mod _ (any_call : HarmlessCall) where
         may_not_skip_call call behavior ∣ why ∣₁ 0 0 (ap (λ (it : Snapshot). it.status) same ∙ ends)
           (ap (λ (it : Snapshot). it.trace) same)
 
-  nesting_is_wrong : ¬ (IsExecutableOf compiled nests_a_frame)
+  nesting_is_wrong : ¬ (IsExecutableOf trusts_nothing compiled nests_a_frame)
   nesting_is_wrong claim =
       let (first, found, is_outside) = does_nest in
       leaves_subset first _ refl is_outside
         ((runs_as nests_a_frame first found claim).keeps_to_subset (in_world first) Reachable.start)
 
-  spinning_is_wrong : ¬ (IsExecutableOf compiled spins)
+  spinning_is_wrong : ¬ (IsExecutableOf trusts_nothing compiled spins)
   spinning_is_wrong claim =
       let (first, found, it) = does_repeat in
       may_not_spin call _

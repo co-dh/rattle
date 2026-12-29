@@ -25,7 +25,7 @@ from RattleLanguage.MemoryOp use map_pages
 from RattleLanguage.Syntax use FunctionId, u32, u64
 from RattleLanguage.Value use Pointer, int, ptr
 from RattleLinux.Proofs use call_table
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use linux_calls, trusts_nothing
 from X86.Init use ◌∈◌
 from X86User.Abi.Elf use File
 from X86User.Abi.Sysno use Sysno
@@ -78,7 +78,9 @@ does_panic = refl
 mod _ (config : RuntimeConfig) (program : Program) (main : FunctionId) (claim : Claim {0, 0})
     (is_plain : config.uses_avx512 ≡ false) where
   abbrev OnlyWrites : File → Type 0
-  OnlyWrites = MeetsClaim config program main λ _. record claim { limit = some (IsCall "write") }
+  OnlyWrites =
+      MeetsClaim trusts_nothing config program main
+        λ _. record claim { limit = some (IsCall "write") }
 
   what_shows : (file : File) (Holds : Snapshot → Type 0)
       → WhenLoaded (loaded file) (λ first. Holds (soon first))

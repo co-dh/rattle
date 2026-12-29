@@ -44,11 +44,11 @@ linked_run_with_copies :
     → CanLink objects
     → Loading.IsStaticPie bytes
     → Loading.WhenLoaded bytes (HasProgram objects)
-    → WithInstances.IsExecutableOf
+    → WithInstances.IsExecutableOf holds.fits.trust
         (declaring source holds.choices.tables.copies)
         (Loading.file_of bytes)
 linked_run_with_copies source objects bytes holds can_link is_static loads =
-    compiled_is_executable source objects bytes can_link is_static loads
+    compiled_is_executable holds.fits.trust source objects bytes can_link is_static loads
       (record {
         main = holds.main;
         has_main = holds.has_main;
@@ -67,6 +67,7 @@ linked_run_with_copies source objects bytes holds can_link is_static loads =
         let fits : FitsBackend run = record {
           is_for_x86 = holds.fits.is_for_x86;
           depth_fits = holds.fits.depth_fits;
+          trust = holds.fits.trust;
           has_calls = holds.fits.has_calls;
         } in
         let defined = ap definitions_of (sym same) in
@@ -83,7 +84,8 @@ linked_run_with_copies source objects bytes holds can_link is_static loads =
             holds.has_holes holds.fills) in
         subst⁻¹
           (λ holes.
-            (it : IsCompiled run (chip_of is_host) mapped ids holes) × (holds.by_thunk ≡ true
+            (it : IsCompiled run (chip_of is_host) mapped fits.trust ids holes) × (holds.by_thunk
+                ≡ true
               → it.linkings.has_thunk holds.main ≡ true))
           (holds.has_holes ∙ ap holes_of defined)
           (is_compiled run holds.choices mapped fits code statics ids fills
@@ -105,15 +107,21 @@ pub objects_run_with_copies :
     → CanLink (as_linked objects)
     → Loading.IsStaticPie bytes
     → Loading.WhenLoaded bytes (HasProgram (as_linked objects))
-    → WithInstances.IsExecutableOf
+    → WithInstances.IsExecutableOf holds.fits.trust
         (declaring source holds.choices.tables.copies)
         (Loading.file_of bytes)
 objects_run_with_copies source objects bytes holds can_link is_static loads =
-    let (now, same) = still_holds_program holds in
+    let (now, same, same_trust) = still_holds_program holds in
     subst
-      (λ (it : Choices).
-        WithInstances.IsExecutableOf (declaring source it.tables.copies) (Loading.file_of bytes))
-      same (linked_run_with_copies source (as_linked objects) bytes now can_link is_static loads)
+      (λ trust.
+        WithInstances.IsExecutableOf trust (declaring source holds.choices.tables.copies)
+          (Loading.file_of bytes))
+      same_trust
+      (subst
+        (λ (it : Choices).
+          WithInstances.IsExecutableOf now.fits.trust (declaring source it.tables.copies)
+            (Loading.file_of bytes))
+        same (linked_run_with_copies source (as_linked objects) bytes now can_link is_static loads))
 
 pub objects_are_executable :
     (source : Behavior.Source) (objects : List Object) (bytes : List ℕ)
@@ -122,9 +130,11 @@ pub objects_are_executable :
     → CanLink (as_linked objects)
     → Loading.IsStaticPie bytes
     → Loading.WhenLoaded bytes (HasProgram (as_linked objects))
-    → IsExecutableOf source (Loading.file_of bytes)
+    → IsExecutableOf holds.fits.trust source (Loading.file_of bytes)
 objects_are_executable source objects bytes holds has_none can_link is_static loads =
-    with_no_instances source (Loading.file_of bytes) (
+    with_no_instances holds.fits.trust source (Loading.file_of bytes) (
       subst
-        (λ copies. WithInstances.IsExecutableOf (declaring source copies) (Loading.file_of bytes))
+        (λ copies.
+          WithInstances.IsExecutableOf holds.fits.trust (declaring source copies)
+            (Loading.file_of bytes))
         has_none (objects_run_with_copies source objects bytes holds can_link is_static loads))

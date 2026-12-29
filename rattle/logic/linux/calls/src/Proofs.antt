@@ -3,7 +3,7 @@
 
 -- What the table computes to.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌
 from Prim.Native.String use String
 from RattleCallTable.Abi.Sysno use Sysno, number, numbers
 use RattleCallTable.Base.Bits
@@ -12,18 +12,21 @@ use RattleCallTable.Linux.External.Rows
 use RattleCallTable.Linux.External.Signature
 from RattleCallTable.Linux.External.Signature use Param, Result
 use RattleCallTable.Std.BitVec
-from RattleDenotation.Platform use SystemCall
-from RattleLanguage.Options use bind, find
+from RattleDenotation.Platform use Exchange, SystemCall
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Options use all, bind, find
 from RattleLinux.Attributes use with_attribute
 from RattleLinux.Messages use message
 pub from RattleLinux.Row use Row, row
 pub from RattleLinux.Rows use rows
 from RattleLinux.SystemCalls use
-    Entry, allowed, by_row, exit_group, linux_calls, map_file, may_receive, may_send, meaning,
-    report, room_of, same_name
+    Entry, Trust, allowed, by_row, exit_group, linux_calls_trusting, map_file, may_map, may_receive,
+    may_send, meaning, report, room_of, same_name, trusts_nothing
 from RattleLinux.Translation use Kind, kind_of
 from RattleLinux.Vectored use Position, at_cursor, at_offset, vectored, with_flags
-from std.Bool use Bool, cond, false, true
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -137,8 +140,8 @@ last_calls among =
 abbrev pub own_calls : List (String × SystemCall)
 own_calls = map (λ (it : Row). (it.name, call_of it)) rows ++ last_calls indirect_calls
 
-abbrev pub computed : List (String × SystemCall)
-computed = ("report", report) ∷ ("mmap", map_file) ∷ own_calls
+abbrev pub computed : Trust → List (String × SystemCall)
+computed trust = ("report", report) ∷ ("mmap", map_file trust) ∷ own_calls
 
 pub as_numbered :
     map (λ (it : Entry). number it.1) allowed ≡ map (λ (it : Row). it.number) all_rows ++ [ 231 ]
@@ -173,13 +176,29 @@ first_or_later :
 first_or_later true _ _ = refl
 first_or_later false _ _ = refl
 
-pub as_computed : (name : String)
-    → bind (find (λ (it : String × SystemCall). same_name it.0 name) computed) (λ it. some it.1)
-      ≡ linux_calls name
-as_computed name =
+pub as_computed : (trust : Trust) (name : String)
+    → bind
+        (find (λ (it : String × SystemCall). same_name it.0 name) (computed trust))
+        (λ it. some it.1)
+      ≡ linux_calls_trusting trust name
+as_computed trust name =
     let found = find λ (it : String × SystemCall). same_name it.0 name in
     first_or_later (same_name "report" name) ("report", report)
-      (found (("mmap", map_file) ∷ own_calls))
+      (found (("mmap", map_file trust) ∷ own_calls))
     ∙ ap (cond (same_name "report" name) (some report)) (
-        first_or_later (same_name "mmap" name) ("mmap", map_file) (found own_calls)
-        ∙ ap (cond (same_name "mmap" name) (some map_file)) (as_allowed name))
+        first_or_later (same_name "mmap" name) ("mmap", map_file trust) (found own_calls)
+        ∙ ap (cond (same_name "mmap" name) (some (map_file trust))) (as_allowed name))
+
+-- A program that trusts nothing has the row that Linux's own rules give.
+pub trusts_no_more : (call : Exchange)
+    → may_map trusts_nothing call ≡ elim call.result [
+      | pos start ↦
+          eqb (length call.received) 1
+          && eqb (length (get_or call.received 0 [])) (get_or call.request.arguments 1 0)
+          && all (λ byte. ltb byte 256) (get_or call.received 0 [])
+          && eqb (start % 4096) 0
+          && leb 4096 start
+          && ltb (start + get_or call.request.arguments 1 0) 0x8000_0000_0000
+      | negsuc error ↦ eqb (length call.received) 0 && eqb error 0
+    ]
+trusts_no_more _ = refl

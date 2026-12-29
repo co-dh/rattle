@@ -17,6 +17,7 @@ use RattleInstances.Behavior as Own
 from RattleInstances.Declaring use plain_source
 use RattleInstances.Proofs.ToMir
 from RattleLanguage.MemoryOp use map_pages, unmap_pages
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Proofs.Declaring use MayStandIn
 from RattleMirOptimizer.Proofs.Needs use NeedsNoMore, calls_platform
 from X86User.Abi.Elf use File
@@ -66,17 +67,17 @@ still_hosts _ _ same needs safe it = record {
 }
 
 -- So an executable of a program that declares instances is one of the source.
-pub is_of_the_source : (new : Own.Source) (old : Source) (file : File)
+pub is_of_the_source : (trust : Trust) (new : Own.Source) (old : Source) (file : File)
     → new.config.uses_avx512 ≡ old.config.uses_avx512
     → ((launch : Launch) (size : ℕ)
         → MayStandIn
             (OwnSettings.launched launch size new)
             (plain_source (launched launch size old)))
     → HasNoMoreLocals new.program.declarations old.program.declarations
-    → Backend.IsExecutableOf new file
-    → IsExecutableOf old file
-is_of_the_source new old file same when_launched =
-    is_executable_of_old new old file λ launch size given.
+    → Backend.IsExecutableOf trust new file
+    → IsExecutableOf trust old file
+is_of_the_source trust new old file same when_launched =
+    is_executable_of_old new old trust file λ launch size given.
       let it = when_launched launch size in
       let source = launched launch size old in
       let safe = ToMir.was_safe source given in

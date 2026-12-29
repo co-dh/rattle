@@ -16,7 +16,7 @@ from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use Function, stack_overflow, u8, user_abort
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use Value
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use Trust, linux_calls_trusting, trusts_nothing
 from RattleMachine.Fairness use IsFair, MayHang, Run, in_calls, is_runnable, mover
 from RattleMachine.History use empty_history
 from RattleMachine.Machine use
@@ -43,8 +43,12 @@ crate_of functions = record (all_code []) { functions = functions }
 abbrev pub usual_limits : CompilationConfig
 usual_limits = record { max_type_depth = 128 }
 
+abbrev pub on_linux_trusting : Trust → List (ℕ × Function) → Program
+on_linux_trusting trust functions =
+    link x86_64 usual_limits (linux_calls_trusting trust) [ crate_of functions ]
+
 abbrev pub on_linux : List (ℕ × Function) → Program
-on_linux functions = link x86_64 usual_limits linux_calls [ crate_of functions ]
+on_linux = on_linux_trusting trusts_nothing
 
 abbrev pub untouched : World
 untouched = record { memory = []; history = empty_history; sleepers = []; trace = [] }

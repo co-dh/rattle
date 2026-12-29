@@ -13,7 +13,8 @@ from RattleLanguage.Value use Value, uninit
 from RattleLinux.Proofs use
     Indirect, Row, as_computed, by_list, call_of, computed, indirect_call, indirect_calls,
     indirect_row, last_calls, rows
-from RattleLinux.SystemCalls use exit_group, linux_calls, map_file, report, same_name
+from RattleLinux.SystemCalls use
+    Trust, exit_group, linux_calls_trusting, map_file, report, same_name
 from RattleLinux.Translation use Kind, call_with
 from RattleReordering.Early use CanReorder, MayBeEarly
 from RattleReordering.Proofs.Claims use named
@@ -91,14 +92,14 @@ any_row [] name = by_hand indirect_calls name
 any_row (first ∷ rest) name =
     one_more name (first.name, call_of first) (table_of rest) (λ _ _. refl) (any_row rest name)
 
-pub on_linux : (limits : _) (crates : List CrateCode)
-    → CanReorder (link x86_64 limits linux_calls crates) (is_named "close")
-on_linux _ _ = record {
-  ignores_the_trace = λ name _ found. subst (IfAny Forgets) (as_computed name ∙ found) (
-      one_more name ("report", report) (("mmap", map_file) ∷ table_of rows) (λ _ _. refl)
-        (one_more name ("mmap", map_file) (table_of rows) (λ _ _. refl) (any_row rows name)));
-  early_rows = λ name _ found is_it. subst (IfAny MayBeEarly) (as_computed name ∙ found) (
-      subst (λ it. Finds MayBeEarly (entry_in computed it)) (named "close" name is_it)
+pub on_linux : (trust : Trust) (limits : _) (crates : List CrateCode)
+    → CanReorder (link x86_64 limits (linux_calls_trusting trust) crates) (is_named "close")
+on_linux trust _ _ = record {
+  ignores_the_trace = λ name _ found. subst (IfAny Forgets) (as_computed trust name ∙ found) (
+      one_more name ("report", report) (("mmap", map_file trust) ∷ table_of rows) (λ _ _. refl)
+        (one_more name ("mmap", map_file trust) (table_of rows) (λ _ _. refl) (any_row rows name)));
+  early_rows = λ name _ found is_it. subst (IfAny MayBeEarly) (as_computed trust name ∙ found) (
+      subst (λ it. Finds MayBeEarly (entry_in (computed trust) it)) (named "close" name is_it)
         close_may_be_early);
   an_error_fits = refl;
 }

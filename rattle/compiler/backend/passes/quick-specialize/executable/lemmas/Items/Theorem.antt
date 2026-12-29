@@ -52,11 +52,12 @@ pub items_are_built_fast :
     → OwnsData (declarations_of crates) (local_ids (definitions_of objects)) holders
     → AreBuiltFast rest.foreign limits config (map code_of crates) main objects
 items_are_built_fast limits config crates main shares origins known keeps is_whole _ _ _ objects
-      rest holds _ fit has_code starts linked locals =
+      rest holds _ fit has_code starts linked locals trust =
     let (by_thunk, compiled, has_declared, is_entry, enters) = entered starts linked.has_own in
     let (has_old, each) = starts.adds.within compiled has_declared in
     let (has_shares, has_origins) = has_code compiled has_old in
     let scene : Scene = record {
+      trust = trust;
       limits = limits;
       crates = crates;
       main = main;

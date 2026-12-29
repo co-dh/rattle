@@ -11,7 +11,7 @@ from RattleLanguage.Syntax use
     TypeDefinition, default_repr, u8, ◌⨾◌
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use scalar
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use Trust, linux_calls_trusting, trusts_nothing
 from RattleMirOptimizerTests.Returning use some_config, usual_limits
 from RattlePruning.Pruned use starting_at
 from native.Bool use eqb
@@ -21,8 +21,11 @@ from std.List use List, [], ◌++◌, ◌∷◌
 abbrev pub byte_type : Ty
 byte_type = Ty.int u8
 
+abbrev pub linked_trusting : Trust → CrateCode → Program
+linked_trusting trust code = link x86_64 usual_limits (linux_calls_trusting trust) [ code ]
+
 abbrev pub linked : CrateCode → Program
-linked code = link x86_64 usual_limits linux_calls [ code ]
+linked = linked_trusting trusts_nothing
 
 abbrev pub usual : CrateCode → Source
 usual code = starting_at some_config (linked code) 0 (scalar byte_type)

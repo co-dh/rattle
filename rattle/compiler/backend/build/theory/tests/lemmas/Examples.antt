@@ -20,6 +20,7 @@ from RattleLanguage.Syntax use
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Declarations
 from RattleLanguage.Value use Callee
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMachineTests.Script use no_scripts
 from RattleMirOptimizer.Copying use
     CopiesAt, Host, Inlining, Instances, Returning, Starts, copy_cond, copy_next, copy_nothing,
@@ -246,7 +247,8 @@ mod _ {it : Rewrite} {new : Function} (has_limits : it.limits ≡ usual_limits)
       → Allows (usual (code (calling 1))) nothing_hangs (showing status)
   shows_no_more status =
       (optimizing_composes some_config program target.functions (main_call 0) is_optimized
-          (λ _. refl) linux_ignores_ids (seven_is_safe (code (calling 1)) some_config refl)).1
+          (λ _. refl) (linux_ignores_ids trusts_nothing)
+          (seven_is_safe (code (calling 1)) some_config refl)).1
         nothing_hangs (showing status)
 
 -- A run can have the limits that the refusals ask for, whatever it gives.

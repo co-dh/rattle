@@ -127,6 +127,26 @@ fn main() -> u8
     1
 }
 
+// ---- The verdict names what main trusts of its files: accepted
+
+ghost { from RattleLinux.SystemCalls use trusts_nothing };
+
+fn main() -> u8
+    requires trust { trusts_nothing }
+{
+    1
+}
+
+// ---- No other function's trust would be named: TrustNotOnMain
+
+ghost { from RattleLinux.SystemCalls use trusts_nothing };
+
+pub fn f() -> u8
+    requires trust { trusts_nothing }
+{
+    1
+}
+
 // ---- The program's claim is about no particular call: has no field `lock_limit`
 
 fn main() -> u8

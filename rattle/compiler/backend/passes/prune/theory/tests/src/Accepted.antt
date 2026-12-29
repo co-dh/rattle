@@ -7,6 +7,7 @@ from RattleBehavior.Behavior use IsSafe
 from RattleDenotation.Platform use Event
 from RattleGuarantees.Crates use CrateCode
 from RattleGuarantees.Guarantee use main_call
+from RattleLinux.SystemCalls use Trust, trusts_nothing
 from RattleMachine.Machine use MayEnd, Outcome, returned
 from RattleMachineTests.Run use by_running, ending_from, first_memory
 from RattleMachineTests.Script use ForeignScripts, exactly, fault_script
@@ -18,7 +19,7 @@ from RattlePruning.Proofs.Checking use covers, is_listed, listed_found, pruned_b
 from RattlePruning.Pruned use IsPruned, IsSameAt, items_of
 from RattlePruning.Reaching use Reaches, from_function, from_impl, from_static, is_main
 from RattlePruningTests.Programs use
-    kept, linked, main, pointing_to, small, small_kept, usual, whole
+    kept, linked, linked_trusting, main, pointing_to, small, small_kept, usual, whole
 from RattleTables.Table use IsIn
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
@@ -44,29 +45,35 @@ each P (_ ∷ rest) holds a (inr later) = each P rest holds.1 a later
 abbrev pub reached : List Name
 reached = [ 0, 1, 2, 3, 4, 5, 6, 8, 10, 20 ]
 
-by_main : (id : Name) → is_listed (in_function main) id ≡ true → Reaches (linked whole) 0 id
-by_main id listed = from_function 0 main is_main refl (listed_found (in_function main) id listed)
+by_main : (trust : Trust) (id : Name)
+    → is_listed (in_function main) id ≡ true
+    → Reaches (linked_trusting trust whole) 0 id
+by_main _ id listed = from_function 0 main is_main refl (listed_found (in_function main) id listed)
 
-by_impl : (id : Name) → IsIn id [ 1, 2, 6 ] → Reaches (linked whole) 0 id
-by_impl _ = from_impl 10 _ (by_main 10 refl) refl
+by_impl :
+    (trust : Trust) (id : Name) → IsIn id [ 1, 2, 6 ] → Reaches (linked_trusting trust whole) 0 id
+by_impl trust _ = from_impl 10 _ (by_main trust 10 refl) refl
 
-reaches_each : All (Reaches (linked whole) 0) reached
-reaches_each =
+reaches_each : (trust : Trust) → All (Reaches (linked_trusting trust whole) 0) reached
+reaches_each trust =
     is_main
-    ⹁ by_impl 1 (inl refl)
-    ⹁ by_impl 2 (inr (inl refl))
+    ⹁ by_impl trust 1 (inl refl)
+    ⹁ by_impl trust 2 (inr (inl refl))
     ⹁ from_static (pointing_to 40 3) (inl refl) (inl refl)
-    ⹁ by_main 4 refl
-    ⹁ by_main 5 refl
-    ⹁ by_impl 6 (inr (inr (inl refl)))
+    ⹁ by_main trust 4 refl
+    ⹁ by_main trust 5 refl
+    ⹁ by_impl trust 6 (inr (inr (inl refl)))
     ⹁ from_static (pointing_to 41 8) (inr (inl refl)) (inl refl)
-    ⹁ by_main 10 refl
-    ⹁ by_main 20 refl
+    ⹁ by_main trust 10 refl
+    ⹁ by_main trust 20 refl
     ⹁ tt
 
-pub is_reached : (id : Name) → is_listed reached id ≡ true → Reaches (linked whole) 0 id
-is_reached id listed =
-    each (Reaches (linked whole) 0) reached reaches_each id (listed_found reached id listed)
+pub is_reached : (trust : Trust) (id : Name)
+    → is_listed reached id ≡ true
+    → Reaches (linked_trusting trust whole) 0 id
+is_reached trust id listed =
+    each (Reaches (linked_trusting trust whole) 0) reached (reaches_each trust) id
+      (listed_found reached id listed)
 
 pub kept_is_pruned : IsPruned (linked whole) 0 (items_of (linked kept))
 kept_is_pruned = pruned_by_list (linked whole) 0 reached refl _ no_code_is_tame (
@@ -83,11 +90,11 @@ kept_is_pruned = pruned_by_list (linked whole) 0 reached refl _ no_code_is_tame 
       ⹁ record { function = refl; type = refl; impl = refl; thread_local = refl }
       ⹁ tt))
 
-pub keeps_reached : KeepsReached (linked whole) 0 whole kept
-keeps_reached = record {
+pub keeps_reached : (trust : Trust) → KeepsReached (linked_trusting trust whole) 0 whole kept
+keeps_reached trust = record {
   keeps = is_listed reached;
-  all_reached = λ _. covers (linked whole) 0 reached refl;
-  only_reached = is_reached;
+  all_reached = λ _. covers (linked_trusting trust whole) 0 reached refl;
+  only_reached = is_reached trust;
   is_filtered = refl;
 }
 
@@ -104,7 +111,7 @@ only_output _ it =
         (fun_ext λ id.
           same_test (it.keeps id) (is_listed reached id)
             (λ p. covers (linked whole) 0 reached refl (it.only_reached id p))
-            λ p. it.all_reached id (is_reached id p))
+            λ p. it.all_reached id (is_reached trusts_nothing id p))
 
 abbrev pub MayReturnSeven : CrateCode → Type 0
 MayReturnSeven code = MayEnd (linked code) (main_call 0) (returned seven) []

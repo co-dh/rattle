@@ -12,13 +12,13 @@ pub(crate) mod staged;
 
 ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
 ghost { from Rattle.antt.specs.Project use definitions_of, libraries_of };
-ghost { from Rattle.antt.specs.Term use term_of };
+ghost { from Rattle.antt.specs.Term use global, term_of };
 ghost { from Rattle.base.specs.Item use item_id };
 ghost { from Rattle.prover.specs.Internal.Quoted use StaysDirect, backward, path_of };
 ghost { from Rattle.prover.specs.Internal.Routines use code_in };
 ghost {
   from Rattle.prover.specs.Verdict use
-    HasRoutines, IsStated, WasChecked, claim_of, statement, statement_of
+    HasRoutines, IsStated, WasChecked, calls_of, claim_of, statement, statement_of
 };
 ghost { from RattleLemmas.Results use IfOk };
 ghost { from RattleLemmas.Text use codes };
@@ -48,13 +48,15 @@ pub struct Verdict<level l> logic l {
     crates: Vec<Unit>,
     main: ItemId,
     limits: CompilationConfig,
+    trusts: bool,
+    trust: Option<Name>,
     uses_avx512: bool,
     assembly: Vec<Named<Vec<u8>>>,
     references: Unit,
     kept: Vec<Name>,
     axioms: Vec<String>,
     pub ghost was_checked: {
-        ∥ (WasChecked {l}) crates main limits uses_avx512
+        ∥ (WasChecked {l}) crates main limits trusts uses_avx512
           (map (λ it. (it.id, it.item)) assembly) axioms ∥₁
     },
 }
@@ -92,6 +94,8 @@ impl Prover {
 
         let stacked: Vec<&Theorem> = stacked.iter().map(|it| it.1).collect();
         let (layers, assembled) = (layers_of(&stacked), routines.assembled());
+        let trust = trust_among(&theorems, main_crate);
+        let trusts = trust.is_some();
         let uses_avx512 = assembling::uses_avx512(&assembled, allows_avx512);
         quoting::add_all(&mut project, &layers);
         let program = program_theorem(
@@ -102,6 +106,7 @@ impl Prover {
             &assembled,
             main_crate,
             limits,
+            trusts,
             uses_avx512,
         );
         project.add_module(program_path(), program);
@@ -117,6 +122,8 @@ impl Prover {
             crates: mir_of(layers),
             main: main_of(main_crate),
             limits,
+            trusts,
+            trust,
             uses_avx512,
             assembly: assembling::code_of(assembled),
             references: routines.references(),
@@ -147,6 +154,12 @@ impl Verdict {
         ensures { result ≡ self.now.main }
     {
         self.main
+    }
+
+    /// The text of `main`'s `requires trust`. The verdict says nothing of a run that maps a file which doesn't meet it.
+    #[total]
+    pub fn trust(&self) -> Option<&Name> {
+        self.trust.as_ref()
     }
 
     /// The machine code that each `asm fn`'s stub calls.
@@ -304,13 +317,14 @@ fn program_theorem<level l>(
     routines: &[Assembled],
     main_crate: &str,
     limits: CompilationConfig,
+    trusts: bool,
     uses_avx512: bool,
 ) -> Module
     logic l
     ensures stated {
         (IsStated {l})
           (definitions_of result)
-          ((statement {l}) (length routines.now) limits ((backward {l}) (path_of {l}) layers.now []) main_crate.now)
+          ((statement {l}) (length routines.now) limits trusts ((backward {l}) (path_of {l}) layers.now []) main_crate.now)
     }
     ensures assembled {
         0 < length routines.now
@@ -323,15 +337,17 @@ fn program_theorem<level l>(
         limits,
         has_routines: !routines.is_empty(),
         has_imports: false,
+        trusts,
+        main_crate,
     };
 
-    let about = statement(routines, Term::Innermost(0), main_crate, limits);
+    let about = statement(routines, Term::Innermost(0), main_crate, limits, trusts);
     define_crates(&mut program, theorems, added);
     let proof = is_verified(&mut program, stacked, main_crate, &host);
     let carried = quoting::carry(&mut program, layers, Term::lambda("code", about), proof);
     all_for_the_build(&mut program);
 
-    let stated = statement(routines, quoting::code(layers), main_crate, limits);
+    let stated = statement(routines, quoting::code(layers), main_crate, limits, trusts);
     let (stated, proof) = (for_the_build(stated), for_the_build(carried));
     assembling::define(&mut program, routines, uses_avx512);
     program.define_opaque("theorem", stated, proof, None);
@@ -351,15 +367,47 @@ fn claim<level l>(routines: &[Assembled]) -> Term
 }
 
 #[never_panics]
+pub(crate) fn calls<level l>(trusts: bool, main_crate: &str) -> Term
+    logic l
+    ensures { term_of result ≡ (calls_of {l}) trusts main_crate.now }
+{
+    if !trusts {
+        return cite("RattleLinux", "SystemCalls", "linux_calls");
+    }
+    cite("RattleLinux", "SystemCalls", "linux_calls_trusting").apply(main_trust(main_crate))
+}
+
+#[never_panics]
+pub(crate) fn main_trust(main_crate: &str) -> Term
+    ensures {
+        term_of result ≡ global [ codes "Rattle", main_crate.now, codes "contracts" ] (codes "main-trust")
+    }
+{
+    let contracts = ItemPath::root("Rattle")
+        .child(main_crate)
+        .child("contracts");
+    Term::global(&contracts, "main-trust")
+}
+
+#[never_panics]
+pub(crate) fn trust_among(theorems: &[Theorem], main_crate: &str) -> Option<Name> {
+    theorems.iter().find_map(|it| match &it.trust {
+        Some(text) if it.krate.as_str() == main_crate => Some(text.clone()),
+        _ => None,
+    })
+}
+
+#[never_panics]
 fn statement<level l>(
     routines: &[Assembled],
     code: Term,
     main_crate: &str,
     limits: CompilationConfig,
+    trusts: bool,
 ) -> Term
     logic l
     ensures {
-        term_of result ≡ (statement_of {l}) (length routines.now) limits (term_of code) main_crate.now
+        term_of result ≡ (statement_of {l}) (length routines.now) limits trusts (term_of code) main_crate.now
     }
 {
     let contracts = ItemPath::root("Rattle")
@@ -368,7 +416,7 @@ fn statement<level l>(
     claim(routines)
         .apply(cite("RattleLanguage", "Target", "x86_64"))
         .apply(quote_limits(limits))
-        .apply(cite("RattleLinux", "SystemCalls", "linux_calls"))
+        .apply(calls(trusts, main_crate))
         .apply(cite("RattleLinuxInputs", "Inputs", "linux_loader"))
         .apply(code)
         .apply(quote_id(main_of(main_crate)))

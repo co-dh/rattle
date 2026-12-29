@@ -372,12 +372,16 @@ same_holes (first ∷ rest) =
 pub still_holds_program :
     {source : Source} {objects : List Object} (was : HoldsProgram source objects)
     → (now : HoldsProgram source (as_linked objects)) × (now.choices ≡ was.choices)
+      × (now.fits.trust ≡ was.fits.trust)
 still_holds_program {source} {objects} was =
     let old = definitions_of objects in
     let is_new = stubbed_definitions objects in
     let (runtime, listed, is_runtime) = was.has_runtime in
-    by_size (λ all. (now : HoldsProgram source all) × (now.choices ≡ was.choices)) objects
-      (λ _. (was, refl))
+    by_size
+      (λ all.
+        (now : HoldsProgram source all) × (now.choices ≡ was.choices)
+        × (now.fits.trust ≡ was.fits.trust))
+      objects (λ _. (was, refl, refl))
       λ _.
         (record {
           fits = was.fits;
@@ -398,4 +402,4 @@ still_holds_program {source} {objects} was =
           has_holes = was.has_holes ∙ sym (ap holes_of is_new ∙ same_holes old);
           fills = was.fills;
         },
-          refl)
+          refl, refl)

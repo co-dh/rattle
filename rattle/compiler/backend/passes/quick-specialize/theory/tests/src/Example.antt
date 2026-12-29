@@ -18,6 +18,7 @@ from RattleLanguage.Syntax use
     local_types, return, skip, u8, ◌⨾◌
 from RattleLanguage.Types use Concrete, Environment, scalar
 from RattleLanguage.Value use Callee
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMachineTests.Script use no_scripts
 from RattleMirOptimizer.Copying use
     CopiesFunction, Host, Instances, IsPlaced, call_instance, copy_call, copy_next, copy_nothing,
@@ -242,7 +243,7 @@ pub example_composes :
         → Allows old may_hang behavior)
 example_composes =
     specializing_composes some_config original specialized (main_call 0) the_specialized (λ _. refl)
-      linux_ignores_ids original_is_safe
+      (linux_ignores_ids trusts_nothing) original_is_safe
 
 -- A table may lead to either copy of the identity too.
 abbrev just_at_byte : (id : ℕ) → List Concrete → List ℕ
@@ -274,5 +275,6 @@ pub example_declares :
         declared)
 example_declares =
     (declaring_stands_in some_config original specialized declared (main_call 0) the_specialized
-        (λ callee. is_its_copy callee.id callee.generic_args) (λ _. refl) linux_ignores_ids).is_safe
+        (λ callee. is_its_copy callee.id callee.generic_args) (λ _. refl)
+        (linux_ignores_ids trusts_nothing)).is_safe
       (ToMir.was_safe given original_is_safe)

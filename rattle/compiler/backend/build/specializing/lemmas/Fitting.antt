@@ -50,6 +50,7 @@ from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Options use is_some
 use RattleLanguage.Syntax as Mir
 from RattleLemmas.Options use IfSome
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleLists.Elements use at_below, is_below
 from RattleLists.Members use at_in, gathered_from, gathers, in_map
 from RattleMirOptimizer.Foreign use Foreign
@@ -126,7 +127,7 @@ mod _ {crates : List Crate} {main : ℕ} {items : Items} {shares : List Share}
   sides = covers.sides
 
   abbrev source : Program
-  source = program_of limits (map code_of crates)
+  source = program_of trusts_nothing limits (map code_of crates)
 
   abbrev origins : List Origin
   origins = sides.origins.now

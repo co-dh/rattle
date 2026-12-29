@@ -527,6 +527,7 @@ pub fn verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
         .map_err(without_sources)?;
 
     crate::assembly::check_references(&verdict)?;
+    axioms::check_trust(arguments.trusts_files, verdict.trust())?;
     let described = prover
         .describe_axioms(verdict.axioms())
         .map_err(without_sources)?;
@@ -537,7 +538,7 @@ pub fn verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
         note_space(config)?;
     }
 
-    list_axioms(arguments.output, &described)?;
+    list_conditions(arguments.output, &axioms::conditions(verdict.trust(), &described))?;
     let written = if arguments.writes_mir {
         crate::proved::write_mir(arguments, verdict, ids)
     } else {
@@ -594,17 +595,18 @@ pub fn conditional_verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(),
         .map_err(without_sources)?;
     note_limits(verdict.limits())?;
     note_space(arguments.runtime())?;
-    crate::hosted::write_executable(arguments, &verdict, ids, &described, pool)
+    axioms::check_trust(arguments.trusts_files, verdict.trust())?;
+    let conditions = axioms::conditions(verdict.trust(), &described);
+    crate::hosted::write_executable(arguments, &verdict, ids, &conditions, pool)
 }
 
 /// This and the notes come before the executable, so that none is left without them.
 #[never_panics]
 #[unconfined]
-fn list_axioms(executable: &str, descriptions: &[String]) -> Result<(), String> {
-    if descriptions.is_empty() {
+fn list_conditions(executable: &str, list: &str) -> Result<(), String> {
+    if list.is_empty() {
         return Ok(());
     }
-    let list = axioms::list_of_logic(descriptions);
     disk::write(&disk::axioms_beside(executable), list.as_bytes())?;
     disk::note(list.trim_end())
 }

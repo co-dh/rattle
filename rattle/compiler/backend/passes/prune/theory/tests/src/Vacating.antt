@@ -8,6 +8,7 @@ from RattleGuarantees.Crates use CrateCode, with_id
 from RattleInstances.Program use no_instances
 use RattleLanguage.Syntax as Mir
 from RattleLanguage.Syntax use Function, Static
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMirOptimizer.Foreign use no_code_is_tame
 from RattleMirOptimizer.Proofs.BlockIds.Linux use linux_ignores_ids
 from RattlePruning.Vacated use IsVacated, empties, keeps, none_left, opens, zeros
@@ -46,7 +47,7 @@ pub is_vacated :
     IsVacated (linked with_three) no_instances 0 [ zeros 40 8195, byte_at 42, zeros 41 0 ]
 is_vacated = record {
   is_tame = no_code_is_tame;
-  ignore_ids = linux_ignores_ids;
+  ignore_ids = linux_ignores_ids trusts_nothing;
   used = used;
   shows = record {
     has_main = refl;

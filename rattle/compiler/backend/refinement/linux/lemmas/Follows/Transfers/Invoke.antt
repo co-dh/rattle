@@ -46,7 +46,7 @@ from RattleLanguage.Bytes use Range, range
 from RattleLanguage.Options use all, any, is_some
 from RattleLemmas.Proofs.Tests use and_of_both
 from RattleLinux.Proofs use Row, call_of, kinds_of, room_in
-from RattleLinux.SystemCalls use call_name, kinds_named, linux_calls
+from RattleLinux.SystemCalls use Trust, call_name, kinds_named, linux_calls_trusting
 from RattleLinux.Translation use
     Kind, allows_counts, allows_success, has_forms, is_unbounded, limit_of, may_be_null, size_of
 from RattleLinuxDescriptors.Table use argument
@@ -377,7 +377,9 @@ pub record IsRow (row : Row) (found : Signature) (word : ℕ → U64) (given : L
   pub is_traced :
       (eqb (Sysno.number found.call) (Sysno.number Sysno.sysinfo) ≡ false)
       × (eqb (Sysno.number found.call) (Sysno.number Sysno.getrlimit) ≡ false)
-  pub is_listed : (call : SystemCall) × (linux_calls row.name ≡ some (loading_as call row))
+  pub is_listed :
+      (call : SystemCall) × ((trust : Trust)
+        → linux_calls_trusting trust row.name ≡ some (loading_as call row))
   pub has_kinds : tests_by (kinds_of row) ≡ tests_by (map kind_in operands)
   pub has_operands :
       operands ≡ map
@@ -529,7 +531,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) {row 
             && are_ordinary were_read i;
         is_traced = rw (it.is_traced.0, it.is_traced.1);
         row = loading_as it.is_listed.0 row;
-        has_row = it.is_listed.1;
+        has_row = it.is_listed.1 setup.subscription.trust;
         gives_no_pages = refl;
         allows = λ _ reply holds.
             let event = reply_shown shown reply (request_for wanted (sent_from old wanted)) in

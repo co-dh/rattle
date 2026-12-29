@@ -15,6 +15,7 @@ from RattleGuarantees.Crates use all_code, with_id
 from RattleLanguage.Limits use CompilationConfig
 use RattleLanguage.Syntax as Mir
 from RattleLanguage.Target use x86_64
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Foreign use no_code_is_tame
 from RattleMirOptimizer.Inlined use with_functions
 from RattleOneThread.Plain use AlignsIntegers, IsMadePlain, PlainFunction, both_missing
@@ -74,16 +75,17 @@ same_code (next_crate {b} {new} _ same rest) =
         thread_locals = own.thread_locals ++ (later i).thread_locals;
       }
 
-mod _ (limits : CompilationConfig) (old new : List Crate) (it : ArePlainCrates old new) where
+mod _ (trust : Trust) (limits : CompilationConfig) (old new : List Crate)
+    (it : ArePlainCrates old new) where
   pub same_rest :
-      program_of limits (map code_of new)
+      program_of trust limits (map code_of new)
       ≡ with_functions
-          (program_of limits (map code_of old))
-          (program_of limits (map code_of new)).functions
+          (program_of trust limits (map code_of old))
+          (program_of trust limits (map code_of new)).functions
   same_rest = λ i.
       let code = same_code it i in
-      record (program_of limits (map code_of new)) {
-        declarations = record (program_of limits (map code_of new)).declarations {
+      record (program_of trust limits (map code_of new)) {
+        declarations = record (program_of trust limits (map code_of new)).declarations {
           types = with_id code.types;
           impls = with_id code.impls;
           thread_locals = with_id code.thread_locals;
@@ -93,6 +95,6 @@ mod _ (limits : CompilationConfig) (old new : List Crate) (it : ArePlainCrates o
 
   pub is_plain :
       IsMadePlain
-        (program_of limits (map code_of old))
-        (program_of limits (map code_of new)).functions
+        (program_of trust limits (map code_of old))
+        (program_of trust limits (map code_of new)).functions
   is_plain = record { is_tame = no_code_is_tame; aligns = x86_64_aligns; each = of_crates it }

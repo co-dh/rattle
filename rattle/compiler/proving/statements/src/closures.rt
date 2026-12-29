@@ -433,7 +433,7 @@ fn clauses_of<'a>(closure: Closure<'a>, keyword: &str) -> Result<Vec<Clause<'a>>
     let mut found = Vec::new();
     for clause in closure.clauses() {
         let is_special = match clause.name() {
-            Some(name) => name.as_str() == "io",
+            Some(name) => ["io", crate::clauses::TRUST.1].contains(&name.as_str()),
             None => false,
         };
         if is_special

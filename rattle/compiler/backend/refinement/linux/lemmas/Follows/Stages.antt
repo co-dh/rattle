@@ -24,13 +24,15 @@ from Rattle.linux.specs.Lemmas.Follows.Scene use
 from Rattle.linux.specs.Lemmas.Follows.Signals.Acts use act_keeps, hears_first
 from Rattle.linux.specs.Lemmas.Follows.Signals.Arrival use
     contests_nothing, lands_nothing, races_with_none, writes_nothing
-from Rattle.linux.specs.Lemmas.Follows.Signals.Subscribed use heard, heard_after
+from Rattle.linux.specs.Lemmas.Follows.Signals.Subscribed use
+    heard, heard_after, hears_alone, keeps_trust
 from Rattle.linux.specs.Lemmas.Follows.Space use Reservations, frame_for
+from Rattle.linux.specs.Lemmas.Follows.Trusting use HaveRests
 from Rattle.linux.specs.Lemmas.Follows.UserSteps use
     AllFollow, landing_keeps, memory_step_keeps, user_step_keeps
 from Rattle.linux.specs.NewMemory use IsInKernel
 use Rattle.linux.specs.Observe as Real
-from Rattle.linux.specs.Observe use LinuxEvent, observe, shown_in, status_of
+from Rattle.linux.specs.Observe use LinuxEvent, Shown, observe, shown_in, status_of
 from Rattle.x86_processor.specs.Lemmas.ModelFacts use NoneShorter
 from Rattle.x86_processor.specs.Lemmas.User.Changes use forget_matches, prefetch_matches
 from Rattle.x86_processor.specs.Lemmas.User.Kernel use kernel_step_lengthens, user_step_lengthens
@@ -239,8 +241,8 @@ mod _ {config : UserConfig} {linux : Kernel interface State} {real : UserMachine
 
 abbrev IsAllowedEvent : Subscription → Option LinuxEvent → Type 0
 IsAllowedEvent it (some (Interface.Event.act action)) = may_act it (some action) ≡ true
-IsAllowedEvent it (some (Interface.reply _ asked found)) =
-    MayReply asked found × MayGrant it asked found
+IsAllowedEvent it (some (Interface.reply slot asked found)) =
+    MayReply it.trust (it.opened slot) asked found × MayGrant it asked found
 IsAllowedEvent _ _ = Unit
 
 abbrev pub is_absent : RealThread → Bool
@@ -364,7 +366,11 @@ mod _ {setup : Setup} (code : AllFollow setup) {threads : List RealThread} {memo
         ∙ heard_after setup.subscription now.events
             (Interface.reply slot Request.threadId (OrError.ok number)) in
       ap may_spawn same ∙ ap not allowed.1
-  is_expected (some (Interface.reply _ _ _)) allowed _ = allowed.0
+  is_expected (some (Interface.reply slot asked found)) allowed _ =
+      let opened = tied.subscribed.opens ∙ ap (λ (it : Shown). it.opened) (sym tied.scene.trace) in
+      transport
+        (λ i. MayReply (keeps_trust setup.subscription now.events i) (opened i slot) asked found)
+        allowed.0
   is_expected _ _ _ = tt
 
   quietly :
@@ -700,7 +706,8 @@ world_hears {first} _ events World.Step.request = sym (heard_after first events 
 world_hears {first} _ events World.Step.notice = sym (heard_after first events _)
 world_hears {first} _ events (World.Step.reply it) = it.1 ∙ sym (heard_after first events _)
 world_hears {first} _ events (World.Step.sample it) = it ∙ sym (heard_after first events _)
-world_hears {first} _ events (World.Step.act it) = it.1 ∙ sym (heard_after first events _)
+world_hears {first} _ events (World.Step.act it) =
+    it.1 ∙ sym (hears_alone (heard first events) _) ∙ sym (heard_after first events _)
 world_hears _ _ (World.Step.internal it) = it.1
 
 abbrev pub HasHeard : (first : Subscription) → Process → Type 0
@@ -767,17 +774,18 @@ mod _ {setup : Setup} where
     pub stage_is_modeled : (may_hang : HangingCalls) (world : Subscription)
         → Stage setup real events
         → AllAnswerable real
+        → HaveRests world
         → Closed-Modelled
             (linux_of setup)
             (outside may_hang)
             (record { machine = real; world = world; trace = events })
-    stage_is_modeled may_hang world (live _ _ is_real _ tied safe _) answerable =
+    stage_is_modeled may_hang world (live _ _ is_real _ tied safe _) answerable rests =
         subst
           (λ (it : RealMachine).
             Closed-Modelled (linux_of setup) (outside may_hang)
               (record { machine = it; world = world; trace = events }))
-          (sym is_real) (tied_is_modeled tied safe may_hang world events answerable)
-    stage_is_modeled may_hang world (over _ ended) _ = ended_is_modeled ended may_hang world
+          (sym is_real) (tied_is_modeled tied safe may_hang world events answerable rests)
+    stage_is_modeled may_hang world (over _ ended) _ _ = ended_is_modeled ended may_hang world
 
     pub stage_is_loose :
         Stage setup real events

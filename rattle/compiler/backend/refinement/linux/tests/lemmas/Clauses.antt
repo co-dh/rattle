@@ -15,6 +15,7 @@ from RattleLanguage.MemoryOp use unmap_pages
 from RattleLanguage.Syntax use Function, Ty, skip, u8
 from RattleLanguage.Value use Pointer
 from RattleLinux.Proofs use call_table
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMachine.Thread use Computation, at_node
 from RattleTrees.Node use op
 from X86.Base.Bits use ofNat
@@ -44,8 +45,7 @@ unfolding x86_user-specs-Proofs-Unfold-all call_table
 a_bad_pointer_is_a_crash = refl
 
 other_events_are_crashes :
-    map is_ordinary [ notice 0 (Notice.forked (ofNat 64 3) none none),
-      notice 0 Notice.sigpending,
+    map is_ordinary [ notice 0 (Notice.forked (ofNat 64 3) none none), notice 0 Notice.sigpending,
       notice 0 (Notice.sigtimedwait (ofNat 64 2)), notice 0 Notice.halted,
       notice 0 (Notice.answered Sysno.kill (ofNat 64 1)), sample 0 SampleSource.tsc (ofNat 64 0) ]
     ≡ [ false, false, false, false, false, false ]
@@ -229,6 +229,9 @@ takes_a_byte = record {
 }
 
 main_has_no_parameters : (config : RuntimeConfig) (program : Program) (file : File)
-    → ¬ (IsCompiledFrom config (record program { functions = λ _. some takes_a_byte }) 0 file)
+    → ¬ (
+        IsCompiledFrom trusts_nothing config
+          (record program { functions = λ _. some takes_a_byte })
+          0 file)
 main_has_no_parameters _ _ _ claim =
     let never = (claim.has_signature takes_a_byte refl).1 in cc never

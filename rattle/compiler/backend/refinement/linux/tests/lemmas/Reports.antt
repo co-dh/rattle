@@ -18,7 +18,7 @@ from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use u32, u64
 from RattleLanguage.Value use Value, int, no_provenance, ptr, uninit
 from RattleLinux.Proofs use call_table
-from RattleLinux.SystemCalls use has_report_form, linux_calls, report, same_name
+from RattleLinux.SystemCalls use has_report_form, linux_calls, report, same_name, trusts_nothing
 from RattleLinux.Vectored use options_in, with_flags
 from RattleLists.Cases use by_test
 from X86.Base.Bits use ofNat
@@ -155,7 +155,7 @@ has_two_events _ never = absurd never
 
 -- The program makes one call, which may itself be a report.
 an_extra_report_is_wrong :
-    (any_call : HarmlessCall) → ¬ (IsExecutableOf (compiled any_call) reporting)
+    (any_call : HarmlessCall) → ¬ (IsExecutableOf trusts_nothing (compiled any_call) reporting)
 an_extra_report_is_wrong any_call claim =
     let (first, found, (exits, has_reported)) =
       when_loaded (loaded reporting) ReportsTwice it_reports_twice in

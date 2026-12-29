@@ -24,18 +24,20 @@ from RattleBehavior.Proofs.Behavior use
     steps_to
 from RattleBehavior.Proofs.Statics use same_run, same_steps, still_fair
 from RattleDenotation.Operations use Builtin, abort, await_reply, on_world
-from RattleDenotation.Platform use Event, SystemCall, calls_in
+from RattleDenotation.Platform use
+    Event, SystemCall, SystemRequest, calls_in, map_refused, replied, requested, spawn_refused
 from RattleDenotation.Program use Program
 from RattleGuarantees.Calls use calls_of, count
 from RattleGuarantees.Crates use CrateCode, link
 from RattleGuarantees.Guarantee use Assumptions, Claim, IsCorrect, MayEndAs, may_block
-from RattleGuarantees.Limit use DoesOnly, KeepsWithin, RequestsOnly
+from RattleGuarantees.Limit use DoesOnly, IsRequestable, KeepsWithin, RequestsOnly
 from RattleGuarantees.Proofs.Termination use fair_with_more, on_fair_runs
 from RattleGuarantees.Verified use IsCorrectForAllInputs, IsVerified
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use FunctionId, user_abort
 from RattleLanguage.Target use x86_64
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use
+    Trust, linux_calls, linux_calls_trusting, map_file, report, same_name, trusts_nothing
 from RattleLinuxDescriptors.Proofs.Seen use IsSeenOf, same_calls, with_refusals
 from RattleLinuxInputs.Inputs use Inputs, linux_loader
 from RattleMachine.Fairness use Run, in_calls
@@ -44,6 +46,7 @@ from RattleMachine.Thread use Thread, at_node
 from RattleThreads.Proofs.Endless.Extend use is_true
 from RattleTrees.Node use op
 from X86.Isa use x86Isa
+from X86.Proofs.Basics use by_cases
 from X86User.Abi.Elf use File
 from X86User.Linux.Execve.Loaded use Launch, loadable
 from X86User.Linux.Host use Host
@@ -56,7 +59,7 @@ from std.Bool use Bool, cond, false, true
 from std.HLevel use ⊥_prop
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use Lift, inl, inr, ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop, ◌⊎◌
-from std.Option use Option, none, some
+from std.Option use Option, none, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Traces
@@ -69,6 +72,47 @@ same_parts [ _ ] [] _ _ never = absurd grind_qf
 same_parts (_ ∷ _) [] _ _ never = absurd grind_qf
 same_parts (_ ∷ a) (_ ∷ b) x y same =
     let rest = same_parts a b x y grind_qf in (grind_qf rest.0, rest.1)
+
+-- ## What a program asks for, whatever it trusts
+
+is_in_both : (trust : Trust) (name : String) (row : SystemCall)
+    → linux_calls_trusting trust name ≡ some row
+    → (plain : SystemCall) × (linux_calls name ≡ some plain) × (row.footprint ≡ plain.footprint)
+is_in_both trust name row found =
+    by_cases (same_name "report" name)
+      (λ on.
+        (report, rw on refl, λ i. (some-injective row report (sym found ∙ rw on refl) i).footprint))
+      λ off.
+        by_cases (same_name "mmap" name)
+          (λ on. (map_file trusts_nothing, rw (off, on) refl,
+            λ i. (some-injective row (map_file trust) (sym found ∙ rw (off, on) refl) i).footprint))
+          λ other. (row, rw (off, other) (rw (off, other) at found), refl)
+
+asks_whatever_it_trusts : (trust : Trust) (Allowed : Builtin → Type 0) (trace : List Event)
+    → RequestsOnly (linux_calls_trusting trust) Allowed trace
+    → RequestsOnly linux_calls Allowed trace
+asks_whatever_it_trusts _ _ [] _ = tt
+asks_whatever_it_trusts trust Allowed (requested _ it ∷ rest) (first, later) =
+    let (plain, listed, same) = is_in_both trust it.name first.row first.listed in
+    (record {
+      operands = first.operands;
+      allowed = first.allowed;
+      row = plain;
+      listed = listed;
+      header = first.header;
+      list = first.list;
+      footprint = first.footprint;
+      has_footprint =
+          (λ i. sym same i first.header first.list first.operands) ∙ first.has_footprint;
+      arguments = first.arguments;
+    },
+      asks_whatever_it_trusts trust Allowed rest later)
+asks_whatever_it_trusts trust Allowed (replied _ _ ∷ rest) all =
+    asks_whatever_it_trusts trust Allowed rest all
+asks_whatever_it_trusts trust Allowed (map_refused _ ∷ rest) all =
+    asks_whatever_it_trusts trust Allowed rest all
+asks_whatever_it_trusts trust Allowed (spawn_refused _ ∷ rest) all =
+    asks_whatever_it_trusts trust Allowed rest all
 
 only_grows : (f : ℕ → ℕ)
     → ((time : ℕ) → f time ≤ f (suc time))
@@ -230,18 +274,20 @@ mod _ (config : RuntimeConfig) (program : Program) (main : FunctionId) where
         within.panics _ (first, starts, same_steps program (as_loaded config program).statics steps)
     shown_panic _ _ _ never = absurd (cc only never)
 
-  shows_only : (limit : Option (Builtin → Type 0))
-      → program.system_calls ≡ linux_calls
+  shows_only : (trust : Trust) (limit : Option (Builtin → Type 0))
+      → program.system_calls ≡ linux_calls_trusting trust
       → ((first : State)
           → StartsIn (source_of config program main) first
           → KeepsWithin (as_loaded config program) (source_of config program main).main limit)
       → (seen : Snapshot) → ∥ IsShown seen ∥₁
       → ShowsOnly limit seen
-  shows_only none _ _ _ _ = tt
-  shows_only (some _) on_linux keeps seen shown = λ may passes.
+  shows_only _ none _ _ _ _ = tt
+  shows_only trust (some _) on_linux keeps seen shown = λ may passes.
       (∥∥₁_elim shown ∥∥₁_prop λ it.
-          subst (λ table. ∥ RequestsOnly table (λ operation. may operation ≡ true) seen.trace ∥₁)
-            on_linux (shown_requests (keeps _ it.2 may passes) seen it),
+          ∥∥₁_map
+            (subst (λ table. ∥ RequestsOnly table (λ operation. may operation ≡ true) seen.trace ∥₁)
+              on_linux (shown_requests (keeps _ it.2 may passes) seen it))
+            (asks_whatever_it_trusts trust _ seen.trace),
         λ same. is_true _ (
           ∥∥₁_elim shown ∥∥₁_prop λ (run, time, starts, explains).
             shown_panic (keeps _ starts may passes) starts explains.0 (steps_to run time) same))
@@ -344,11 +390,12 @@ mod _ {κ μ} (config : RuntimeConfig) (program : Program) (main : FunctionId) {
         (never_halts why.run endless)
 
   runs_well :
-      {host : UserConfig} {may_hang : HangingCalls} {start : Process} (allocator : Allocator)
-      → program.system_calls ≡ linux_calls
+      (trust : Trust) {host : UserConfig} {may_hang : HangingCalls} {start : Process}
+      (allocator : Allocator)
+      → program.system_calls ≡ linux_calls_trusting trust
       → RunsAs source host may_hang start (linux_with allocator)
       → RunsWell source claim host may_hang start (linux_with allocator)
-  runs_well {may_hang} _ on_linux runs = record {
+  runs_well trust {may_hang} _ on_linux runs = record {
     is_defined = runs.is_defined;
     keeps_to_subset = runs.keeps_to_subset;
     has_rights = runs.has_rights;
@@ -357,7 +404,7 @@ mod _ {κ μ} (config : RuntimeConfig) (program : Program) (main : FunctionId) {
     keeps = λ now reached.
         let shown = runs.is_explained now reached in
         keeps_claim (snapshot now) (∥∥₁_elim shown ∥∥₁_prop (from_mir (snapshot now))) (
-          shows_only config program main claim.limit on_linux
+          shows_only config program main trust claim.limit on_linux
             (λ first starts. (correct first starts).keeps_limit) (snapshot now) shown);
     is_explained = runs.is_explained;
     has_cause = runs.is_allowed;
@@ -383,11 +430,12 @@ when_launched is_correct file launch loads _ _ first begins =
       (record { is_given = inputs_are_possible file launch loads; starts = (first, begins) })
 
 pub correct_meets_claim {κ μ} :
-    {config : RuntimeConfig} {program : Program} {main : FunctionId} {claim : Inputs → Claim {κ, μ}}
+    {trust : Trust} {config : RuntimeConfig} {program : Program} {main : FunctionId}
+    {claim : Inputs → Claim {κ, μ}}
     → IsCorrectForAllInputs linux_loader program main claim
-    → (file : File) → IsCompiledFrom config program main file
-    → MeetsClaim config program main claim file
-correct_meets_claim {config} {program} {main} is_correct file compiled = record {
+    → (file : File) → IsCompiledFrom trust config program main file
+    → MeetsClaim trust config program main claim file
+correct_meets_claim {trust} {config} {program} {main} is_correct file compiled = record {
   loads = compiled.is_executable.loads;
   no_writable_code = compiled.is_executable.no_writable_code;
   locals_size = compiled.is_executable.locals_size;
@@ -397,37 +445,39 @@ correct_meets_claim {config} {program} {main} is_correct file compiled = record 
       let correct =
         when_launched is_correct file launch starts.machine.1.loads
           compiled.is_executable.locals_size config in
-      runs_well given program main correct allocator compiled.is_for_linux.1 (
+      runs_well given program main correct trust allocator compiled.is_for_linux.1 (
         compiled.is_executable.runs host launch may_hang start (is_safe given program main correct)
           is_host starts allocator);
 }
 
 pub executable_meets_claim {κ μ} :
-    {config : RuntimeConfig} {limits : CompilationConfig} {crates : List CrateCode}
+    {trust : Trust} {config : RuntimeConfig} {limits : CompilationConfig} {crates : List CrateCode}
     {main : FunctionId} {claim : Inputs → Claim {κ, μ}}
-    → IsVerified x86_64 limits linux_calls linux_loader crates main claim
-    → (file : File) → IsCompiledFrom config (link x86_64 limits linux_calls crates) main file
-    → MeetsClaim config (link x86_64 limits linux_calls crates) main claim file
+    → IsVerified x86_64 limits (linux_calls_trusting trust) linux_loader crates main claim
+    → let program = link x86_64 limits (linux_calls_trusting trust) crates in
+      (file : File)
+      → IsCompiledFrom trust config program main file
+      → MeetsClaim trust config program main claim file
 executable_meets_claim verified = correct_meets_claim verified.correct
 
 -- Under any scheduler, what has been seen so far is a trace of MIR that follows the table of
 -- descriptors. So a theorem about such traces is one about the executable.
 pub shows_mir_by_the_table {κ μ} :
-    {config : RuntimeConfig} {limits : CompilationConfig} {crates : List CrateCode}
+    {trust : Trust} {config : RuntimeConfig} {limits : CompilationConfig} {crates : List CrateCode}
     {main : FunctionId} {claim : Inputs → Claim {κ, μ}} {file : File}
-    → let program = link x86_64 limits linux_calls crates in
-      (meets : MeetsClaim config program main claim file) (host : Host) (launch : Launch)
+    → let program = link x86_64 limits (linux_calls_trusting trust) crates in
+      (meets : MeetsClaim trust config program main claim file) (host : Host) (launch : Launch)
       (may_hang : HangingCalls) (start now : Process)
       → IsHost (launched launch meets.locals_size (source_of config program main)) host launch
-      → IsStart host may_hang file launch start
+      → IsStart trust host may_hang file launch start
       → Reachable x86Isa host.config linux (outside may_hang) start now
       → ∥ IsSeenOf linux_loader program main
           (inputs_of launch)
           (is_open start.machine.kernel)
           (snapshot now).trace ∥₁
-shows_mir_by_the_table {config} {limits} {crates} {main} {claim} {file} meets host launch may_hang
-      start now is_host starts reached =
-    let program = link x86_64 limits linux_calls crates in
+shows_mir_by_the_table {trust} {config} {limits} {crates} {main} {claim} {file} meets host launch
+      may_hang start now is_host starts reached =
+    let program = link x86_64 limits (linux_calls_trusting trust) crates in
     let runs = usually_runs_well (meets.runs host launch may_hang start is_host starts) in
     ∥∥₁_map (runs.is_explained now reached) λ shown.
       let (trace, is_possible, is_seen) =

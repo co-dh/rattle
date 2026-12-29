@@ -90,6 +90,8 @@ pub struct Theorem {
     pub(crate) typed_with: Option<CompilationConfig>,
     /// The least `max_type_depth` of the programs that it is about.
     pub(crate) type_depth: u32,
+    /// The text of `main`'s `requires trust`, if it has one.
+    pub(crate) trust: Option<Name>,
     pub(crate) leveled: Leveled,
     /// The other items that its proofs use. A lower layer also lists its own, so that each leads back to
     /// where the layer is entered.
@@ -432,6 +434,7 @@ impl Prover {
                 laws: &assumed,
                 is_sliced: selection.is_sliced,
                 type_depth,
+                summaries: &headers.summaries,
             };
             layers = Some(gathering.add(&plan, &selected, &headers, &mut hiding, &mut project)?);
             if !selection.is_sliced {
@@ -488,6 +491,7 @@ impl Encode for Theorem {
         out.write_bytes(self.typing.as_slice());
         self.typed_with.encode(out);
         self.type_depth.encode(out);
+        self.trust.encode(out);
         self.leveled.encode(out);
         self.used.encode(out);
         self.items.encode(out);
@@ -511,6 +515,7 @@ impl Encode for Theorem {
         let typing = read_bytes(input)?;
         let typed_with = Option::decode(input)?;
         let type_depth = u32::decode(input)?;
+        let trust = Option::decode(input)?;
         let leveled = Leveled::decode(input)?;
         let used = IdVec::decode(input)?;
         let items = IdVec::decode(input)?;
@@ -531,6 +536,7 @@ impl Encode for Theorem {
             typing,
             typed_with,
             type_depth,
+            trust,
             leveled,
             used,
             items,

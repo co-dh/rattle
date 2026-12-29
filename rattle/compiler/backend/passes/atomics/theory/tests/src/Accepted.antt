@@ -7,6 +7,7 @@ from Prim.Native.Nat use ℕ
 use RattleLanguage.Syntax as Mir
 from RattleLanguage.Syntax use Function, seq_cst
 from RattleLanguage.Target use x86_64
+from RattleLinux.SystemCalls use Trust
 from RattleMachine.Machine use returned
 from RattleMirOptimizer.Foreign use no_code_is_tame
 from RattleMirOptimizerTests.Returning use seven
@@ -18,7 +19,7 @@ from RattleOneThreadTests.Programs use
     atomic, atomic_updates, checking, comparing, exchanging, main_with, new_types, number,
     old_types, plain, plainly
 from RattlePruningTests.Accepted use MayReturnSeven, may_end
-from RattlePruningTests.Programs use byte_type, linked
+from RattlePruningTests.Programs use byte_type, linked, linked_trusting
 from native.Bool use eqb
 from std.Bool use false, true
 from std.List use [], ◌++◌
@@ -57,8 +58,9 @@ main_is_plain =
                 (replacing (exchange 9 0) (replacing (exchange 6 7) keeps_checking))))))
         (keeping (staying refl) no_statements))
 
-pub is_made_plain : IsMadePlain (linked atomic) (linked plain).functions
-is_made_plain = record {
+pub is_made_plain : (trust : Trust)
+    → IsMadePlain (linked_trusting trust atomic) (linked_trusting trust plain).functions
+is_made_plain trust = record {
   is_tame = no_code_is_tame;
   aligns = x86_64_aligns;
   each = λ id.

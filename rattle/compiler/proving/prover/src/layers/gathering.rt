@@ -18,6 +18,7 @@ use crate::{Contracts, Error, Theorem, link};
 use antt::{Module, Project};
 use base::{IdVec, ItemId, Name, checked};
 use goals::{Library, Opaque, Plan};
+use statements::Summaries;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
@@ -29,6 +30,7 @@ pub struct Gathering<'g> {
     pub laws: &'g [Name],
     pub is_sliced: bool,
     pub type_depth: u32,
+    pub summaries: &'g Summaries,
 }
 
 impl Gathering<'_> {
@@ -134,6 +136,7 @@ impl Gathering<'_> {
             typing: IdVec::new(),
             typed_with: None,
             type_depth: self.type_depth,
+            trust: statements::trust_of(krate, self.summaries),
             leveled,
             used: IdVec::from_vec(needs),
             items: IdVec::from_vec(items),

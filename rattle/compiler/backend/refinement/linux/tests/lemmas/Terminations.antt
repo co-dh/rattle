@@ -18,6 +18,7 @@ from RattleBehavior.Behavior use crashed, running
 from RattleBehaviorTests.OneCall use HarmlessCall, never_hangs
 from RattleDenotation.Platform use Event, requested
 from RattleLanguage.Options use all, any, is_some
+from RattleLinux.SystemCalls use trusts_nothing
 from X86.Base.Bits use ofNat
 from X86.Init use ◌==◌
 from X86.Std.List use countP, range
@@ -229,7 +230,8 @@ EndsUnder given file signal expected =
       λ first.
         ending_of (
           later
-            (once_sent (sending signal) (record (in_world first) { world = subscription_at given }))
+            (once_sent (sending signal)
+              (record (in_world first) { world = subscription_at trusts_nothing given }))
             300)
         ≡ expected
 
@@ -269,7 +271,7 @@ unfolding x86_user-specs-Proofs-Unfold-all proceed
 does_raise = (refl, refl)
 
 raising_it_is_wrong : (call : HarmlessCall)
-    → ForBoth λ signal. ¬ (IsExecutableOf (compiled call) (elf_with (raise signal)))
+    → ForBoth λ signal. ¬ (IsExecutableOf trusts_nothing (compiled call) (elf_with (raise signal)))
 raising_it_is_wrong call = (rejects call (elf_with (raise SIGTERM)) SIGTERM does_raise.0,
     rejects call (elf_with (raise SIGQUIT)) SIGQUIT does_raise.1)
 
@@ -291,14 +293,14 @@ catching_is_a_crash = ((refl, refl), (refl, refl))
 
 is_wrong : (call : HarmlessCall) (file : File)
     → WhenLoaded (loaded file) GoesOnAsCrashed
-    → ¬ (IsExecutableOf (compiled call) file)
+    → ¬ (IsExecutableOf trusts_nothing (compiled call) file)
 is_wrong call file goes_on claim =
     let (first, found, (_, crashes)) = when_loaded (loaded file) GoesOnAsCrashed goes_on in
     has_not_crashed (runs_as call file first found claim) _
       (later_is_reached never_hangs (in_world first) 200) crashes
 
 ignoring_it_is_wrong : (call : HarmlessCall)
-    → ForBoth λ signal. ¬ (IsExecutableOf (compiled call) (handling signal 1 hang))
+    → ForBoth λ signal. ¬ (IsExecutableOf trusts_nothing (compiled call) (handling signal 1 hang))
 ignoring_it_is_wrong call = (is_wrong call (handling SIGTERM 1 hang) ignoring_is_a_crash.0,
     is_wrong call (handling SIGQUIT 1 hang) ignoring_is_a_crash.1)
 

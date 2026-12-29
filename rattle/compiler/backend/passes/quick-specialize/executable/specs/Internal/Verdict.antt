@@ -31,6 +31,7 @@ from RattleLanguage.Options use any, is_some
 from RattleLanguage.Syntax use FunctionId
 from RattleLanguage.Value use Callee
 from RattleLemmas.Options use IfSome
+from RattleLinux.SystemCalls use trusts_nothing
 from RattlePruning.Names use in_function, in_impl, in_static, in_thread_local, in_type_definition
 from RattleTables.Table use IsIn, gather
 from native.Bool use eqb
@@ -80,10 +81,10 @@ always_stays (Kinds.«Type» _) = false
 always_stays (Kinds.Impl _) = false
 always_stays _ = true
 
-mod _ (limits : CompilationConfig) (crates : List Crate) (main : FunctionId)
-    (shares : List Share) (origins : List Origin) (known : Known) (keeps is_whole : ℕ → Bool) where  -- whether a function has its thunk, or a type or an impl its recipe
+mod _ (limits : CompilationConfig) (crates : List Crate) (main : FunctionId) (shares : List Share)
+    (origins : List Origin) (known : Known) (keeps is_whole : ℕ → Bool) where  -- whether a function has its thunk, or a type or an impl its recipe
   abbrev pub source : Program
-  source = program_of limits (map code_of crates)
+  source = program_of trusts_nothing limits (map code_of crates)
 
   abbrev pub AreKept : List ℕ → Type 0
   AreKept = Every λ id. keeps id ≡ true

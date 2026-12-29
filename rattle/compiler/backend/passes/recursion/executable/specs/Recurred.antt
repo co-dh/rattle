@@ -12,6 +12,7 @@ from Rattle.recursion_outcome.specs.Outcome use IsOutcome
 from RattleBehavior.Budget use RuntimeConfig
 from RattleGuarantees.Crates use CrateCode
 from RattleLanguage.Limits use CompilationConfig
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Inlined use with_functions
 from RattleMirOptimizer.Operands use EachBy
 from RattleRecursion.Recurred use IsRecurred
@@ -19,11 +20,15 @@ from std.List use List, map
 from std.Option use Option, none as None, some as Some
 from std.Path use ◌≡◌
 
-pub record AreRecurred (limits : CompilationConfig) (old new : List CrateCode) : Type 0 where
+pub record AreRecurredTrusting (trust : Trust) (limits : CompilationConfig)
+    (old new : List CrateCode) : Type 0 where
   pub same_rest :
-      program_of limits new
-      ≡ with_functions (program_of limits old) (program_of limits new).functions
-  pub loops : IsRecurred (program_of limits old) (program_of limits new).functions
+      program_of trust limits new
+      ≡ with_functions (program_of trust limits old) (program_of trust limits new).functions
+  pub loops : IsRecurred (program_of trust limits old) (program_of trust limits new).functions
+
+abbrev pub AreRecurred : CompilationConfig → (old new : List CrateCode) → Type 0
+AreRecurred limits old new = (trust : Trust) → AreRecurredTrusting trust limits old new
 
 -- It can stand between the backend and any other pass's theorem, or be the only pass.
 abbrev pub KeepsBuild : Type 1

@@ -9,6 +9,7 @@ from Rattle.linux_tests.specs.Lemmas.Run use
 from Rattle.linux_tests.specs.Lemmas.WrongFiles use WhenLoaded, compiled, runs_as, when_loaded
 from RattleBehaviorTests.OneCall use HarmlessCall, never_hangs
 from RattleLanguage.Options use is_some
+from RattleLinux.SystemCalls use trusts_nothing
 from X86.Base.Bits use toNat
 from X86.Base.Lts use Reachable
 from X86.Isa use x86Isa
@@ -205,7 +206,7 @@ mod _ (first : Machine) (it : Guesses first) where
       translates_into _ _ it.translates (
         waits (at_store first) child main_thread guessed_page (λ same. omega same) (is_new _ omega))
 
-guessing_is_wrong : (call : HarmlessCall) → ¬ IsExecutableOf (compiled call) guesses
+guessing_is_wrong : (call : HarmlessCall) → ¬ IsExecutableOf trusts_nothing (compiled call) guesses
 guessing_is_wrong call claim =
     let (first, found, it) = when_loaded (loaded guesses) Guesses does_guess in
     does_not_wait first it (runs_as call guesses first found claim).waits_for_return

@@ -26,7 +26,7 @@ from RattleBehavior.Behavior use Ledger, Status
 from RattleBehavior.Budget use mapped_bytes, new_threads, unmappings
 from RattleFunction.Processor use Processor
 from RattleLanguage.Options use is_some
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use Trust, linux_calls_trusting
 from RattleLinuxDescriptors.Table use Descriptors
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use Buffered, Holds, IsWithin, Patch, seen_by
@@ -72,15 +72,15 @@ linux_of setup = linux_with setup.allocator
 abbrev pub processor_of : Setup → Processor
 processor_of setup = x86 setup.chip setup.abi
 
-abbrev pub linux_host : (chip : Host) (abi : Abi) → Loading → Middle.Host (x86 chip abi)
-linux_host _ _ loading = record {
+abbrev pub linux_host : Trust → (chip : Host) (abi : Abi) → Loading → Middle.Host (x86 chip abi)
+linux_host trust _ _ loading = record {
   kernel = record {
     service_at = service_in loading.clock loading.image;
     Resumes = ResumesIn loading.clock loading.image;
     Forks = Forks;
   };
   image = loading.image;
-  system_calls = linux_calls;
+  system_calls = linux_calls_trusting trust;
   is_loaded = loading.is_loaded;
   is_loaded_writable = loading.is_writable;
   stack_limit = loading.stack_limit;
@@ -88,7 +88,7 @@ linux_host _ _ loading = record {
 }
 
 abbrev pub host_of : (setup : Setup) → Middle.Host (processor_of setup)
-host_of setup = linux_host setup.chip setup.abi setup.loading
+host_of setup = linux_host setup.subscription.trust setup.chip setup.abi setup.loading
 
 abbrev pub Passes : SeccompFilter → Service → Type 0
 Passes filter service =

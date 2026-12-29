@@ -4,7 +4,7 @@
 -- Pruning first, in a program that has foreign code.
 
 from Prim.Native.Nat use ℕ
-from Rattle.beside.specs.Beside use BuildsBeside, IsCompiledBeside, program_beside
+from Rattle.beside.specs.Beside use BuildsBeside, IsCompiledTrusting, program_beside
 from Rattle.beside.specs.Lemmas use still_closed, was_closed
 from Rattle.codegen.specs.Crate use Crate
 from Rattle.codegen.specs.Internal.Copies use with_foreign
@@ -22,6 +22,7 @@ from RattleGuarantees.Crates use CrateCode
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use Ty, u8
 from RattleLanguage.Types use scalar
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Foreign use Foreign, IsTame
 from RattlePruning.Proofs.Crates use reached_without
 from RattlePruning.Proofs.Theorem use pruning_composes, pruning_needs_no_more
@@ -30,40 +31,44 @@ from RattlePruning.Reaching use is_main
 from std.List use List, map
 from std.Path use refl, subst, ◌∙◌
 
-mod _ (limits : CompilationConfig) (old new : List CrateCode) (main : ℕ)
-    (it : KeepsRoots limits old new main) (foreign : Foreign) (is_tame : IsTame foreign) where
-  pruned : IsPruned (program_beside foreign limits old) main (items_of (program_of limits new))
+mod _ (trust : Trust) (limits : CompilationConfig) (old new : List CrateCode) (main : ℕ)
+    (it : KeepsRoots trust limits old new main) (foreign : Foreign) (is_tame : IsTame foreign) where
+  pruned :
+      IsPruned
+        (program_beside trust foreign limits old)
+        main
+        (items_of (program_of trust limits new))
   pruned = record {
     is_tame = is_tame;
     keeps = λ id reached.
-        (keeps_main limits old new main it).keeps id
-          (reached_without (program_of limits old) foreign reached);
+        (keeps_main trust limits old new main it).keeps id
+          (reached_without (program_of trust limits old) foreign reached);
   }
 
   carries_back : (config : RuntimeConfig) (bytes : List ℕ)
-      → IsCompiledBeside foreign limits config new main bytes
-      → IsCompiledBeside foreign limits config old main bytes
+      → IsCompiledTrusting trust foreign limits config new main bytes
+      → IsCompiledTrusting trust foreign limits config old main bytes
   carries_back config bytes built = record {
     if_closed = λ closed.
         let compiled = built.if_closed (
-          still_closed (program_of limits new) foreign (
-            is_still_closed limits old new main it
-              (was_closed (program_of limits old) foreign closed))) in
+          still_closed (program_of trust limits new) foreign (
+            is_still_closed trust limits old new main it
+              (was_closed (program_of trust limits old) foreign closed))) in
         let status = scalar (Ty.int u8) in
         record {
           is_for_linux = (refl, refl);
           has_signature =
               λ f found. compiled.has_signature f ((pruned.keeps main is_main).function ∙ found);
           is_executable =
-              replaced_executable _ _ (file_of bytes) refl
+              replaced_executable trust _ _ (file_of bytes) refl
                 (λ _ _. pruning_composes _ _ main _ status pruned)
                 (λ _ _. pruning_needs_no_more _ _ main _ status pruned)
-                (adds_no_locals limits old new main it)
+                (adds_no_locals trust limits old new main it)
                 (subst
                   (λ p.
-                    IsExecutableOf (starting_at config (with_foreign p foreign) main status)
+                    IsExecutableOf trust (starting_at config (with_foreign p foreign) main status)
                       (file_of bytes))
-                  (has_same_rest limits old new main it) compiled.is_executable);
+                  (has_same_rest trust limits old new main it) compiled.is_executable);
         };
   }
 
@@ -74,7 +79,8 @@ pub pruned_beside :
     → BuildsBeside more limits config (map code_of new) main bytes
     → BuildsBeside more limits config (map code_of old) main bytes
 pruned_beside {limits = limits} {old = old} {new = new} {main = main} it built = record {
-  each = λ foreign holds is_tame.
-      carries_back limits _ _ main (from_main limits _ _ main (are_pruned limits old new main it))
-        foreign is_tame _ _ (built.each foreign holds is_tame);
+  each = λ foreign holds is_tame trust.
+      carries_back trust limits _ _ main
+        (from_main trust limits _ _ main (are_pruned limits old new main it trust)) foreign is_tame
+        _ _ (built.each foreign holds is_tame trust);
 }

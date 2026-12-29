@@ -12,7 +12,7 @@ from Rattle.object.specs.Object use Definition
 from Rattle.x64_assembly.specs.Assembly use IsAssembled
 from Rattle.x64_linking.specs.Foreign use HoldsForeign
 from RattleLemmas.Options use IfSome
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use linux_calls_trusting
 from RattleRoutines.Tree use Routine
 from RattleRoutines.Verified use only_functions, trees_of
 from RattleTameRoutines.Tame use routines_are_tame
@@ -28,19 +28,19 @@ completes :
     → Completes all bytes_of definitions
 completes _ _ _ holds = record {
   if_built = λ limits _ crates _ bytes builds. record {
-    meets = λ routines _ are_assembled verified.
+    meets = λ trust routines _ are_assembled verified.
         let closed =
-          still_closed routines limits linux_calls verified.stand_ins crates
+          still_closed routines limits (linux_calls_trusting trust) verified.stand_ins crates
             verified.are_only_called
-            (correct_is_closed limits linux_calls (only_functions verified.stand_ins ∷ crates)
-              verified.typed verified.loads) in
+            (correct_is_closed limits (linux_calls_trusting trust)
+              (only_functions verified.stand_ins ∷ crates) verified.typed verified.loads) in
         let compiled =
           builds.each (trees_of routines) (holds _ routines are_assembled)
-            (routines_are_tame routines) in
+            (routines_are_tame routines) trust in
         correct_meets_claim verified.correct (file_of bytes) (compiled.if_closed closed);
-    is_compiled = λ routines are_assembled.
+    is_compiled = λ trust routines are_assembled.
         (builds.each (trees_of routines) (holds _ routines are_assembled)
-          (routines_are_tame routines)).if_closed;
+          (routines_are_tame routines) trust).if_closed;
   };
 }
 

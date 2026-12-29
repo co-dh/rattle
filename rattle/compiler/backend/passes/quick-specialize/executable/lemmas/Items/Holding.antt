@@ -236,7 +236,8 @@ mod _ (scene : Scene)
       → (it : Body) × (id ≡ it.id) × (f ≡ function_of it.item) × (Kept it × Compiled it)
   unchanged_at id f missing is found =
       let (keeps, is_new) = is_kept id f found in
-      let (it, listed, same, is_f) = is_listed scene.limits scene.crates id f (rw is at is_new) in
+      let (it, listed, same, is_f) =
+        is_listed scene.trust scene.limits scene.crates id f (rw is at is_new) in
       (it, same, is_f,
         scene.fit.functions it listed (rw (← same) keeps)
           (rw (← same) (is_unchanged (versions scene) id missing)))
@@ -640,7 +641,7 @@ mod _ (scene : Scene)
         elim (by_choice scene scene.main) [
           | inl (missing, is) ↦
               let (it, listed, same, is_f) =
-                is_listed scene.limits scene.crates scene.main f (rw is at is_new) in
+                is_listed scene.trust scene.limits scene.crates scene.main f (rw is at is_new) in
               let unchanged = has.if_unchanged (is_unchanged (versions scene) scene.main missing) in
               is_like program.declarations it.item f refl (unchanged.each it listed (sym same))
                 (rw is_f) (rw is_f) (rw is_f)
@@ -755,6 +756,7 @@ pub holds_program :
     → IsClosed (source scene)
     → (it : HoldsProgram (running config (linked_in scene) scene.main) objects)
       × (it.choices.tables.copies ≡ startup.copies)
+      × (it.fits.trust ≡ scene.trust)
 holds_program _ scene objects by_thunk startup are_checked enters has_origins {holders = holders}
       runtime filled locals has_foreign closed =
     let copy = runtime.byte_routines in
@@ -773,7 +775,12 @@ holds_program _ scene objects by_thunk startup are_checked enters has_origins {h
         (definitions_of objects) by_thunk enters
         ((tables.0).definitions, tables.2, in_objects objects tables.0 tables.1) in
     (record {
-      fits = record { is_for_x86 = refl; depth_fits = runtime.depth_fits; has_calls = refl };
+      fits = record {
+        is_for_x86 = refl;
+        depth_fits = runtime.depth_fits;
+        trust = scene.trust;
+        has_calls = refl;
+      };
       foreign =
           is_still_held scene.main (copies_in (versions scene)) startup.ids by_thunk enters
             has_foreign;
@@ -793,4 +800,4 @@ holds_program _ scene objects by_thunk startup are_checked enters has_origins {h
       has_holes = has_holes ∙ filled.has_holes;
       fills = rw (has_ids, has_holes) (holds_fills holders objects _ _ locals.has_holders filled);
     },
-      same)
+      same, refl)

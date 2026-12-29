@@ -14,6 +14,7 @@ from RattleLanguage.Syntax use
     Body, Function, Operand, Statement, arm, assign, constant, copy, deref, function, load, operand,
     otherwise, return, skip, store, switch, unreachable, ◌⨾◌
 from RattleLanguage.Value use Value
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMachine.Machine use MayEnd, State, Step, faulted, halted, halts, moves, pauses, returned
 from RattleMachine.Thread use ThreadStep, at_node, new_thread, returns
 from RattleMachineTests.Run use by_running, ending_from, first_memory, placement
@@ -68,8 +69,8 @@ pub chain_composes :
           → Allows new may_hang behavior
           → Allows old may_hang behavior)
 chain_composes composes =
-    composes some_config original optimized (main_call 0) is_optimized (λ _. refl) linux_ignores_ids
-      chain_is_safe
+    composes some_config original optimized (main_call 0) is_optimized (λ _. refl)
+      (linux_ignores_ids trusts_nothing) chain_is_safe
 
 -- ## What a program can show
 
@@ -219,7 +220,7 @@ mod _ (composes : OptimizingComposes) (old new : Code) (safe : IsSafe (usual old
             → Allows (usual old) may_hang behavior)
   kept it =
       composes some_config (on_linux old) (on_linux new).functions (main_call 0) it (λ _. refl)
-        linux_ignores_ids safe
+        (linux_ignores_ids trusts_nothing) safe
 
   shows_more : (status : Status)
       → ¬ (Allows (usual old) nothing_hangs (showing status))

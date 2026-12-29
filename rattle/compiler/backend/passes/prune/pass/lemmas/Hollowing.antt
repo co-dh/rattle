@@ -26,6 +26,7 @@ from RattleGuarantees.Crates use with_id
 from RattleInstances.Program use no_instances
 from RattleLanguage.Limits use CompilationConfig
 use RattleLanguage.Syntax as Mir
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Operands use EachBy, both_empty, both_next
 from RattleMirOptimizer.Proofs.Lists use gathered_from, gathers, in_either
 from RattlePruning.Fields use in_fields
@@ -134,7 +135,7 @@ mod _ {used : ℕ → Bool} {selected : Selection → Bool} where
       subst (λ own. All used (in_thread_local own)) (some-injective _ it same)
   of_thread_local _ it never = absurd (none-ne-some it never)
 
-  mod _ (crates : List Crate) (follow : Every (UnitFollows used selected) crates)
+  mod _ (crates : List Crate) (follow : Every (UnitFollows used selected) crates) (trust : Trust)
       (limits : CompilationConfig) where
     entry_follows : (id : ℕ) (entry : Entry)
         → IsIn (id, entry) (all_entries crates)
@@ -146,7 +147,7 @@ mod _ {used : ℕ → Bool} {selected : Selection → Bool} where
 
     function_follows : (id : ℕ) (it : Mir.Function)
         → used id ≡ true
-        → (program_of limits (map code_of crates)).functions id ≡ some it
+        → (program_of trust limits (map code_of crates)).functions id ≡ some it
         → All used (in_function it) × All selected (by_body it.body)
     function_follows id it is_used found =
         let (entry, listed, picks) =
@@ -156,7 +157,7 @@ mod _ {used : ℕ → Bool} {selected : Selection → Bool} where
 
     impl_follows : (id : ℕ) (it : Mir.Impl)
         → used id ≡ true
-        → (program_of limits (map code_of crates)).declarations.impls id ≡ some it
+        → (program_of trust limits (map code_of crates)).declarations.impls id ≡ some it
         → ImplFollows it
     impl_follows id it is_used found =
         let (entry, listed, picks) =
@@ -167,7 +168,7 @@ mod _ {used : ℕ → Bool} {selected : Selection → Bool} where
     pub covers : (main : ℕ)
         → used main ≡ true
         → Covers
-            (program_of limits (map code_of crates))
+            (program_of trust limits (map code_of crates))
             no_instances main
             (λ id. used id ≡ true)
             λ it. selected it ≡ true

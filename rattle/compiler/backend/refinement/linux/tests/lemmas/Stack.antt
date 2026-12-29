@@ -11,6 +11,7 @@ from Rattle.linux_tests.specs.Lemmas.Run use
 from Rattle.linux_tests.specs.Lemmas.WrongFiles use WhenLoaded, when_loaded
 from RattleBehavior.Behavior use IsSafe, Source, Status, crashed, panicked
 from RattleBehaviorTests.OneCall use never_hangs
+from RattleLinux.SystemCalls use trusts_nothing
 from X86User.Abi.Elf use File
 from X86User.Abi.Signal use SIGILL, SIGSEGV
 from X86User.Linux.Interface use killed
@@ -49,7 +50,7 @@ does_crash = (refl, refl)
 overrunning_is_wrong : (source : Source)
     → source.config.uses_avx512 ≡ false
     → IsSafe (launched launch 0 source)
-    → ¬ (IsExecutableOf source overruns)
+    → ¬ (IsExecutableOf trusts_nothing source overruns)
 overrunning_is_wrong _ is_plain safe claim =
     let (first, found, dies) = when_loaded (loaded overruns) (DiesOf SIGSEGV crashed) does_crash in
     let proof = usually_runs_as (

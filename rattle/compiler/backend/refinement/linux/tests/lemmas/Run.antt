@@ -7,6 +7,7 @@ from Rattle.linux.specs.Executable use
 from Rattle.linux.specs.Observe use Allocation, LinuxEvent
 from RattleBehavior.Behavior use HangingCalls, Source
 from RattleLinux.Proofs use call_table
+from RattleLinux.SystemCalls use trusts_nothing
 from X86.Base.Address use Contents-read
 from X86.Base.Bits use Byte, ofNat, toNat
 use X86.Base.Lts
@@ -278,7 +279,7 @@ stays_empty (latest ∷ earlier) =
         λ agent. by_cases (agent == processor latest) (λ same. rw same) λ other. rw other
 
 abbrev pub no_subscription : Subscription
-no_subscription = subscription_at launch
+no_subscription = subscription_at trusts_nothing launch
 
 abbrev pub in_world : Machine → Process
 in_world machine = record { machine = machine; world = no_subscription; trace = [] }
@@ -286,7 +287,7 @@ in_world machine = record { machine = machine; world = no_subscription; trace = 
 mod _ (may_hang : HangingCalls) (first : Machine) where
   pub starts : (file : File)
       → loaded file ≡ some first
-      → IsStart plain_host may_hang file launch (in_world first)
+      → IsStart trusts_nothing plain_host may_hang file launch (in_world first)
   starts file found = record {
     machine = load_loaded (boot plain_host) file launch _ first found;
     world = refl;

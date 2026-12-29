@@ -31,7 +31,6 @@ from RattleLanguage.Options use is_some, only_if
 from RattleLanguage.Proofs.Value use fits-from_bits
 from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use from_bits
-from RattleLinux.SystemCalls use linux_calls
 from RattleLists.Cases use by_test
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use Holds, IsWithin, Patch, assigned, no_patch, seen_by
@@ -104,7 +103,7 @@ pub record IsMarshaled (setup : Setup) (caller : Caller) (number : Sysno) (allow
       (is_cut : Bool) → is_ordinary_request (Request.syscall number (sent_args args) is_cut) ≡ true
   pub is_traced : sizes_stack number (sent_args args) ≡ false
   pub row : SystemCall
-  pub has_row : linux_calls caller.wants.name ≡ some row
+  pub has_row : (host_of setup).system_calls caller.wants.name ≡ some row
   pub gives_no_pages : caller.wants.maps ≡ none
   pub allows : (trace : List Event) (given : SyscallReply)
       → wellFormedReply allowed args given ≡ true

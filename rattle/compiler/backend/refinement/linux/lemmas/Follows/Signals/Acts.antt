@@ -20,7 +20,8 @@ from Rattle.linux.specs.Lemmas.Follows.Signals.Arrival use
 from Rattle.linux.specs.Lemmas.Follows.Signals.Lists use listing_thread
 from Rattle.linux.specs.Lemmas.Follows.Signals.Remove use stays_on
 from Rattle.linux.specs.Lemmas.Follows.Signals.Steps use knows_mood, seating_group
-from Rattle.linux.specs.Lemmas.Follows.Signals.Subscribed use heard, heard_after, hears_act
+from Rattle.linux.specs.Lemmas.Follows.Signals.Subscribed use
+    heard, heard_after, hears_act, hears_alone
 from Rattle.linux.specs.Observe use LinuxEvent, is_ordinary
 from RattleLanguage.Options use any
 from RattleThreads.Runs use stays
@@ -346,7 +347,9 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
       let each = λ (finds : actionFinds action now.kernel ≡ true).
         acts now.kernel tied.scene.group tied.scene.plain.0 tied.scene.plain.1
           (heard setup.subscription now.events) tied.subscribed.covers.0 has_main action may finds
-          (has_heard ∙ heard_after setup.subscription now.events (Interface.act action)) in
+          (has_heard
+            ∙ heard_after setup.subscription now.events (Interface.act action)
+            ∙ hears_alone (heard setup.subscription now.events) action) in
       let is_stirred : Stirred kernel =
         either (λ (items : List State). kernel ∈ items → Stirred kernel)
           (actionFinds action now.kernel)

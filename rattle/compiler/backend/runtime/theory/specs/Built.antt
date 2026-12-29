@@ -36,7 +36,7 @@ from RattleLanguage.Types use scalar
 from RattleLanguage.Value use Callee, Value, to_function
 from RattleLinux.Proofs use Row, all_rows
 from RattleLinux.Row use narrow_bits
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use Trust, linux_calls_trusting
 from RattleThreads.Build use Build, Region, setting_of, source_in
 from RattleThreads.Stubs use HasImage, IsPublicIn, Knowledge
 from X86.Std.List use ◌∈◌
@@ -157,7 +157,8 @@ mod _ (chip : Chip) (interface : Interface) (linked : Linked)
     pub follows : Follows chip
     pub is_linux : IsLinux chip (abi_for chip interface) build.host.kernel build.host.image
     pub is_for_x86 : build.source.program.declarations.target ≡ x86_64
-    pub has_calls : build.source.program.system_calls ≡ linux_calls
+    pub trust : Trust
+    pub has_calls : build.source.program.system_calls ≡ linux_calls_trusting trust
     pub has_code : HasCode build.host.image linked
     pub has_bytes : (address n : ℕ) → build.host.image.bytes address ≡ some n → n < 256
     pub entry : (routine : Routine) {symbol : Symbol}

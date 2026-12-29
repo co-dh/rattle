@@ -32,6 +32,7 @@ from RattleDenotation.Program use Program, no_foreign_code
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use Function, Ty, u8
+from RattleLinux.SystemCalls use Trust, trusts_nothing
 from RattleMirOptimizer.Foreign use no_code_is_tame
 from RattleMirOptimizer.Inlined use Functions, origin, with_functions
 from RattleMirOptimizer.Optimized use AreDerived, Derived
@@ -45,11 +46,11 @@ from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 abbrev pub nothing : {changed : List Item} → Beside changed
 nothing = record { foreign = no_foreign_code; is_tame = no_code_is_tame; avoids = λ _ _. refl }
 
-mod _ {limits : CompilationConfig} {source new : List Crate} {rewrites : List Rewrite}
-    (rest : Beside (all_changed rewrites)) (are_rewrites : Every IsRewrite rewrites)
-    (applies : Applies limits source rewrites new) where
+mod _ (trust : Trust) {limits : CompilationConfig} {source new : List Crate}
+    {rewrites : List Rewrite} (rest : Beside (all_changed rewrites))
+    (are_rewrites : Every IsRewrite rewrites) (applies : Applies limits source rewrites new) where
   abbrev pub beside : List Crate → Program
-  beside crates = with_foreign (program_in limits crates) rest.foreign
+  beside crates = with_foreign (program_in trust limits crates) rest.foreign
 
   abbrev pub changed : List Item
   changed = all_changed rewrites
@@ -61,11 +62,11 @@ mod _ {limits : CompilationConfig} {source new : List Crate} {rewrites : List Re
   after = (beside new).functions
 
   is_after : (id : ℕ) → after id ≡ replaced changed before id
-  is_after id = ap (λ (it : Program). it.functions id) applies.is_replaced
+  is_after id = ap (λ (it : Program). it.functions id) (applies.is_replaced trust)
 
   pub same_rest : beside new ≡ with_functions (beside source) after
   same_rest =
-      ap (λ it. with_foreign it rest.foreign) applies.is_replaced
+      ap (λ it. with_foreign it rest.foreign) (applies.is_replaced trust)
       ∙ ap (with_functions (beside source)) (sym λ i id. is_after id i)
 
   pub is_defined : (it : Item) → IsIn it changed → after it.id ≡ some (function_of it.item)
@@ -73,7 +74,7 @@ mod _ {limits : CompilationConfig} {source new : List Crate} {rewrites : List Re
 
   pub runs : AreChanged (beside source) after changed (all_exposed rewrites)
   runs = all_runs _ after rewrites applies.are_distinct λ run listed.
-      let alone = applies.suit.each run listed in
+      let alone = (applies.suit trust).each run listed in
       let suits : Suits run (beside source) = record {
         is_for_x86 = alone.is_for_x86;
         has_limits = alone.has_limits;
@@ -160,28 +161,29 @@ pub rewritten_build :
     → Every IsRewrite rewrites
     → Applies limits source rewrites new
     → ((f : Function)
-        → (program_in limits original).functions main ≡ some f
+        → (program_in trusts_nothing limits original).functions main ≡ some f
         → (f.generics.parameter_count ≡ 0) × (f.parameters ≡ []) × (f.result ≡ Ty.int u8))
     → IsBuiltFrom limits config (map code_of new) main bytes
     → IsBuiltFrom limits config (map code_of original) main bytes
 rewritten_build limits config original _ new rewrites main bytes (inl same) are_rewrites given
       has_signature =
     let applies = subst (λ source. Applies limits source rewrites new) same given in
-    optimized_build limits config (map code_of original) (map code_of new) main bytes (record {
-      same_rest = same_rest nothing are_rewrites applies;
-      passes = passes nothing are_rewrites applies;
-      names = names_exist nothing are_rewrites applies;
-      has_signature = has_signature;
-    })
+    optimized_build limits config (map code_of original) (map code_of new) main bytes λ trust.
+      record {
+        same_rest = same_rest trust nothing are_rewrites applies;
+        passes = passes trust nothing are_rewrites applies;
+        names = names_exist trust nothing are_rewrites applies;
+        has_signature = has_signature;
+      }
 rewritten_build limits config original source new _ main bytes (inr plain) are_rewrites applies
       has_signature =
     built_from_first limits config (map code_of original) (map code_of source) (map code_of new)
       main bytes
-      (record {
-        plain_rest = Plain.same_rest limits original source plain;
-        is_plain = Plain.is_plain limits original source plain;
-        last_rest = same_rest nothing are_rewrites applies;
-        passes = passes nothing are_rewrites applies;
-        names = names_exist nothing are_rewrites applies;
+      λ trust. record {
+        plain_rest = Plain.same_rest trust limits original source plain;
+        is_plain = Plain.is_plain trust limits original source plain;
+        last_rest = same_rest trust nothing are_rewrites applies;
+        passes = passes trust nothing are_rewrites applies;
+        names = names_exist trust nothing are_rewrites applies;
         has_signature = has_signature;
-      })
+      }

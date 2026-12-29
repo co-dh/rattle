@@ -373,8 +373,8 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
 file_calls : (setup : Setup) (size file : U64)
     → 0 < toNat size
     → MapsFile setup size file (maps_file_of (toNat file % 2 ^ 32) (toNat size))
-file_calls _ size _ has_bytes = record {
-  row = map_file;
+file_calls setup size _ has_bytes = record {
+  row = map_file setup.subscription.trust;
   is_listed = refl;
   has_size = refl;
   has_bytes = has_bytes;

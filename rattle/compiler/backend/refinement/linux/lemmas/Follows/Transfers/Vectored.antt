@@ -31,7 +31,7 @@ from Rattle.x86_processor.specs.Instruction use Registers
 from RattleLanguage.Bytes use Range
 from RattleLanguage.Proofs.Options use only_if_found
 from RattleLinux.Proofs use Vectored, call_table, vectored_row
-from RattleLinux.SystemCalls use linux_calls, report
+from RattleLinux.SystemCalls use Trust, linux_calls_trusting, report
 from RattleLinux.Vectored use Position, at_cursor, at_offset, sizes_in, vectored, with_flags
 from RattleLists.Cases use by_test
 from RattleMemory.Memory use ThreadId
@@ -101,7 +101,7 @@ mod _ (word : ℕ → U64) where
 
   abbrev IsNamed : (fills : Bool) → ListCall → Type 0
   IsNamed fills it =
-      (linux_calls it.extras.name ≡ some it.meaning)
+      ((trust : Trust) → linux_calls_trusting trust it.extras.name ≡ some it.meaning)
       × ((arguments : List ℕ) (sent : List (List ℕ)) (words : List U64) (allowed : U64 → Bool)
             (args : List Marshalled)
           → Suits (record { name = it.extras.name; arguments = arguments; sent = sent }) words
@@ -131,15 +131,15 @@ mod _ (word : ℕ → U64) where
       by_its_kind (false, with_flags) last =
           let IsNamedIf = λ (test : Bool). IsNamed false (model_if (false, with_flags) test) in
           by_test (reports (false, with_flags) λ i. toNat (word i))
-            (λ does. subst⁻¹ IsNamedIf does (refl, λ _ _ _ _ _. (refl, λ _. refl),
+            (λ does. subst⁻¹ IsNamedIf does (λ _. refl, λ _ _ _ _ _. (refl, λ _. refl),
               λ parts sent.
                 shows_report (toNat (word 0) % 2 ^ 32) (toNat (word 2)) (toNat (word 3))
                   (toNat (word 5) % 2 ^ 32) parts sent does))
-            λ does_not. subst⁻¹ IsNamedIf does_not (refl, λ _ _ _ _ _. (refl, λ _. refl),
+            λ does_not. subst⁻¹ IsNamedIf does_not (λ _. refl, λ _ _ _ _ _. (refl, λ _. refl),
               λ parts _ has_count. shows_whole (rw does_not) refl (last parts has_count) refl)
-      by_its_kind (true, at_cursor) last = (refl, λ _ _ _ _ _. (refl, λ _. refl),
+      by_its_kind (true, at_cursor) last = (λ _. refl, λ _ _ _ _ _. (refl, λ _. refl),
           λ parts _ has_count. shows_whole refl refl (last parts has_count) refl)
-      by_its_kind _ last = (refl, λ _ _ _ _ _. (refl, λ _. refl),
+      by_its_kind _ last = (λ _. refl, λ _ _ _ _ _. (refl, λ _. refl),
           λ parts _ has_count. shows_whole refl refl (last parts has_count) refl)
 
   -- Linux ignores an offset's upper half.
@@ -247,8 +247,8 @@ mod _ (word : ℕ → U64) where
           (has_no_bad_pointer word it setup slot id registers call.0 old is_valid pages
               (never_faults now.kernel),
             (_,
-            enters_phase setup caller entered calm false no_patch sees
-              (λ _. refl) (holding (sent_from old caller.wants)) calm (part_of caller.wants.filled old) []
+            enters_phase setup caller entered calm false no_patch sees (λ _. refl)
+              (holding (sent_from old caller.wants)) calm (part_of caller.wants.filled old) []
               now.process.trace now.events
               (λ is_own. then_steps id sees.scene.is_running (by_kernel is_own gathers) stays)
               sees.scene.ordinary sees.scene.trace (λ _. refl) sees.scene.ledger sees.knows.mood

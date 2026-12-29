@@ -4,7 +4,7 @@
 -- The passes' theorems in the order of a build, where the link declares instances.
 
 from Prim.Native.Nat use ℕ
-from Rattle.beside.specs.Beside use Beside, IsCompiledBeside
+from Rattle.beside.specs.Beside use Beside, IsCompiledTrusting
 from Rattle.beside.specs.Lemmas use still_closed, was_closed
 from Rattle.codegen.specs.Closed use IsClosed
 from Rattle.codegen.specs.Crate use Crate
@@ -34,7 +34,7 @@ from Rattle.pruned.specs.Lemmas.Theorem use replaced_executable
 from Rattle.pruning.specs.Roots use PrunesFrom
 use Rattle.recurred.specs.Lemmas.Closed as Recurred
 from Rattle.recurred.specs.Lemmas.Outcomes use outcomes_suffice
-from Rattle.recurred.specs.Recurred use AreRecurred, IsPassedOver
+from Rattle.recurred.specs.Recurred use AreRecurredTrusting, IsPassedOver
 from Rattle.rewrite.specs.Internal.Applied use Applies, all_changed, all_exposed, program_in
 from Rattle.rewrite.specs.Internal.Rewrite use Describes, IsRewrite, Item
 from Rattle.rewrite.specs.Rewrite use Rewrite
@@ -53,6 +53,7 @@ from RattleLanguage.Options use bind, is_some
 from RattleLanguage.Syntax use Body, Function, FunctionRef, Ty, call, function, u8, ◌⨾◌
 from RattleLanguage.Types use Declarations, scalar
 from RattleLanguage.Value use Callee
+from RattleLinux.SystemCalls use Trust, trusts_nothing
 from RattleMirOptimizer.Inlined use with_functions
 from RattleMirOptimizer.Operands use EachBy
 from RattleMirOptimizer.Optimized use AreDerived
@@ -94,8 +95,9 @@ pub record Passes (limits : CompilationConfig) (original : List Crate) (main : �
   pub rewrites : List Rewrite
   pub others : List ℕ
   pub is_source : IsSourceFor original source
-  pub has_signature :
-      (f : Function) → (program_in limits original).functions main ≡ some f → IsMain f
+  pub has_signature : (f : Function)
+      → (program_in trusts_nothing limits original).functions main ≡ some f
+      → IsMain f
   pub are_rewrites : Every IsRewrite rewrites
   pub applies : Applies limits source rewrites applied
   pub recurs : EachBy IsPassedOver applied recurred
@@ -126,17 +128,20 @@ mod _ {limits : CompilationConfig} {original new : List Crate} {main : ℕ}
     pub has_id : own.id ≡ id
     pub is_kept : IsIn id it.others
     pub describes :
-        Describes (program_in limits it.source).declarations (function_of own.item) callee
+        Describes
+          (program_in trusts_nothing limits it.source).declarations
+          (function_of own.item)
+          callee
 
   abbrev pub CanDeclare : Instances → Type 0
   CanDeclare declared =
       (callee : Callee) (id : ℕ) → IsAmong id (declared callee) → IsDeclarable callee id
 
-  abbrev pub beside : Beside (all_changed it.rewrites) → List Crate → Program
-  beside rest crates = with_foreign (program_in limits crates) rest.foreign
+  abbrev pub beside : Trust → Beside (all_changed it.rewrites) → List Crate → Program
+  beside trust rest crates = with_foreign (program_in trust limits crates) rest.foreign
 
-  mod _ (rest : Beside (all_changed it.rewrites)) (config : RuntimeConfig) (declared : Instances)
-      (can : CanDeclare declared) where
+  mod _ (trust : Trust) (rest : Beside (all_changed it.rewrites)) (config : RuntimeConfig)
+      (declared : Instances) (can : CanDeclare declared) where
     abbrev under : Program → Source
     under = running main config
 
@@ -144,25 +149,26 @@ mod _ {limits : CompilationConfig} {original new : List Crate} {main : ℕ}
     Follows later earlier =
         MayStandIn (declaring (under later) declared) (declaring (under earlier) declared)
 
-    abbrev passes : AreDerived (beside rest it.source) (beside rest it.applied).functions
-    passes = Joining.passes rest it.are_rewrites it.applies
+    abbrev passes :
+        AreDerived (beside trust rest it.source) (beside trust rest it.applied).functions
+    passes = Joining.passes trust rest it.are_rewrites it.applies
 
-    loops : AreRecurred limits (map code_of it.applied) (map code_of it.recurred)
-    loops = outcomes_suffice limits it.applied it.recurred it.recurs
+    loops : AreRecurredTrusting trust limits (map code_of it.applied) (map code_of it.recurred)
+    loops = outcomes_suffice limits it.applied it.recurred it.recurs trust
 
-    abbrev kept : KeepsRoots limits (map code_of it.hollowed) (map code_of new) main
+    abbrev kept : KeepsRoots trust limits (map code_of it.hollowed) (map code_of new) main
     kept = record {
       keeps = it.prunes.keeps;
       all_reached = λ id reaches.
-          it.prunes.all_reached limits id
+          it.prunes.all_reached trust limits id
             (record { first = main; is_first = inl refl; reaches = reaches });
       only_reached = λ id is_kept.
-          let from = it.prunes.only_reached limits id is_kept in
+          let from = it.prunes.only_reached trust limits id is_kept in
           record {
             root = from.first;
             reaches = from.reaches;
             is_whole = λ name reaches.
-                it.prunes.all_reached limits name
+                it.prunes.all_reached trust limits name
                   (record { first = from.first; is_first = from.is_first; reaches = reaches });
           };
       is_filtered =
@@ -176,107 +182,114 @@ mod _ {limits : CompilationConfig} {original new : List Crate} {main : ℕ}
     is_instance callee id is_declared =
         let given = can callee id is_declared in
         let (own, found, exists, says) =
-          Joining.is_described rest it.are_rewrites it.applies given.own given.is_exposed in
+          Joining.is_described trust rest it.are_rewrites it.applies given.own given.is_exposed in
         rw (← given.has_id, describes_one given.describes says)
-          (found, (Joining.runs rest it.are_rewrites it.applies).are_new own.id exists)
+          (found, (Joining.runs trust rest it.are_rewrites it.applies).are_new own.id exists)
 
     after_rewriting :
         MayStandIn
-          (declaring (under (beside rest it.applied)) declared)
-          (plain_source (under (beside rest it.source)))
+          (declaring (under (beside trust rest it.applied)) declared)
+          (plain_source (under (beside trust rest it.source)))
     after_rewriting =
         subst⁻¹
           (λ p.
             MayStandIn (declaring (under p) declared)
-              (plain_source (under (beside rest it.source))))
-          (Joining.same_rest rest it.are_rewrites it.applies)
-          (optimizing_stands_in config (beside rest it.source) (beside rest it.applied).functions
-            declared (main_call main) passes is_instance (λ _. refl) linux_ignores_ids)
+              (plain_source (under (beside trust rest it.source))))
+          (Joining.same_rest trust rest it.are_rewrites it.applies)
+          (optimizing_stands_in config (beside trust rest it.source)
+            (beside trust rest it.applied).functions declared (main_call main) passes is_instance
+            (λ _. refl) (linux_ignores_ids trust))
 
-    after_recurring : Follows (beside rest it.recurred) (beside rest it.applied)
+    after_recurring : Follows (beside trust rest it.recurred) (beside trust rest it.applied)
     after_recurring =
-        subst⁻¹ (λ p. Follows p (beside rest it.applied))
+        subst⁻¹ (λ p. Follows p (beside trust rest it.applied))
           (ap (λ p. with_foreign p rest.foreign) loops.same_rest)
-          (recurring_stands_in config (beside rest it.applied) (beside rest it.recurred).functions
-            declared (main_call main) (record { each = loops.loops.each; is_tame = rest.is_tame })
-            (λ _. refl) linux_ignores_ids)
+          (recurring_stands_in config (beside trust rest it.applied)
+            (beside trust rest it.recurred).functions declared (main_call main)
+            (record { each = loops.loops.each; is_tame = rest.is_tame }) (λ _. refl)
+            (linux_ignores_ids trust))
 
     fold_changes :
-        beside rest it.folded
-        ≡ with_functions (beside rest it.recurred) (beside rest it.folded).functions
-    fold_changes = Folding.same_rest rest.foreign limits it.recurred it.folded it.folds
+        beside trust rest it.folded
+        ≡ with_functions (beside trust rest it.recurred) (beside trust rest it.folded).functions
+    fold_changes = Folding.same_rest trust rest.foreign limits it.recurred it.folded it.folds
 
-    is_folded : IsFolded (beside rest it.recurred) (beside rest it.folded).functions
-    is_folded = Folding.is_folded rest.foreign limits it.recurred it.folded it.folds rest.is_tame
+    is_folded : IsFolded (beside trust rest it.recurred) (beside trust rest it.folded).functions
+    is_folded =
+        Folding.is_folded trust rest.foreign limits it.recurred it.folded it.folds rest.is_tame
 
-    after_folding : Follows (beside rest it.folded) (beside rest it.recurred)
+    after_folding : Follows (beside trust rest it.folded) (beside trust rest it.recurred)
     after_folding =
-        subst⁻¹ (λ p. Follows p (beside rest it.recurred)) fold_changes
-          (folding_stands_in config (beside rest it.recurred) (beside rest it.folded).functions
-            declared (main_call main) is_folded (λ _. refl) linux_ignores_ids)
+        subst⁻¹ (λ p. Follows p (beside trust rest it.recurred)) fold_changes
+          (folding_stands_in config (beside trust rest it.recurred)
+            (beside trust rest it.folded).functions declared (main_call main) is_folded (λ _. refl)
+            (linux_ignores_ids trust))
 
-    after_hollowing : Follows (beside rest it.hollowed) (beside rest it.folded)
+    after_hollowing : Follows (beside trust rest it.hollowed) (beside trust rest it.folded)
     after_hollowing = elim it.hollows [
       | inl same ↦
-          subst⁻¹ (λ crates. Follows (beside rest crates) (beside rest it.folded)) same
+          subst⁻¹ (λ crates. Follows (beside trust rest crates) (beside trust rest it.folded)) same
             (record {
               is_safe = λ safe. safe;
               allows = λ _ _ _ allowed. allowed;
               needs = λ _ _ _ needed. needed;
             })
       | inr hollows ↦
-          subst⁻¹ (λ p. Follows p (beside rest it.folded))
-            (Hollowed.same_rest rest.foreign limits hollows)
+          subst⁻¹ (λ p. Follows p (beside trust rest it.folded))
+            (Hollowed.same_rest trust rest.foreign limits hollows)
             (pruning_stands_in
               (hollow_scene (
-                Hollowed.is_hollowed rest.foreign limits hollows declared
+                Hollowed.is_hollowed trust rest.foreign limits hollows declared
                   (λ callee id is_declared. (can callee id is_declared).is_kept) rest.is_tame))
               (scalar (Ty.int u8)) config)
     ]
 
-    hollowed_closed : IsClosed (beside rest it.folded) → IsClosed (beside rest it.hollowed)
+    hollowed_closed :
+        IsClosed (beside trust rest it.folded) → IsClosed (beside trust rest it.hollowed)
     hollowed_closed closed = elim it.hollows [
-      | inl same ↦ subst⁻¹ (λ crates. IsClosed (beside rest crates)) same closed
-      | inr hollows ↦ Hollowed.stays_closed rest.foreign limits hollows closed
+      | inl same ↦ subst⁻¹ (λ crates. IsClosed (beside trust rest crates)) same closed
+      | inr hollows ↦ Hollowed.stays_closed trust rest.foreign limits hollows closed
     ]
 
     same_declarations :
-        (program_in limits it.hollowed).declarations ≡ (program_in limits it.folded).declarations
+        (program_in trust limits it.hollowed).declarations
+        ≡ (program_in trust limits it.folded).declarations
     same_declarations = elim it.hollows [
-      | inl same ↦ λ i. (program_in limits (same i)).declarations
-      | inr hollows ↦ λ i. (Hollowed.same_rest rest.foreign limits hollows i).declarations
+      | inl same ↦ λ i. (program_in trust limits (same i)).declarations
+      | inr hollows ↦ λ i. (Hollowed.same_rest trust rest.foreign limits hollows i).declarations
     ]
 
     is_first : {root : ℕ}
-        → IsRoot (beside rest it.hollowed) declared main root
+        → IsRoot (beside trust rest it.hollowed) declared main root
         → IsIn root (main ∷ it.others)
     is_first main_is_root = inl refl
     is_first {root} (instance_is_root callee _ _ is_declared) =
         inr (can callee root is_declared).is_kept
 
-    after_pruning : Follows (beside rest new) (beside rest it.hollowed)
+    after_pruning : Follows (beside trust rest new) (beside trust rest it.hollowed)
     after_pruning =
         let scene =
-          declared_scene (beside rest it.hollowed) declared main (items_of (beside rest new))
+          declared_scene (beside trust rest it.hollowed) declared main
+            (items_of (beside trust rest new))
             (record {
               is_tame = rest.is_tame;
-              keeps = λ id reached. same_if_kept limits _ _ main kept id (
-                  it.prunes.all_reached limits id (record {
+              keeps = λ id reached. same_if_kept trust limits _ _ main kept id (
+                  it.prunes.all_reached trust limits id (record {
                     first = reached.root;
                     is_first = is_first reached.is_root;
                     reaches =
-                        reached_without (program_in limits it.hollowed) rest.foreign
+                        reached_without (program_in trust limits it.hollowed) rest.foreign
                           reached.reaches;
                   }));
             }) in
-        subst⁻¹ (λ p. Follows p (beside rest it.hollowed))
-          (ap (λ p. with_foreign p rest.foreign) (has_same_rest limits _ _ main kept))
+        subst⁻¹ (λ p. Follows p (beside trust rest it.hollowed))
+          (ap (λ p. with_foreign p rest.foreign) (has_same_rest trust limits _ _ main kept))
           (pruning_stands_in scene (scalar (Ty.int u8)) config)
 
-    ends_closed : IsClosed (beside rest it.source) → IsClosed (beside rest new)
+    ends_closed : IsClosed (beside trust rest it.source) → IsClosed (beside trust rest new)
     ends_closed closed =
         let (changed, shared) : List ℕ × List ℕ = (passes.changed, passes.shared) in
-        let applied = subst⁻¹ IsClosed (Joining.same_rest rest it.are_rewrites it.applies) (
+        let applied = subst⁻¹ IsClosed (Joining.same_rest trust rest it.are_rewrites it.applies) (
           Optimized.stays_closed (changed ++ shared)
             (λ id. elim (passes.others id) [
               | inl p ↦ inl (in_left id changed shared p)
@@ -288,76 +301,79 @@ mod _ {limits : CompilationConfig} {original new : List Crate} {main : ℕ}
               | inr p ↦ ap is_some (passes.still_shared id p).1
             ])
             (λ id f listed.
-              Joining.names_exist rest it.are_rewrites it.applies id f
+              Joining.names_exist trust rest it.are_rewrites it.applies id f
                 (in_either id changed shared listed))
             closed) in
         let recurred = subst⁻¹ IsClosed loops.same_rest (
           Recurred.stays_closed loops.loops
-            (was_closed (program_in limits it.applied) rest.foreign applied)) in
+            (was_closed (program_in trust limits it.applied) rest.foreign applied)) in
         let folded = subst⁻¹ IsClosed fold_changes (
           Folded.stays_closed is_folded
-            (still_closed (program_in limits it.recurred) rest.foreign recurred)) in
-        still_closed (program_in limits new) rest.foreign (
-          is_still_closed limits _ _ main kept
-            (was_closed (program_in limits it.hollowed) rest.foreign (hollowed_closed folded)))
+            (still_closed (program_in trust limits it.recurred) rest.foreign recurred)) in
+        still_closed (program_in trust limits new) rest.foreign (
+          is_still_closed trust limits _ _ main kept (
+            was_closed (program_in trust limits it.hollowed) rest.foreign (hollowed_closed folded)))
 
     has_fewer_locals :
         HasNoMoreLocals
-          (program_in limits new).declarations
-          (program_in limits it.source).declarations
+          (program_in trust limits new).declarations
+          (program_in trust limits it.source).declarations
     has_fewer_locals =
-        subst (HasNoMoreLocals (program_in limits new).declarations)
+        subst (HasNoMoreLocals (program_in trust limits new).declarations)
           (same_declarations
             ∙ (λ i. (fold_changes i).declarations)
             ∙ (λ i. (loops.same_rest i).declarations)
-            ∙ λ i. (Joining.same_rest rest it.are_rewrites it.applies i).declarations)
-          (adds_no_locals limits _ _ main kept)
+            ∙ λ i. (Joining.same_rest trust rest it.are_rewrites it.applies i).declarations)
+          (adds_no_locals trust limits _ _ main kept)
 
     after_all :
         MayStandIn
-          (declaring (under (beside rest new)) declared)
-          (plain_source (under (beside rest it.source)))
+          (declaring (under (beside trust rest new)) declared)
+          (plain_source (under (beside trust rest it.source)))
     after_all = stands_in_twice after_pruning (
         stands_in_twice after_hollowing
           (stands_in_twice after_folding (stands_in_twice after_recurring after_rewriting)))
 
-  mod _ (rest : Beside (all_changed it.rewrites)) (config : RuntimeConfig) (declared : Instances)
-      (can : CanDeclare declared) (bytes : List ℕ)
-      (built : IsClosed (beside rest new)
-        → Backend.IsExecutableOf
-            (declaring (running main config (beside rest new)) declared)
+  mod _ (trust : Trust) (rest : Beside (all_changed it.rewrites)) (config : RuntimeConfig)
+      (declared : Instances) (can : CanDeclare declared) (bytes : List ℕ)
+      (built : IsClosed (beside trust rest new)
+        → Backend.IsExecutableOf trust
+            (declaring (running main config (beside trust rest new)) declared)
             (file_of bytes)) where
     abbrev Runs : Program → Type 0
-    Runs program = IsClosed program → IsExecutableOf (running main config program) (file_of bytes)
+    Runs program =
+        IsClosed program → IsExecutableOf trust (running main config program) (file_of bytes)
 
-    runs_source : Runs (beside rest it.source)
+    runs_source : Runs (beside trust rest it.source)
     runs_source closed =
-        is_of_the_source _ (running main config (beside rest it.source)) (file_of bytes) refl
-          (λ _ _. after_all rest _ declared can) (has_fewer_locals rest config declared can)
-          (built (ends_closed rest config declared can closed))
+        is_of_the_source trust _ (running main config (beside trust rest it.source)) (file_of bytes)
+          refl (λ _ _. after_all trust rest _ declared can)
+          (has_fewer_locals trust rest config declared can)
+          (built (ends_closed trust rest config declared can closed))
 
-    runs_original : IsSourceFor original it.source → Runs (beside rest original)
-    runs_original (inl same) = subst (λ crates. Runs (beside rest crates)) same runs_source
+    runs_original : IsSourceFor original it.source → Runs (beside trust rest original)
+    runs_original (inl same) = subst (λ crates. Runs (beside trust rest crates)) same runs_source
     runs_original (inr made) = λ closed.
-        let first = beside rest original in
-        let functions = (beside rest it.source).functions in
-        let alone = Plain.is_plain limits original it.source made in
+        let first = beside trust rest original in
+        let functions = (beside trust rest it.source).functions in
+        let alone = Plain.is_plain trust limits original it.source made in
         let is_plain : IsMadePlain first functions = record {
           is_tame = rest.is_tame;
           aligns = alone.aligns;
           each = alone.each;
         } in
-        replaced_executable _ _ (file_of bytes) refl
+        replaced_executable trust _ _ (file_of bytes) refl
           (λ _ _. making_plain_composes _ first functions (main_call main) is_plain)
           (λ _ _. making_plain_needs_no_more _ first functions (main_call main) is_plain)
           (λ _ needed. needed)
           (subst Runs
-            (ap (λ p. with_foreign p rest.foreign) (Plain.same_rest limits original it.source made))
+            (ap (λ p. with_foreign p rest.foreign)
+              (Plain.same_rest trust limits original it.source made))
             runs_source (MadePlain.stays_closed first functions is_plain closed))
 
     compiled :
-        IsClosed (beside rest original)
-        → IsCompiledFrom config (beside rest original) main (file_of bytes)
+        IsClosed (beside trust rest original)
+        → IsCompiledFrom trust config (beside trust rest original) main (file_of bytes)
     compiled closed = record {
       is_for_linux = (refl, refl);
       has_signature = it.has_signature;
@@ -365,5 +381,5 @@ mod _ {limits : CompilationConfig} {original new : List Crate} {main : ℕ}
     }
 
     pub declaring_build :
-        IsCompiledBeside rest.foreign limits config (map code_of original) main bytes
+        IsCompiledTrusting trust rest.foreign limits config (map code_of original) main bytes
     declaring_build = record { if_closed = compiled }

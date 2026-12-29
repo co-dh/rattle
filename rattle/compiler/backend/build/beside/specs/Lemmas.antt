@@ -8,11 +8,9 @@ from Rattle.beside.specs.Beside use Beside, BuildsBeside, IsCompiledBeside, Lack
 from Rattle.codegen.specs.Closed use IsClosed
 from Rattle.codegen.specs.Internal.Copies use with_foreign
 from Rattle.codegen.specs.Internal.Definitions use IsPartOf
-from Rattle.codegen.specs.Lemmas.Closed use correct_is_closed
+from Rattle.codegen.specs.Lemmas.AnyClaim use is_built
 from Rattle.codegen.specs.Program use IsBuiltFrom
 from Rattle.codegen.types use unit-Named as Named
-from Rattle.link.specs.Loading use file_of
-from Rattle.linux.specs.Lemmas.Claim use executable_meets_claim
 from Rattle.mir.specs.Types.Items.ItemFunction use Function
 from Rattle.object.specs.Object use Definition
 from Rattle.x64_linking.specs.Foreign use HoldsForeign
@@ -21,7 +19,6 @@ from RattleBehavior.Budget use RuntimeConfig
 from RattleDenotation.Program use Program, no_foreign_code
 from RattleGuarantees.Crates use CrateCode
 from RattleLanguage.Limits use CompilationConfig
-from RattleLinux.SystemCalls use linux_calls
 from RattleMirOptimizer.Foreign use Foreign, IsTame, no_code_is_tame
 from RattleMirOptimizer.Proofs.Lists use in_left, in_right
 from RattleTables.Table use IsIn
@@ -81,12 +78,7 @@ mod _ {limits : CompilationConfig} {config : RuntimeConfig} {crates : List Crate
   pub is_built_alone :
       IsCompiledBeside no_foreign_code limits config crates main bytes
       → IsBuiltFrom limits config crates main bytes
-  is_built_alone it = record {
-    meets = λ _ verified.
-        executable_meets_claim verified (file_of bytes) (
-          it.if_closed (correct_is_closed limits linux_calls crates verified.typed verified.loads));
-    is_compiled = it.if_closed;
-  }
+  is_built_alone it = is_built λ trust. (it trust).if_closed
 
   pub builds_alone : {more : List Definition}
       → BuildsBeside more limits config crates main bytes

@@ -67,6 +67,7 @@ options:
                             --no-debug-assertions, --edition and --env too
   --sliced                  let a verdict take only what it reaches; the crates below need it too.
                             The typing step then writes only that it passed
+  --trusts-files            let a verdict have a `main` with a `requires trust`, and no other
   --mir                     make a verdict write the MIR that it verified, in place of an executable;
                             `verified compile` reads that file
   --checked-logic FOLDER    the output of the logic step
@@ -204,6 +205,7 @@ pub struct Arguments<'a> {
     pub watches: bool,
     pub is_untracked: bool,
     pub is_sliced: bool,
+    pub trusts_files: bool,
     pub is_trial: bool,
     pub skips_callees: bool,
     pub writes_mir: bool,
@@ -260,6 +262,7 @@ impl<'a> Arguments<'a> {
             watches: false,
             is_untracked: false,
             is_sliced: false,
+            trusts_files: false,
             profile: None,
             is_trial: false,
             skips_callees: false,
@@ -311,6 +314,8 @@ impl<'a> Arguments<'a> {
                 arguments.tests = Tests::Kept;
             } else if word.as_str() == "--sliced" {
                 arguments.is_sliced = true;
+            } else if word.as_str() == "--trusts-files" {
+                arguments.trusts_files = true;
             } else if word.as_str() == "--mir" {
                 arguments.writes_mir = true;
             } else if word.as_str() == "--whole-program" {
@@ -383,6 +388,7 @@ impl<'a> Arguments<'a> {
             ("--checked-logic", self.checked_logic.is_some()),
             ("--untracked", self.is_untracked),
             ("--sliced", self.is_sliced),
+            ("--trusts-files", self.trusts_files),
             ("--contracts", !self.contracts.is_empty()),
             ("--antt", !self.antt_files.is_empty()),
             ("--spec", !self.spec_files.is_empty()),

@@ -3,7 +3,6 @@
 
 -- The model describes every state that is tied, and both machines look the same there.
 
-from Rattle.x86_processor.specs.Lemmas.User.Memory use none_is_filled_at
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.linux.specs.Executable use Subscription, hear, outside, will_reply
 from Rattle.linux.specs.Lemmas.Follows.Buffers use
@@ -25,12 +24,14 @@ from Rattle.linux.specs.Lemmas.Follows.Scene use
     IsScene, Scene, Sees, Setup, allocator_of, host_of, linux_of, one_seat, pages_in, processor_of,
     sleeps_on
 from Rattle.linux.specs.Lemmas.Follows.Signals.Arrival use races_with_none, writes_nothing
+from Rattle.linux.specs.Lemmas.Follows.Trusting use HaveRests
 from Rattle.linux.specs.Lemmas.Follows.UserSteps use in_user_now, user_is_tied
 use Rattle.linux.specs.Observe as Real
 from Rattle.linux.specs.Observe use LinuxEvent, observe, request_of, status_of
 from Rattle.x86_processor.specs.Lemmas.User.Kernel use
     Throughout, avoids_unbuffered, buffer_is_placed, place_is_listed, places
 from Rattle.x86_processor.specs.Lemmas.User.Matches use MemoryMatches, has_right, place_of
+from Rattle.x86_processor.specs.Lemmas.User.Memory use none_is_filled_at
 from Rattle.x86_processor.specs.Lemmas.User.Modeled use Uses, thread_is_modeled, uses_soundly
 from RattleBehavior.Behavior use HangingCalls, Status
 from RattleBehavior.Budget use mapped_bytes, new_threads, unmappings
@@ -741,12 +742,13 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
 
   pub tied_is_modeled : (may_hang : HangingCalls) (world : Subscription) (events : List LinuxEvent)
       → AllAnswerable (real_of threads memory now)
+      → HaveRests world
       → Closed-Modelled
           (linux_of setup)
           (outside may_hang)
           (record { machine = real_of threads memory now; world = world; trace = events })
   unfolding seenBy
-  tied_is_modeled _ world _ answerable = record {
+  tied_is_modeled _ world _ answerable rests = record {
     machine = record {
       threads = λ slot.
           subst
@@ -768,8 +770,8 @@ mod _ {setup : Setup} {threads : List RealThread} {memory : Memory ℕ} {now : S
             is_working tied.scene safe tied.matches
               (subst (λ it. IsThread now slot it (retired slot)) is_here (tied.each slot)).1 in
           let (given, last, fits, may, grants) =
-            may_come world (now.process.tasks work.id) is_over asked admit _ work.waits.0 found
-              after admitted quiet in
+            may_come world slot (now.process.tasks work.id) is_over asked admit _ work.waits.0
+              (rests slot) found after admitted quiet in
           (given, last, hear world (reply slot asked given), fits, (may, refl, grants));
       samples = λ _ _ _ source _ _. (any_sample source, world, refl);
       acts = λ _ _ never. absurd (false≢true never);

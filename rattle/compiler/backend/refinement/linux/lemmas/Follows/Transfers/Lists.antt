@@ -41,7 +41,7 @@ from RattleDenotation.Platform use SystemCall
 from RattleLanguage.Bytes use Range, range
 from RattleLanguage.Options use is_some
 from RattleLemmas.Proofs.Tests use by_equality
-from RattleLinux.SystemCalls use call_name, linux_calls
+from RattleLinux.SystemCalls use Trust, call_name, linux_calls_trusting
 from RattleLinux.Vectored use has_used, sizes_in
 from RattleLists.Cases use by_test
 from RattleMemory.Memory use ThreadId
@@ -107,7 +107,7 @@ pub record IsListCall (word : ℕ → U64) (fills : Bool) (it : ListCall) (old :
   pub has_name : (arguments : List ℕ) → call_name (Sysno.number it.call) arguments ≡ some it.name
   pub has_list : takes_list it.name ≡ true
   pub is_traced : (args : List Arg) → sizes_stack it.call args ≡ false
-  pub is_listed : linux_calls it.extras.name ≡ some it.meaning
+  pub is_listed : (trust : Trust) → linux_calls_trusting trust it.extras.name ≡ some it.meaning
   pub is_shown : ShowsList word fills it
   pub sends_no_signal : List.contains it.raises Raise.sent ≡ false
   pub suits :
@@ -452,7 +452,7 @@ mod _ (word : ℕ → U64) (it : ListCall) where
                 (is_some (has_name i) || sizes_stack it.call (sent_args args))
                 && (request.is_ordinary ∙ row.is_ordinary) i;
             row = it.meaning;
-            has_row = row.is_listed;
+            has_row = row.is_listed setup.subscription.trust;
             gives_no_pages = refl;
             allows = λ trace given holds.
                 let event = reply_shown (in_pieces (sizes_of the_parts)) given asked in

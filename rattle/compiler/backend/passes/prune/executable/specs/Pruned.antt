@@ -15,6 +15,7 @@ from RattleGuarantees.Crates use CrateCode, all_code
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Options use without
 from RattleLanguage.Syntax use FunctionId
+from RattleLinux.SystemCalls use Trust
 from RattlePruning.Crates use KeepsReached
 from RattlePruning.Reaching use Reaches
 from RattleTables.Table use IsIn, gather
@@ -50,12 +51,12 @@ pruned_crate keeps it = record {
 pub record Prunes (old : List Crate) (main : FunctionId) (new : List Crate) : Type 0 where
   pub distinct : HaveDistinctIds old
   pub keeps : ℕ → Bool
-  pub all_reached : (limits : CompilationConfig) (id : ℕ)
-      → Reaches (program_of limits (map code_of old)) main id
+  pub all_reached : (trust : Trust) (limits : CompilationConfig) (id : ℕ)
+      → Reaches (program_of trust limits (map code_of old)) main id
       → keeps id ≡ true
-  pub only_reached : (limits : CompilationConfig) (id : ℕ)
+  pub only_reached : (trust : Trust) (limits : CompilationConfig) (id : ℕ)
       → keeps id ≡ true
-      → Reaches (program_of limits (map code_of old)) main id
+      → Reaches (program_of trust limits (map code_of old)) main id
   pub is_filtered : new ≡ map (pruned_crate keeps) old
 
 abbrev pub PruningBuilds : Type 1
@@ -70,7 +71,7 @@ PruningBuilds =
 
 abbrev pub ArePruned : CompilationConfig → (old new : List CrateCode) (main : FunctionId) → Type 0
 ArePruned limits old new main =
-    KeepsReached (program_of limits old) main (all_code old) (all_code new)
+    (trust : Trust) → KeepsReached (program_of trust limits old) main (all_code old) (all_code new)
 
 -- Before or after the other passes.
 abbrev pub PrunedBuild : Type 1

@@ -256,7 +256,7 @@ mod _ (word : ℕ → U64) where
     is_row false true same rooms = record {
       has_name = refl;
       is_traced = (refl, refl);
-      is_listed = (indirect_call (by_attribute false), refl);
+      is_listed = (indirect_call (by_attribute false), λ _. refl);
       has_kinds = refl;
       has_operands = same;
       are_known = refl;
@@ -282,7 +282,7 @@ mod _ (word : ℕ → U64) where
     is_row fills _ same rooms = record {
       has_name = refl;
       is_traced = (refl, refl);
-      is_listed = (indirect_call (by_attribute fills), refl);
+      is_listed = (indirect_call (by_attribute fills), λ _. refl);
       has_kinds = refl;
       has_operands = same;
       are_known = refl;

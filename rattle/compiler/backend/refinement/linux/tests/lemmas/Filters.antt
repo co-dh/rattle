@@ -23,7 +23,8 @@ from RattleLanguage.Options use all, any, bind, find, is_some, only_if
 from RattleLanguage.Value use Pointer, Value
 from RattleLinux.Proofs use call_table
 from RattleLinux.SystemCalls use
-    Entry, allowed, has_command, has_no_address, has_report_form, lacks_address, same_name
+    Entry, allowed, has_command, has_no_address, has_report_form, lacks_address, same_name,
+    trusts_nothing
 from X86.Base.Bits use ofNat, toNat
 from X86User.Abi.Elf use File
 from X86User.Abi.Sysno use Sysno, decode, number, numbers
@@ -419,7 +420,7 @@ needs_no_other_word _ _ _ needed =
 
 starts : (file : File) (first : Machine)
     → loaded_by (passing seven_calls) file ≡ some first
-    → IsStart plain_host never_hangs file (passing seven_calls) (in_world first)
+    → IsStart trusts_nothing plain_host never_hangs file (passing seven_calls) (in_world first)
 starts file first found = record {
   machine = load_loaded (boot plain_host) file (passing seven_calls) _ first found;
   world = refl;
@@ -429,7 +430,7 @@ starts file first found = record {
 premises_can_be_met :
     IsSafe hello
     × IsHost hello plain_host (passing seven_calls)
-    × (first : Machine) × IsStart plain_host never_hangs only_writes
+    × (first : Machine) × IsStart trusts_nothing plain_host never_hangs only_writes
         (passing seven_calls)
         (in_world first)
 premises_can_be_met =

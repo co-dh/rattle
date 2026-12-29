@@ -8,6 +8,7 @@ from Rattle.linux_tests.specs.Lemmas.Run use
     proceed
 from Rattle.linux_tests.specs.Lemmas.WrongFiles use WhenLoaded
 from RattleBehavior.Behavior use HangingCalls, Status, running
+from RattleLinux.SystemCalls use trusts_nothing
 from X86.Base.Bits use ofNat
 from X86.Init use ◌∈◌
 from X86.Isa use x86Isa
@@ -88,7 +89,10 @@ unfolding x86_user-specs-Proofs-Unfold-all proceed
 needs_its_own_bit = refl
 
 may_come_at_once :
-    may_act (subscription_at (record launch { blocked = ofNat 64 0x800_0000 })) (some resize) ≡ true
+    may_act
+      (subscription_at trusts_nothing (record launch { blocked = ofNat 64 0x800_0000 }))
+      (some resize)
+    ≡ true
 unfolding x86_user-specs-Proofs-Unfold-all
 may_come_at_once = refl
 

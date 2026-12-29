@@ -10,7 +10,7 @@ from RattleCallTable.Abi.Commands use PR_SET_NAME
 from RattleCallTable.Abi.Sysno use Sysno
 from RattleCallTable.Linux.External.Signature use Result, Signature
 from RattleDenotation.Platform use Buffer, Exchange, Footprint, SystemCall
-from RattleDescriptions.Linking.FileMaps {𝓁} use HasFileMap
+from RattleDescriptions.Linking.FileMaps {𝓁} use HasFileMap, TrustsFiles
 from RattleDescriptions.Linking.HostFacts {𝓁} use
     Has64BitPointers, HasSystemCall, HasTarget, Supports, SupportsAtomicPointers, SupportsMapping,
     SupportsSystemCalls, SupportsThreads, fact_for_call
@@ -26,16 +26,16 @@ from RattleLinux.Calls use so_linger
 from RattleLinux.Messages use message
 from RattleLinux.Proofs use attribute_row
 from RattleLinux.SystemCalls use
-    Entry, allowed, command_of, exit_group, exit_operands, linux_calls, map_file, map_operands,
-    may_receive, may_send, may_start, may_take, meaning, report, room_of, row_of, same_name,
-    starts_with, with_size
+    Entry, Trust, allowed, command_of, exit_group, exit_operands, linux_calls_trusting, map_file,
+    map_operands, may_receive, may_send, may_start, may_take, meaning, report, room_of, row_of,
+    same_name, starts_with, trusts_nothing, with_size
 from RattleLinux.Translation use
     Kind, add_operands, allows_counts, any_overlap, are_unanswered, bounds_result, call_with,
     ends_at_first_zero, has_form, has_forms, is_a_size, is_path, is_polled, is_unbounded,
     keeps_apart, kind_of, limit_of, narrow, number_at, size_of_room
 from RattleLinuxHost.Attributes use by_header_of, has_attribute, has_meaning, vetting
-from RattleLinuxHost.Files {𝓁} use has_file_map
-from RattleLinuxHost.Host {𝓁} use linux_host
+from RattleLinuxHost.Files {𝓁} use has_file_map, trusts_files
+from RattleLinuxHost.Host {𝓁} use linux_host, linux_host_trusting
 from RattleLinuxHost.Lists use has_list, row_with
 from RattleLinuxHost.Loading {𝓁} use known_linux_loader
 from RattleLinuxHost.Messages use has_header
@@ -586,11 +586,11 @@ map_footprint : (arguments : List Argument)
 map_footprint [ with_u32 _, with_usize _ ] _ defined = grind_qf only defined
 map_footprint _ fits _ = absurd (cc only fits)
 
-pub has_map : {table : String → Option SystemCall} {name : String}
-    → table name ≡ some map_file
+pub has_map : {trust : Trust} {table : String → Option SystemCall} {name : String}
+    → table name ≡ some (map_file trust)
     → HasCallAs (is_report name) x86_64 table name maps_file
-has_map listed = record {
-  row = map_file;
+has_map {trust} listed = record {
+  row = map_file trust;
   listed = listed;
   loads = λ _ _. (refl, refl);
   has_footprint = λ arguments fits _ defined _ _. map_footprint arguments fits defined;
@@ -602,9 +602,10 @@ has_map listed = record {
 
 -- ---- Each allowed call's signature
 
-abbrev Described : (name : String) → Type 0
-Described name =
-    (signature : CallSignature) × HasCallAs (is_report name) x86_64 linux_calls name signature
+abbrev Described : Trust → (name : String) → Type 0
+Described trust name =
+    (signature : CallSignature) × HasCallAs (is_report name) x86_64 (linux_calls_trusting trust)
+      name signature
 
 abbrev if_false : (test : Bool) → Option (test ≡ false)
 if_false true = none
@@ -614,7 +615,7 @@ abbrev if_nothing : (command : List ℕ) → Option (command ≡ [])
 if_nothing [] = some refl
 if_nothing _ = none
 
-mod _ (name : String) (entry : Entry) where
+mod _ (trust : Trust) (name : String) (entry : Entry) where
   abbrev test_for : Test
   test_for argument = may_take entry (map argument [ 0, 1, 2, 3, 4, 5 ])
 
@@ -623,12 +624,13 @@ mod _ (name : String) (entry : Entry) where
 
   abbrev IsListed : Start → Option Signature → Type 0
   IsListed start found =
-      linux_calls name
+      linux_calls_trusting trust name
       ≡ bind found
           λ row. some (starting start (call_with (on_list test_for) row.result (kinds_in row)))
 
-  abbrev by_its_row :
-      (start : Start) (found : Option Signature) → IsListed start found → Option (Described name)
+  abbrev by_its_row : (start : Start) (found : Option Signature)
+      → IsListed start found
+      → Option (Described trust name)
   by_its_row _ none _ = none
   by_its_row start (some row) listed = bind (parse 0 (kinds_in row)) λ it.
       let is_listed =
@@ -637,33 +639,37 @@ mod _ (name : String) (entry : Entry) where
             (λ kinds. some (starting start (call_with (on_list test_for) row.result kinds)))
             (sym it.2) in
       let has =
-        has_row {table = linux_calls} {name = name} test_for row.result it.0 start it.1 is_listed in
-      some (elim (if_false (is_unbounded row.result (params_of 0 it.0))) as (λ _. Described name) [
-        | some bounded ↦ (signature_with test_for row.result (after start it.0), has.0 bounded)
-        | none ↦ (word_signature test_for (after start it.0), has.1)
-      ])
+        has_row {table = linux_calls_trusting trust} {name = name} test_for row.result it.0 start
+          it.1 is_listed in
+      some
+        (elim (if_false (is_unbounded row.result (params_of 0 it.0)))
+          as (λ _. Described trust name) [
+            | some bounded ↦ (signature_with test_for row.result (after start it.0), has.0 bounded)
+            | none ↦ (word_signature test_for (after start it.0), has.1)
+          ])
 
   abbrev with_a_start :
-      IsListed (some (may_start entry.1 [])) (row_of entry) → Option (Described name)
+      IsListed (some (may_start entry.1 [])) (row_of entry) → Option (Described trust name)
   with_a_start = by_its_row (some (may_start entry.1 [])) (row_of entry)
 
   -- Only this command of the call has a test of its buffers.
   abbrev with_a_start_for : (command : List ℕ) (is_it : Bool)
       → IsListed (some λ sent. not is_it || may_start entry.1 command sent) (row_of entry)
-      → Option (Described name)
+      → Option (Described trust name)
   with_a_start_for command true = by_its_row (some (may_start entry.1 command)) (row_of entry)
   with_a_start_for _ false = by_its_row none (row_of entry)
 
-abbrev by_its_list : {name : String} (fills : Bool) (position : Position)
-    → linux_calls name ≡ some (row_with fills position)
-    → Option (Described name)
-by_its_list fills position listed =
+abbrev by_its_list : (trust : Trust) {name : String} (fills : Bool) (position : Position)
+    → linux_calls_trusting trust name ≡ some (row_with fills position)
+    → Option (Described trust name)
+by_its_list _ fills position listed =
     some (takes_buffers fills position, has_list fills position listed)
 
-abbrev by_its_header : {name : String} (fills : Bool) (may_pass : (flags : ℕ) → Bool)
-    → linux_calls name ≡ some (message fills may_pass)
-    → Option (Described name)
-by_its_header fills may_pass listed =
+abbrev by_its_header :
+    (trust : Trust) {name : String} (fills : Bool) (may_pass : (flags : ℕ) → Bool)
+    → linux_calls_trusting trust name ≡ some (message fills may_pass)
+    → Option (Described trust name)
+by_its_header _ fills may_pass listed =
     some (takes_header fills λ argument. may_pass (argument 2), has_header fills may_pass listed)
 
 pub takes_paths : (fills : Bool) (sent : List (List ℕ))
@@ -672,65 +678,72 @@ pub takes_paths : (fills : Bool) (sent : List (List ℕ))
 takes_paths true = are_paths [ sends_string, sends_string ] 0
 takes_paths false = are_paths [ sends_string, sends_string ] 0
 
-abbrev by_its_attribute : {name : String} (fills : Bool) (own : String)
-    → linux_calls name ≡ meaning (own, (attribute_row fills).call)
-    → Option (Described name)
-by_its_attribute fills own listed = bind (if_nothing (command_of own)) λ plain.
+abbrev by_its_attribute : (trust : Trust) {name : String} (fills : Bool) (own : String)
+    → linux_calls_trusting trust name ≡ meaning (own, (attribute_row fills).call)
+    → Option (Described trust name)
+by_its_attribute _ fills own listed = bind (if_nothing (command_of own)) λ plain.
     bind (has_meaning own plain fills (vetting own) refl)
       λ same. some (takes_attribute fills, has_attribute fills (takes_paths fills) (listed ∙ same))
 
-abbrev by_its_number :
-    (name : String) (it : Entry) → linux_calls name ≡ meaning it → Option (Described name)
-by_its_number _ (_, Sysno.exit_group) listed = some (stops_program, has_exit listed)
-by_its_number _ (_, Sysno.readv) listed = by_its_list true at_cursor listed
-by_its_number _ (_, Sysno.writev) listed = by_its_list false at_cursor listed
-by_its_number _ (_, Sysno.preadv) listed = by_its_list true at_offset listed
-by_its_number _ (_, Sysno.pwritev) listed = by_its_list false at_offset listed
-by_its_number _ (_, Sysno.preadv2) listed = by_its_list true with_flags listed
-by_its_number _ (_, Sysno.pwritev2) listed = by_its_list false with_flags listed
-by_its_number _ (_, Sysno.sendmsg) listed = by_its_header false may_send listed
-by_its_number _ (_, Sysno.recvmsg) listed = by_its_header true may_receive listed
-by_its_number _ (own, Sysno.getxattrat) listed = by_its_attribute true own listed
-by_its_number _ (own, Sysno.setxattrat) listed = by_its_attribute false own listed
-by_its_number _ (own, Sysno.msgsnd) listed =
+abbrev by_its_number : (trust : Trust) (name : String) (it : Entry)
+    → linux_calls_trusting trust name ≡ meaning it
+    → Option (Described trust name)
+by_its_number _ _ (_, Sysno.exit_group) listed = some (stops_program, has_exit listed)
+by_its_number trust _ (_, Sysno.readv) listed = by_its_list trust true at_cursor listed
+by_its_number trust _ (_, Sysno.writev) listed = by_its_list trust false at_cursor listed
+by_its_number trust _ (_, Sysno.preadv) listed = by_its_list trust true at_offset listed
+by_its_number trust _ (_, Sysno.pwritev) listed = by_its_list trust false at_offset listed
+by_its_number trust _ (_, Sysno.preadv2) listed = by_its_list trust true with_flags listed
+by_its_number trust _ (_, Sysno.pwritev2) listed = by_its_list trust false with_flags listed
+by_its_number trust _ (_, Sysno.sendmsg) listed = by_its_header trust false may_send listed
+by_its_number trust _ (_, Sysno.recvmsg) listed = by_its_header trust true may_receive listed
+by_its_number trust _ (own, Sysno.getxattrat) listed = by_its_attribute trust true own listed
+by_its_number trust _ (own, Sysno.setxattrat) listed = by_its_attribute trust false own listed
+by_its_number _ _ (own, Sysno.msgsnd) listed =
     bind (if_nothing (command_of own))
       λ plain. some (sends_message own, has_sender own plain listed)
-by_its_number _ (own, Sysno.msgrcv) listed =
+by_its_number _ _ (own, Sysno.msgrcv) listed =
     bind (if_nothing (command_of own))
       λ plain. some (receives_message own, has_receiver own plain listed)
-by_its_number name (own, Sysno.openat2) listed = with_a_start name (own, Sysno.openat2) listed
-by_its_number name (own, Sysno.capset) listed = with_a_start name (own, Sysno.capset) listed
-by_its_number name (own, Sysno.statmount) listed = with_a_start name (own, Sysno.statmount) listed
-by_its_number name (own, Sysno.listmount) listed = with_a_start name (own, Sysno.listmount) listed
-by_its_number name (own, Sysno.name_to_handle_at) listed =
-    with_a_start name (own, Sysno.name_to_handle_at) listed
-by_its_number name (own, Sysno.rt_sigprocmask) listed =
-    with_a_start name (own, Sysno.rt_sigprocmask) listed
-by_its_number name (own, Sysno.signalfd4) listed = with_a_start name (own, Sysno.signalfd4) listed
-by_its_number name (own, Sysno.setsockopt) listed =
-    with_a_start_for name (own, Sysno.setsockopt) so_linger (starts_with so_linger (command_of own))
-      listed
-by_its_number name (own, Sysno.prctl) listed =
-    with_a_start_for name (own, Sysno.prctl) [ PR_SET_NAME ]
+by_its_number trust name (own, Sysno.openat2) listed =
+    with_a_start trust name (own, Sysno.openat2) listed
+by_its_number trust name (own, Sysno.capset) listed =
+    with_a_start trust name (own, Sysno.capset) listed
+by_its_number trust name (own, Sysno.statmount) listed =
+    with_a_start trust name (own, Sysno.statmount) listed
+by_its_number trust name (own, Sysno.listmount) listed =
+    with_a_start trust name (own, Sysno.listmount) listed
+by_its_number trust name (own, Sysno.name_to_handle_at) listed =
+    with_a_start trust name (own, Sysno.name_to_handle_at) listed
+by_its_number trust name (own, Sysno.rt_sigprocmask) listed =
+    with_a_start trust name (own, Sysno.rt_sigprocmask) listed
+by_its_number trust name (own, Sysno.signalfd4) listed =
+    with_a_start trust name (own, Sysno.signalfd4) listed
+by_its_number trust name (own, Sysno.setsockopt) listed =
+    with_a_start_for trust name (own, Sysno.setsockopt) so_linger
+      (starts_with so_linger (command_of own)) listed
+by_its_number trust name (own, Sysno.prctl) listed =
+    with_a_start_for trust name (own, Sysno.prctl) [ PR_SET_NAME ]
       (starts_with [ PR_SET_NAME ] (command_of own)) listed
-by_its_number name it listed = by_its_row name it none (row_of it) listed
+by_its_number trust name it listed = by_its_row trust name it none (row_of it) listed
 
-abbrev by_its_entry : (name : String) (is_report is_map : Bool) (found : Option Entry)
-    → linux_calls name
-      ≡ cond is_report (some report) (cond is_map (some map_file) (bind found meaning))
-    → Option (Described name)
-by_its_entry name true _ _ listed =
+abbrev by_its_entry :
+    (trust : Trust) (name : String) (is_report is_map : Bool) (found : Option Entry)
+    → linux_calls_trusting trust name
+      ≡ cond is_report (some report) (cond is_map (some (map_file trust)) (bind found meaning))
+    → Option (Described trust name)
+by_its_entry trust name true _ _ listed =
     let has =
-      has_row {table = linux_calls} {name = name} (λ _. true) Result.wide [ sends_bytes ] none tt
-        listed in
+      has_row {table = linux_calls_trusting trust} {name = name} (λ _. true) Result.wide
+        [ sends_bytes ] none tt listed in
     some (returns_count [ sends_bytes ], has.0 refl)
-by_its_entry _ false true _ listed = some (maps_file, has_map listed)
-by_its_entry name false false (some it) listed = by_its_number name it listed
-by_its_entry _ false false none _ = none
+by_its_entry trust _ false true _ listed = some (maps_file, has_map {trust = trust} listed)
+by_its_entry trust name false false (some it) listed = by_its_number trust name it listed
+by_its_entry _ _ false false none _ = none
 
-abbrev described : (name : String) → Option (Described name)
-described name =
-    by_its_entry name (same_name "report" name) (same_name "mmap" name)
+abbrev described : (trust : Trust) (name : String) → Option (Described trust name)
+described trust name =
+    by_its_entry trust name (same_name "report" name) (same_name "mmap" name)
       (find (λ (it : Entry). same_name it.0 name) allowed) refl
 
 abbrev Shaped : Type 0
@@ -747,7 +760,7 @@ with_test stops_program _ = stops_program
 
 abbrev shapes_of : List Entry → List Shaped
 shapes_of [] = []
-shapes_of (first ∷ rest) = elim (described first.0) as (λ _. List Shaped) [
+shapes_of (first ∷ rest) = elim (described trusts_nothing first.0) as (λ _. List Shaped) [
   | some it ↦ (first.0, with_test it.0) ∷ shapes_of rest
   | none ↦ shapes_of rest
 ]
@@ -756,21 +769,24 @@ shapes_of (first ∷ rest) = elim (described first.0) as (λ _. List Shaped) [
 abbrev pub derived_shapes : List Shaped
 derived_shapes = shapes_of allowed
 
-abbrev Offers : (name : String) → Option (Described name) → Host → Type 0
-Offers name (some it) = HasSystemCall name it.0
-Offers _ none = λ _. Unit {0}
+abbrev Offers : (trust : Trust) (name : String) → Option (Described trust name) → Host → Type 0
+Offers _ name (some it) = HasSystemCall name it.0
+Offers _ _ none = λ _. Unit {0}
 
-pub offered : (limits : CompilationConfig) (name : String) (found : Option (Described name))
-    → Offers name found (linux_host limits)
-offered _ _ (some it) = it.1
-offered _ _ none = tt
+pub offered :
+    (trust : Trust) (limits : CompilationConfig) (name : String)
+    (found : Option (Described trust name))
+    → Offers trust name found (linux_host_trusting trust limits)
+offered _ _ _ (some it) = it.1
+offered _ _ _ none = tt
 
 -- A link that matches one of these needs `unfolding call_table`.
-abbrev call_fact : (limits : CompilationConfig) (name : String) → HostFact (linux_host limits)
-call_fact limits name = record {
+abbrev call_fact : (trust : Trust) (limits : CompilationConfig) (name : String)
+    → HostFact (linux_host_trusting trust limits)
+call_fact trust limits name = record {
   id = fact_for_call name;
-  Holds = Offers name (described name);
-  proof = offered limits name (described name);
+  Holds = Offers trust name (described trust name);
+  proof = offered trust limits name (described trust name);
 }
 
 pub x86_64_is_valid : IsValidTarget x86_64
@@ -783,29 +799,43 @@ x86_64_is_valid = record {
   has_futexes = omega;
 }
 
-pub supports_core : (limits : CompilationConfig) → Supports (linux_host limits)
-supports_core _ = record { aligns_atomics = omega; aligns_pages = refl }
+pub supports_core :
+    (trust : Trust) (limits : CompilationConfig) → Supports (linux_host_trusting trust limits)
+supports_core _ _ = record { aligns_atomics = omega; aligns_pages = refl }
 
-pub supports_atomic_pointers :
-    (limits : CompilationConfig) → SupportsAtomicPointers (linux_host limits)
-supports_atomic_pointers _ = record { aligned = refl; wide = omega; aligns_words = omega }
+pub supports_atomic_pointers : (trust : Trust) (limits : CompilationConfig)
+    → SupportsAtomicPointers (linux_host_trusting trust limits)
+supports_atomic_pointers _ _ = record { aligned = refl; wide = omega; aligns_words = omega }
 
-abbrev pub known_linux : (limits : CompilationConfig) → KnownHost (linux_host limits)
-known_linux limits = record {
+abbrev pub known_linux_trusting :
+    (trust : Trust) (limits : CompilationConfig) → KnownHost (linux_host_trusting trust limits)
+known_linux_trusting trust limits = record {
   valid = x86_64_is_valid;
   foreign = nothing_foreign;
   loading = known_linux_loader;
   facts =
       [
-        record { id = 0; Holds = Supports; proof = supports_core limits },
-        record { id = 1; Holds = SupportsAtomicPointers; proof = supports_atomic_pointers limits },
+        record { id = 0; Holds = Supports; proof = supports_core trust limits },
+        record {
+          id = 1;
+          Holds = SupportsAtomicPointers;
+          proof = supports_atomic_pointers trust limits;
+        },
         record { id = 2; Holds = Has64BitPointers; proof = record { size = refl } },
         record { id = 3; Holds = HasTarget (targeting x86_64); proof = record { it = refl } },
         record { id = 4; Holds = SupportsMapping; proof = record { it = refl } },
         record { id = 5; Holds = SupportsThreads; proof = record { it = refl } },
         record { id = 6; Holds = SupportsSystemCalls; proof = record { it = refl } },
-        record { id = 7; Holds = HasFileMap "mmap"; proof = has_file_map limits },
+        record { id = 7; Holds = HasFileMap "mmap"; proof = has_file_map trust limits },
+        record {
+          id = 8;
+          Holds = TrustsFiles "mmap" trust.holds;
+          proof = trusts_files trust limits;
+        },
       ]
-      ++ map (λ (it : Entry). call_fact limits it.0) allowed
-      ++ [ call_fact limits "mmap", call_fact limits "report" ];
+      ++ map (λ (it : Entry). call_fact trust limits it.0) allowed
+      ++ [ call_fact trust limits "mmap", call_fact trust limits "report" ];
 }
+
+abbrev pub known_linux : (limits : CompilationConfig) → KnownHost (linux_host limits)
+known_linux = known_linux_trusting trusts_nothing

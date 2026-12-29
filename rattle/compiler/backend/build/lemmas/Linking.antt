@@ -23,6 +23,7 @@ from RattleInstances.Declaring use declaring
 from RattleInstances.Program use Instances, no_instances
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use Function
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMirOptimizer.Foreign use Foreign
 from RattleTables.Table use IsIn
 from std.List use List, [], map, ◌∷◌
@@ -32,7 +33,8 @@ from std.Path use ap, refl, subst, subst⁻¹, sym, ◌≡◌
 
 pub has_signature : (limits : CompilationConfig) (crates : List Crate) (main : ℕ)
     → Every (λ (it : Crate). Every (SuitsMain main) it.functions) crates
-    → (f : Function) → (program_of limits (map code_of crates)).functions main ≡ some f
+    → (f : Function)
+    → (program_of trusts_nothing limits (map code_of crates)).functions main ≡ some f
     → IsMain f
 has_signature _ crates main suit f found =
     let all = functions_of crates in
@@ -61,9 +63,10 @@ pub without_copies :
     → copies ≡ []
     → IsBuiltBeside foreign limits config crates copies main bytes
     → IsCompiledBeside foreign limits config (map code_of crates) main bytes
-without_copies {foreign} {limits} {config} {crates} {main} {bytes} suit has_none built =
+without_copies {foreign} {limits} {config} {crates} {main} {bytes} suit has_none built trust =
+    let built = built trust in
     let source : Source = record {
-      program = program_beside foreign limits (map code_of crates);
+      program = program_beside trust foreign limits (map code_of crates);
       main = main_call main;
       config = config;
     } in
@@ -72,8 +75,8 @@ without_copies {foreign} {limits} {config} {crates} {main} {bytes} suit has_none
       if_closed = λ closed. record {
         is_for_linux = (refl, refl);
         has_signature = has_signature limits crates main suit;
-        is_executable = with_no_instances source (file_of bytes) (
-            subst (λ it. IsExecutableOf (declaring source it) (file_of bytes))
+        is_executable = with_no_instances trust source (file_of bytes) (
+            subst (λ it. IsExecutableOf trust (declaring source it) (file_of bytes))
               (declares_none built.instances listed) (built.if_closed closed));
       };
     }
@@ -83,15 +86,15 @@ pub needs_no_copies :
     {main : ℕ} {bytes : List ℕ} (copies : List Item)
     → IsCompiledBeside foreign limits config (map code_of crates) main bytes
     → IsBuiltBeside foreign limits config crates copies main bytes
-needs_no_copies {foreign} {limits} {config} {crates} {main} {bytes} _ compiled = record {
+needs_no_copies {foreign} {limits} {config} {crates} {main} {bytes} _ compiled trust = record {
   instances = no_instances;
   are_listed = λ _ _ never. absurd never;
   if_closed = λ closed.
-      declares_no_instances
+      declares_no_instances trust
         (record {
-          program = program_beside foreign limits (map code_of crates);
+          program = program_beside trust foreign limits (map code_of crates);
           main = main_call main;
           config = config;
         })
-        (file_of bytes) (compiled.if_closed closed).is_executable;
+        (file_of bytes) ((compiled trust).if_closed closed).is_executable;
 }

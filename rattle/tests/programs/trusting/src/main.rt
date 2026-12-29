@@ -1,0 +1,36 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `trusting PATH` maps a file and writes its first byte. Its verdict names what it trusts of the file.
+
+use mapped::MappedFile;
+use std::fs::File;
+use std::io::{self, Write};
+
+#[unconfined]
+fn first(path: &str) -> io::Result<u8> {
+    let file = MappedFile::open(&File::open(path)?)?;
+    match file.words() {
+        [first, ..] => Ok((*first % 256) as u8),
+        [] => Ok(0),
+    }
+}
+
+#[unconfined]
+fn main() -> u8
+    requires trust { specs.starts_with_ascii }
+{
+    let mut arguments = std::env::args();
+    let _program = arguments.next();
+    let Some(path) = arguments.next() else {
+        eprintln!("usage: trusting PATH");
+        return 2;
+    };
+    match first(&path).and_then(|byte| io::stdout().write_all(&[byte])) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("{path}: {error}");
+            1
+        }
+    }
+}

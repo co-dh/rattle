@@ -459,8 +459,9 @@ mod _ {chip : Chip} {interface : Interface} {linked : Linked}
       → IsCalledAs (Routine.system_call "mmap") values
       → Stubs.DoesTransfer build region known
           (Routine.system_call "mmap")
-          values start "mmap" map_file
-          (loads_of map_file operands header)
+          values start "mmap"
+          (map_file built.trust)
+          (loads_of (map_file built.trust) operands header)
           header list footprint
   does_map_file values header list (is_mapping file size has_size) holds has called =
       let is_file : first.register Rdi % 2 ^ 32 ≡ file = holds 0 _ omega refl in
@@ -590,7 +591,7 @@ mod _ {chip : Chip} {interface : Interface} {linked : Linked}
                 | inr same ↦ subst (λ own. IsExit own footprint) same (still_exits it)
               ])
               called)))
-  does_call operands values is_the_mapping (has, _) passes called = (λ _ never. cc only never,
+  does_call operands values (is_the_mapping _) (has, _) passes called = (λ _ never. cc only never,
       λ header _ _. (λ _ never. cc only never,
         λ listed footprint _ found. inr (
           does_map_file values header listed (which_mapping operands footprint found)
@@ -625,12 +626,12 @@ mod _ {chip : Chip} {interface : Interface} {linked : Linked}
   does (IsRoutine.wakes {count}) = does_wake _ count
   does (IsRoutine.calls_system {name} {operands}) = λ called.
       if_linked name operands λ has row has_row.
-        does_call operands operands (which_row name row (rw built.has_calls at has_row)) has
-          (inl refl) called
+        does_call operands operands (which_row name row built.trust (rw built.has_calls at has_row))
+          has (inl refl) called
   does (IsRoutine.calls_system_with_six {name} {operands}) = λ called.
       if_linked name operands λ has row has_row.
-        does_call operands (take 6 operands) (which_row name row (rw built.has_calls at has_row))
-          has (inr refl) called
+        does_call operands (take 6 operands)
+          (which_row name row built.trust (rw built.has_calls at has_row)) has (inr refl) called
 
 pub runtime_has_stubs :
     {chip : Chip} {interface : Interface} {linked : Linked}

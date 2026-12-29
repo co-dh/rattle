@@ -47,7 +47,7 @@ from RattleLanguage.Value use Value
 from RattleLemmas.Instructions use perform
 from RattleLemmas.Memory use update
 from RattleLemmas.Processor use at, set_gpr
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use linux_calls, trusts_nothing
 from RattleMachine.Machine use runs_out
 from RattleMachine.Statics use Placement
 from RattleMachine.Thread use at_node
@@ -423,7 +423,7 @@ is_no_request _ _ cpu may = no_service image cpu.registers may.0
 
 mod _ (chip : Host) (launch : Launch) (stack : Stack) where
   abbrev host : Middle.Host (x86 chip abi)
-  host = linux_host chip abi (loading stack)
+  host = linux_host trusts_nothing chip abi (loading stack)
 
   abbrev probe : ℕ
   probe = end_of stack.room - 8
@@ -502,7 +502,7 @@ mod _ (chip : Host) (launch : Launch) (stack : Stack) where
     region_fits = λ _. (grind_qf, grind_qf only fits, λ is_huge. grind_qf only is_huge);
     is_x86 = refl;
     same_calls = λ _. refl;
-    ignores_refusals = λ name row _. rows_ignore_trace name row _ _;
+    ignores_refusals = λ name row _. rows_ignore_trace trusts_nothing name row _ _;
   }
 
   abbrev Starts : (given : Option Range) → Cpu Registers → Type 0
@@ -650,7 +650,7 @@ mod _ (chip : Host) (launch : Launch) (stack : Stack) where
 
 meets_the_premises : (chip : Host) (loaded : ProcessImage) (boot : Boot) (launch : Launch)
     → ProcessImage-Valid loaded boot tiny launch
-    → IsLinkedAt (plain_source (sized_for launch)) chip loaded boot launch
+    → IsLinkedAt trusts_nothing (plain_source (sized_for launch)) chip loaded boot launch
 meets_the_premises chip loaded _ launch valid =
     let same_elf : loaded.program.elf ≡ elf = some-injective _ _ (sym valid.parsed.1 ∙ parses) in
     let base = valid.placed.1 (ap (λ (it : Elf.Elf). it.kind) same_elf) in

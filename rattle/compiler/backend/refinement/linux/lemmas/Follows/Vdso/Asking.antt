@@ -44,7 +44,7 @@ from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use i32, i64
 from RattleLanguage.Value use from_bits
 from RattleLinux.Proofs use Row, call_of, call_table, kinds_of
-from RattleLinux.SystemCalls use call_name, kinds_named, linux_calls
+from RattleLinux.SystemCalls use Trust, call_name, kinds_named, linux_calls_trusting
 from RattleLinux.Translation use allows_counts, allows_success
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use Patch
@@ -128,9 +128,9 @@ pub has_its_kinds : kinds_named "clock_gettime" ≡ kinds_of its_row
 unfolding call_table
 has_its_kinds = refl
 
-is_in_table : linux_calls "clock_gettime" ≡ some (call_of its_row)
+is_in_table : (trust : Trust) → linux_calls_trusting trust "clock_gettime" ≡ some (call_of its_row)
 unfolding call_table
-is_in_table = refl
+is_in_table _ = refl
 
 is_interrupted : isErrno (negErrno EINTR) ≡ true
 unfolding x86_user-specs-Proofs-Unfold-all
@@ -263,7 +263,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (cloc
                 && true;
             is_traced = is_traced (sent_args args);
             row = call_of its_row;
-            has_row = is_in_table;
+            has_row = is_in_table setup.subscription.trust;
             gives_no_pages = refl;
             allows = λ _ answer holds.
                 let event = reply_shown (λ it. it) answer (request_for wanted []) in

@@ -125,8 +125,9 @@ A function then does only what its bounds' methods do, at any arguments, and wha
 | `ghost x: { X }` | `(x : X) → ..` around the whole spec |
 | `requires* { A }` and `ensures* { B }` | The same triples, of `owning A B run` |
 | `requires io`, `always io` and `ensures io` | Starred clauses that own the log of system calls. Beside any of them, a missing one is `⊤`, though `main` has to write its `always io`. Unlike other starred clauses, `ensures io` can name a `&mut`'s `.new`, which is its last value |
+| `requires trust { t }` | Not part of the spec: a definition `main-trust`, which the verdict's statement names in place of `trusts_nothing`. Only a `main` may have it |
 
-A spec in the form of the last three rows isn't read as a triple, so callers need those words.
+A spec in the form of the last three rows but one isn't read as a triple, so callers need those words.
 
 `descriptions` turns a function's marks, with its crate's, into one of these specs, and reads that as it does a written one. Here the function has one parameter, and `P` is `λ call _. panics_only_if (bounds-panic call)`.
 

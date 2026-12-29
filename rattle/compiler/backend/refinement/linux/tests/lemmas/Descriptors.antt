@@ -7,6 +7,7 @@ from RattleBehavior.Behavior use HangingCalls, Source
 from RattleDenotation.Platform use Event
 from RattleLanguage.Options use any
 from RattleLinux.Proofs use call_table
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleLinuxDescriptors.Proofs.Checking use by_checking, by_refuting
 from RattleLinuxDescriptors.Proofs.Streams use keeps_its_file
 from RattleLinuxDescriptors.Proofs.Unique use in_all
@@ -116,7 +117,7 @@ is_listed descriptor (first ∷ rest) =
 
 the_launch_gives_them :
     {host : Host} {file : File} {launch : Launch} {start : Process} (may_hang : HangingCalls)
-    → IsStart host may_hang file launch start
+    → IsStart trusts_nothing host may_hang file launch start
     → is_open start.machine.kernel ≡ contains launch.descriptors
 unfolding FdTable-of ProcessImage-machine ProcessImage-state
 the_launch_gives_them {launch} _ starts =
@@ -126,7 +127,7 @@ the_launch_gives_them {launch} _ starts =
 stdout_keeps_its_file :
     {source : Source} {host : Host} {file : File} {launch : Launch} {start now : Process}
     (may_hang : HangingCalls)
-    → IsStart host may_hang file launch start
+    → IsStart trusts_nothing host may_hang file launch start
     → RunsAs source host.config may_hang start linux
     → Reachable x86Isa host.config linux (outside may_hang) start now
     → HasStreams (contains launch.descriptors)

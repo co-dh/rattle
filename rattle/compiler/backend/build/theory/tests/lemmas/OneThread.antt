@@ -6,6 +6,7 @@
 from Prim.Native.Nat use ◌-◌
 from Rattle.codegen.specs.Program use program_of
 from Rattle.one_thread.specs.Plain use AreMadePlainAndOptimized
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Foreign use no_code_is_tame
 from RattleMirOptimizer.Optimized use AreDerived
 from RattleMirOptimizerTests.Returning use usual_limits
@@ -16,9 +17,11 @@ from std.Logic use inl, inr
 from std.Option use none, none-ne-some, some-injective
 from std.Path use refl, sym
 
-abbrev unchanged :
-    AreDerived (program_of usual_limits [ plain ]) (program_of usual_limits [ plain ]).functions
-unchanged = record {
+abbrev unchanged : (trust : Trust)
+    → AreDerived
+        (program_of trust usual_limits [ plain ])
+        (program_of trust usual_limits [ plain ]).functions
+unchanged _ = record {
   instances = λ _. none;
   are_new = λ _ callee never. absurd (none-ne-some callee never);
   changed = [];
@@ -31,11 +34,11 @@ unchanged = record {
 }
 
 meets : AreMadePlainAndOptimized usual_limits [ atomic ] [ plain ] [ plain ] 0
-meets = record {
+meets trust = record {
   plain_rest = refl;
-  is_plain = is_made_plain;
+  is_plain = is_made_plain trust;
   last_rest = refl;
-  passes = unchanged;
+  passes = unchanged trust;
   names = λ _ _ listed _. elim listed [ inl never ↦ absurd never | inr never ↦ absurd never ];
   has_signature = λ f found.
       let same = sym (some-injective (main_with [] atomic_updates) f found) in

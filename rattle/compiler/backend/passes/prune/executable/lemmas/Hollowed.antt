@@ -23,6 +23,7 @@ from RattleLanguage.Options use bind, is_some
 from RattleLanguage.Syntax use Function, FunctionId, FunctionRef, Generics, Term, Ty, u8
 from RattleLanguage.Types use scalar
 from RattleLanguage.Value use Callee
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Foreign use Foreign, IsTame
 from RattleMirOptimizer.Inlined use Functions, with_functions
 from RattleMirOptimizer.Operands use EachBy, both_empty, both_next
@@ -165,25 +166,27 @@ mod _ {source : Program} {functions : Functions} {used : ℕ → Bool}
     static_values = closed.static_values;
   }
 
-mod _ (foreign : Foreign) (limits : CompilationConfig) {old new : List Crate} {main : ℕ}
-    {others : List ℕ} (it : Hollows old main others new) where
+mod _ (trust : Trust) (foreign : Foreign) (limits : CompilationConfig) {old new : List Crate}
+    {main : ℕ} {others : List ℕ} (it : Hollows old main others new) where
   abbrev source : Program
-  source = program_beside foreign limits (map code_of old)
+  source = program_beside trust foreign limits (map code_of old)
 
   abbrev functions : Functions
-  functions = (program_of limits (map code_of new)).functions
+  functions = (program_of trust limits (map code_of new)).functions
 
-  pub same_rest : program_beside foreign limits (map code_of new) ≡ with_functions source functions
+  pub same_rest :
+      program_beside trust foreign limits (map code_of new) ≡ with_functions source functions
   same_rest = λ i.
       let code = same_declarations it.each i in
-      record (program_beside foreign limits (map code_of new)) {
+      record (program_beside trust foreign limits (map code_of new)) {
         declarations.types = with_id code.types;
         declarations.impls = with_id code.impls;
         declarations.thread_locals = with_id code.thread_locals;
         statics = code.statics;
       }
 
-  pub stays_closed : IsClosed source → IsClosed (program_beside foreign limits (map code_of new))
+  pub stays_closed :
+      IsClosed source → IsClosed (program_beside trust foreign limits (map code_of new))
   stays_closed closed =
       subst IsClosed (sym same_rest) (closed_with (found (kept_in_all it.each)) closed)
 
@@ -193,7 +196,7 @@ mod _ (foreign : Foreign) (limits : CompilationConfig) {old new : List Crate} {m
       → IsTame foreign
       → IsHollowed source instance main functions
   is_hollowed _ are_others is_tame =
-      let alone = it.covers limits in
+      let alone = it.covers trust limits in
       record {
         is_tame = is_tame;
         used = it.used;
@@ -217,23 +220,23 @@ mod _ (foreign : Foreign) (limits : CompilationConfig) {old new : List Crate} {m
 
 pub hollowing_builds : HollowingBuilds
 hollowing_builds _ limits config old new main others bytes it built = record {
-  each = λ foreign holds is_tame. record {
+  each = λ foreign holds is_tame trust. record {
     if_closed = λ closed.
         let hollowed =
-          is_hollowed foreign limits it no_instances
+          is_hollowed trust foreign limits it no_instances
             (λ _ id never. absurd (none-ne-some id never.1)) is_tame in
         let status = scalar (Ty.int u8) in
         let given =
-          subst (λ (p : Program). IsCompiledFrom config p main (file_of bytes))
-            (same_rest foreign limits it)
-            ((built.each foreign holds is_tame).if_closed
-              (stays_closed foreign limits it closed)) in
+          subst (λ (p : Program). IsCompiledFrom trust config p main (file_of bytes))
+            (same_rest trust foreign limits it)
+            ((built.each foreign holds is_tame trust).if_closed
+              (stays_closed trust foreign limits it closed)) in
         record {
           is_for_linux = (refl, refl);
           has_signature = λ f found.
               given.has_signature f (hollowed.keeps main hollowed.covers.has_main ∙ found);
           is_executable =
-              replaced_executable _ _ (file_of bytes) refl
+              replaced_executable trust _ _ (file_of bytes) refl
                 (λ _ _. hollowing_composes _ _ main _ status hollowed)
                 (λ _ _. hollowing_needs_no_more _ _ main _ status hollowed) (λ _ needed. needed)
                 given.is_executable;

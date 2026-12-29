@@ -77,10 +77,11 @@ emptying-hollow-returns known =
         (record {
           used = is_gone known.in_ok-waiting.field-0.0;
           selected = is_selected known.in_ok-waiting.field-0.1;
-          covers = λ limits.
+          covers = λ trust limits.
               covers known.args.units.now
-                ((rw known.if-not-units_follow.is at known.units_follow.ensures.value) refl) limits
-                known.args.main (sym (rw known.if-not-is_used.is at known.is_used.ensures.value));
+                ((rw known.if-not-units_follow.is at known.units_follow.ensures.value) refl) trust
+                limits known.args.main
+                (sym (rw known.if-not-is_used.is at known.is_used.ensures.value));
           has_others = ((rw known.if-not-all_used.is at known.all_used.ensures.value) refl).at;
           each =
               rw (take_of_length-le _ unit-test) at

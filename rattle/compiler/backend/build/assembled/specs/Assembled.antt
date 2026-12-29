@@ -18,7 +18,7 @@ from RattleGuarantees.Crates use CrateCode
 from RattleGuarantees.Guarantee use Claim
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Target use x86_64
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use Trust, linux_calls_trusting
 from RattleLinuxInputs.Inputs use Inputs, linux_loader
 from RattleRoutines.Tree use Routine
 from RattleRoutines.Verified use IsVerifiedWith, with_routines
@@ -29,19 +29,21 @@ mod _ {A : Type 0} (all : List (Named A)) (bytes_of : A → List ℕ) where
       (crates : List CrateCode) (main : ℕ) (bytes : List ℕ) : Type 1 where
     -- What the verdict proves holds of the executable, if these are its routines' bytes. For larger
     -- claims, `meets_any_claim` in `Lemmas/AnyClaim.antt` gives this from the next field.
-    pub meets : (routines : List (ℕ × Routine)) (claim : Inputs → Claim {0, 0})
+    pub meets : (trust : Trust) (routines : List (ℕ × Routine)) (claim : Inputs → Claim {0, 0})
         → IsAssembled all bytes_of config.uses_avx512 routines
-        → IsVerifiedWith routines x86_64 limits linux_calls linux_loader crates main claim
-        → MeetsClaim config
-            (with_routines routines (program_of limits crates))
+        → IsVerifiedWith routines x86_64 limits
+            (linux_calls_trusting trust)
+            linux_loader crates main claim
+        → MeetsClaim trust config
+            (with_routines routines (program_of trust limits crates))
             main claim
             (file_of bytes)
     -- If the MIR never faults, the executable does only what it allows.
-    pub is_compiled : (routines : List (ℕ × Routine))
+    pub is_compiled : (trust : Trust) (routines : List (ℕ × Routine))
         → IsAssembled all bytes_of config.uses_avx512 routines
-        → IsClosed (with_routines routines (program_of limits crates))
-        → IsCompiledFrom config
-            (with_routines routines (program_of limits crates))
+        → IsClosed (with_routines routines (program_of trust limits crates))
+        → IsCompiledFrom trust config
+            (with_routines routines (program_of trust limits crates))
             main
             (file_of bytes)
 

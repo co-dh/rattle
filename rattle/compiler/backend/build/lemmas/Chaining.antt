@@ -67,7 +67,7 @@ stands_for {limits} {original} {source} {applied} {recurred} {folded} {new} {rew
               (outcomes_suffice limits applied recurred recurs)
               (keeps_alone limits config recurred folded main bytes folds (
                 rooted_build limits config (map code_of folded) (map code_of new) main bytes
-                  (keeps_roots limits prunes) built)));
+                  (λ trust. keeps_roots trust limits prunes) built)));
     }
 
 pub lacks_changed : (more : List Definition) (rewrites : List Rewrite)

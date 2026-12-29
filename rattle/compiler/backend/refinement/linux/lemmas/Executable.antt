@@ -27,6 +27,7 @@ from Rattle.linux.specs.Lemmas.Follows.Stages use
     HasHeard, Shows, Stage, live, next_stage, stage_follows_table, stage_is_loose, stage_is_modeled,
     stage_looks_like, still_has_heard, summary_of
 from Rattle.linux.specs.Lemmas.Follows.Table use Balances, IsBalanced, clear, first_balances
+from Rattle.linux.specs.Lemmas.Follows.Trusting use HaveRests, step_leaves_rests
 from Rattle.linux.specs.Lemmas.Follows.Waiters use ShowsWaiters, still_shows_waiters
 from Rattle.linux.specs.Lemmas.Needs use passes_needs
 from Rattle.linux.specs.Lemmas.Rights use stage_has_rights
@@ -39,6 +40,7 @@ from RattleBehavior.Locals use LocalsNeed
 from RattleFunction.Processor use Processor
 from RattleInstances.Behavior use Allows, IsSafe, Source
 from RattleLanguage.Bytes use range
+from RattleLinux.SystemCalls use Trust
 from RattleMemory.Memory use ThreadId
 use RattleThreads.Machine as Middle
 from RattleThreads.Machine use Task
@@ -57,12 +59,14 @@ from X86User.Linux.Execve.Loaded use
     EntryRegs, Launch, Launch-task, Launch-valid, ProcessImage, ProcessImage-Valid,
     ProcessImage-machine, ProcessImage-state, WellFormed, loadable
 use X86User.Linux.Host as Linux
+from X86User.Linux.Interface use interface
 from X86User.Linux.Mm.Allocator use Allocator
 from X86User.Linux.Mm.Touch use residentSpace
 use X86User.Linux.Settings
-from X86User.Linux.State use Boot, FdTable-of, KernelTask-new
+from X86User.Linux.State use Boot, FdTable-of, KernelTask-new, State
 use X86User.Machine.Closed
 from X86User.Machine.Closed use Closed
+from X86User.Machine.Kernel use Kernel
 use X86User.Machine.Properties
 from X86User.Machine.Properties use Run-Fair
 from X86User.Machine.UserConfig use Supports, UserConfig, requiredFeatures
@@ -92,14 +96,24 @@ first_process _ registers ram mapped = record {
   ended = none;
 }
 
-pub record FollowsWhenLoaded (source : Source) (chip : Host) (abi : Abi) (loaded : ProcessImage)
-    (boot : Boot) (launch : Launch) : Type 0 where
+rests_when_reached :
+    {config : UserConfig} {linux : Kernel interface State} (may_hang : HangingCalls)
+    {start now : Process}
+    → HaveRests start.world
+    → Properties.Reachable x86Isa config linux (outside may_hang) start now
+    → HaveRests now.world
+rests_when_reached _ each Lts.Reachable.start = each
+rests_when_reached may_hang each (Lts.Reachable.step before last) =
+    step_leaves_rests may_hang last (rests_when_reached may_hang each before)
+
+pub record FollowsWhenLoaded (trust : Trust) (source : Source) (chip : Host) (abi : Abi)
+    (loaded : ProcessImage) (boot : Boot) (launch : Launch) : Type 0 where
   pub loading : Loading
   pub ram : ℕ → ℕ
   pub is_loaded : IsLoadedAs loading ram loaded boot launch
   pub follows :
       FollowsSource
-        (linux_host chip abi loading)
+        (linux_host trust chip abi loading)
         source
         (first_process (x86 chip abi) (registers_of loaded.regs) ram (first_mapped loading loaded))
 
@@ -268,9 +282,10 @@ mod _ {setup : Setup} {source : Source} (may_hang : HangingCalls) {start : Proce
           subst (λ it. LooksLike it (snapshot (run.state time))) (sym (at time))
             (looks_like (run.state time) (heard_at time) (stage_at time))
 
-mod _ {source : Source} {chip : Host} {abi : Abi} {loaded : ProcessImage} {boot : Boot}
-    {launch : Launch} (given : FollowsWhenLoaded source chip abi loaded boot launch)
-    {host : Linux.Host} {file : File} (is_host : IsHost source host launch)
+mod _ {trust : Trust} {source : Source} {chip : Host} {abi : Abi} {loaded : ProcessImage}
+    {boot : Boot} {launch : Launch}
+    (given : FollowsWhenLoaded trust source chip abi loaded boot launch) {host : Linux.Host}
+    {file : File} (is_host : IsHost source host launch)
     (loose : IsLoose (ProcessImage-state loaded boot launch)) (has_room : boot.vdsoStack + 8 ≤ 4096)
     (valid : ProcessImage-Valid loaded boot file launch)
     (formed : WellFormed (ProcessImage-machine loaded boot launch)) (allocator : Allocator) where
@@ -281,7 +296,7 @@ mod _ {source : Source} {chip : Host} {abi : Abi} {loaded : ProcessImage} {boot 
     loading = given.loading;
     filter = launch.seccomp;
     inherited = is_open (ProcessImage-state loaded boot launch);
-    subscription = subscription_at launch;
+    subscription = subscription_at trust launch;
     allocator = allocator;
   }
 
@@ -295,7 +310,7 @@ mod _ {source : Source} {chip : Host} {abi : Abi} {loaded : ProcessImage} {boot 
     seats = first_seats;
     reserved = first_reservations loaded;
     duties = λ _. clear;
-    world = subscription_at launch;
+    world = subscription_at trust launch;
   }
 
   nobody_sleeps : (id : ThreadId) → sleeps_on (first_scene.process.tasks id) ≡ none
@@ -312,7 +327,7 @@ mod _ {source : Source} {chip : Host} {abi : Abi} {loaded : ProcessImage} {boot 
   unfolding ProcessImage-state
   first_is_scene = record {
     plain = first_is_plain loaded boot launch given.is_loaded.has_limit loose;
-    group = first_is_group loaded boot launch valid.pid;
+    group = first_is_group loaded boot launch trust valid.pid;
     layout = first_layout valid formed given.is_loaded has_room;
     movable = first_movable valid formed given.is_loaded has_room _;
     leaving = record { each = λ _ never. absurd (false≢true never) };
@@ -353,7 +368,7 @@ mod _ {source : Source} {chip : Host} {abi : Abi} {loaded : ProcessImage} {boot 
     table = first_is_balanced;
     subscribed =
         unfold ProcessImage-state Launch-task KernelTask-new in
-        subscribed_at_first launch
+        subscribed_at_first trust launch
           (Launch-task launch boot.settings loaded.pid loaded.altStackFlags) refl;
     same_count = refl;
     matches =
@@ -364,7 +379,7 @@ mod _ {source : Source} {chip : Host} {abi : Abi} {loaded : ProcessImage} {boot 
           record {
             seat = refl;
             task = inl refl;
-            mood = first_is_calm loaded boot launch;
+            mood = first_is_calm loaded boot launch trust;
             reserved = tt;
             drained = λ _. refl;
             seen =
@@ -380,7 +395,7 @@ mod _ {source : Source} {chip : Host} {abi : Abi} {loaded : ProcessImage} {boot 
       → RunsAs source chip.config may_hang
           (record {
             machine = ProcessImage-machine loaded boot launch;
-            world = subscription_at launch;
+            world = subscription_at trust launch;
             trace = [];
           })
           (linux_with allocator)
@@ -388,7 +403,7 @@ mod _ {source : Source} {chip : Host} {abi : Abi} {loaded : ProcessImage} {boot 
   runs_when_loaded may_hang same_subset =
       let start : Process = record {
         machine = ProcessImage-machine loaded boot launch;
-        world = subscription_at launch;
+        world = subscription_at trust launch;
         trace = [];
       } in
       let first : Stage the_setup start.machine [] =
@@ -408,7 +423,8 @@ mod _ {source : Source} {chip : Host} {abi : Abi} {loaded : ProcessImage} {boot 
                   | zero ↦ λ _ _ never. absurd (cc only never)
                   | suc _ ↦ λ _ _ never. absurd (cc only never)
                 ])
-                reached);
+                reached)
+              (rests_when_reached may_hang (λ _. tt) reached);
         keeps_to_subset = λ _ reached. rw (← same_subset) (
             stage_keeps_to_subset
               (stage_when_reached may_hang {start = start} first refl given.follows reached));
@@ -444,7 +460,7 @@ chip_of {host} {source} is_host = record {
   has_avx512 = is_host.has_avx512;
 }
 
-pub is_executable : (source : Source) (file : File)
+pub is_executable : (trust : Trust) (source : Source) (file : File)
     → ((launch : Launch) → Launch-valid launch ≡ true → loadable file launch ≡ true)
     → HasNoWritableCode file
     → (locals_size : ℕ) → LocalsNeed source.program.declarations locals_size
@@ -453,14 +469,14 @@ pub is_executable : (source : Source) (file : File)
         → IsSafe (launched launch locals_size source)
         → ProcessImage-Valid loaded (Linux.boot host) file launch
         → WellFormed (ProcessImage-machine loaded (Linux.boot host) launch)
-        → (abi : Abi) × FollowsWhenLoaded
+        → (abi : Abi) × FollowsWhenLoaded trust
             (launched launch locals_size source)
             (chip_of is_host)
             abi loaded
             (Linux.boot host)
             launch)
-    → IsExecutableOf source file
-is_executable source _ loads is_read_only locals_size needed follows = record {
+    → IsExecutableOf trust source file
+is_executable trust source _ loads is_read_only locals_size needed follows = record {
   loads = loads;
   no_writable_code = is_read_only;
   locals_size = locals_size;
@@ -470,7 +486,7 @@ is_executable source _ loads is_read_only locals_size needed follows = record {
       let is_formed = subst WellFormed same formed in
       let is_start : start ≡ record {
         machine = ProcessImage-machine loaded (Linux.boot host) launch;
-        world = subscription_at launch;
+        world = subscription_at trust launch;
         trace = [];
       } =
         λ i. record { machine = same i; world = starts.world i; trace = starts.trace i } in

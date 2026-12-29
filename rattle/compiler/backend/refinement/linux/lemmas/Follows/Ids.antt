@@ -32,7 +32,7 @@ from RattleLanguage.Proofs.Value use fits-from_bits
 from RattleLanguage.Syntax use i64
 from RattleLanguage.Value use from_bits
 from RattleLinux.Proofs use call_table
-from RattleLinux.SystemCalls use exit_group, linux_calls
+from RattleLinux.SystemCalls use Trust, exit_group, linux_calls, linux_calls_trusting
 from RattleLinuxDescriptors.Proofs.Steps use times_in
 from RattleLinuxDescriptors.Table use Descriptors, given
 from RattleMemory.Memory use ThreadId
@@ -94,7 +94,7 @@ mod _ (name : String) where
 record GivesAnId (call : Sysno) (name : String) : Type 0 where
   has_name : is_some (name_of call []) ≡ true
   is_named : request_of call [] ≡ the_request name
-  is_listed : linux_calls name ≡ some (the_row name)
+  is_listed : (trust : Trust) → linux_calls_trusting trust name ≡ some (the_row name)
   allows : (trace : List Event) (id : ℕ)
       → id < 2 ^ 31
       → (the_row name).allows trace (the_exchange name (pos id)) ≡ true
@@ -109,14 +109,14 @@ both_give_ids =
     (record {
       has_name = refl;
       is_named = refl;
-      is_listed = refl;
+      is_listed = λ _. refl;
       allows = λ _ id is_small. is_allowed id is_small;
       gives_no_descriptor = λ _. refl;
     },
       record {
         has_name = refl;
         is_named = refl;
-        is_listed = refl;
+        is_listed = λ _. refl;
         allows = λ _ id is_small. is_allowed id is_small;
         gives_no_descriptor = λ _. refl;
       })
@@ -235,8 +235,8 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) where
               (then_steps id goes_on
                 (by_kernel (assigned_own gathered id (task (asking []))) (
                   replies (the_row name) [] the_result (the_exchange name the_result) refl
-                    it.is_listed is_fine (fits-from_bits i64 (toNat result) (toNat_lt result)) refl
-                    refl))
+                    (it.is_listed setup.subscription.trust) is_fine
+                    (fits-from_bits i64 (toNat result) (toNat_lt result)) refl refl))
                 stays)))
 
     abbrev the_event : LinuxEvent

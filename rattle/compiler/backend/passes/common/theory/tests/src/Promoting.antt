@@ -9,6 +9,7 @@ from RattleLanguage.Syntax use
     Body, Function, Local, Ty, assign, constant, copy, deref, load, local_types, operand, return,
     skip, store, with_storage, ◌⨾◌
 from RattleLanguage.Types use scalar
+from RattleLinux.SystemCalls use Trust, trusts_nothing
 from RattleMirOptimizer.Foreign use no_code_is_tame
 from RattleMirOptimizer.Inlined use plain_callee
 from RattleMirOptimizer.Operands use with_body
@@ -18,7 +19,7 @@ from RattleMirOptimizer.Promote use
     promoting, same_final, storing, the_storage
 from RattleMirOptimizer.Promote.Parts use Fits, InStructs, Uses, whole
 from RattleMirOptimizerTests.Examples use byte_type, function_of
-from RattleMirOptimizerTests.Returning use on_linux
+from RattleMirOptimizerTests.Returning use on_linux, on_linux_trusting
 use RattleMirOptimizerTests.Storing
 from RattleTables.Table use IsIn
 from native.Bool use eqb, eqb-eq-false_iff
@@ -120,8 +121,9 @@ only_main _ _ _ (inr never) = absurd never
 no_other : (f : Function) (n : ℕ) → (on_linux [ (0, f) ]).functions (suc n) ≡ none
 no_other f n = λ i. elim ((eqb-eq-false_iff 0 (suc n)).1 omega i) [ true ↦ some f | false ↦ none ]
 
-pub is_derived : Derived (on_linux Storing.storing) (λ _. none) (plain_callee 0) new
-is_derived =
+pub is_derived : (trust : Trust)
+    → Derived (on_linux_trusting trust Storing.storing) (λ _. none) (plain_callee 0) new
+is_derived _ =
     after_pass [] (as_written 0 old [] refl (record { has_terms = refl; has_layouts = refl }))
       (record { has_terms = refl; has_layouts = refl }) (by_promoting [ byte_type ] _ is_promotion)
 
@@ -143,7 +145,7 @@ is_optimized =
             (λ id.
               (f : Function) × (target.functions id ≡ some f)
               × Derived source (λ _. none) (plain_callee id) f)
-            (new, refl, is_derived);
+            (new, refl, is_derived trusts_nothing);
       still_shared = λ _ never. absurd never;
       are_unused = λ _ _ _. refl;
       is_tame = no_code_is_tame;

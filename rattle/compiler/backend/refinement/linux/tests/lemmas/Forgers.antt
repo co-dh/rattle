@@ -24,7 +24,7 @@ from RattleDenotation.Program use Program
 from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use Function, Ty, skip
 from RattleLinux.Proofs use call_table
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use linux_calls, trusts_nothing
 from X86User.Abi.Elf use File
 from X86User.Linux.Kernel use linux
 from X86User.Proofs.Unfold use all as x86_user-specs-Proofs-Unfold-all
@@ -215,7 +215,7 @@ discards_are_free = (refl, refl)
 -- ## The theorem rejects them
 
 abbrev IsRight : (is_greedy : Bool) → File → Type 0
-IsRight is_greedy = IsCompiledFrom compiled_sizes (one_page linux_calls is_greedy) 0
+IsRight is_greedy = IsCompiledFrom trusts_nothing compiled_sizes (one_page linux_calls is_greedy) 0
 
 rejects_by :
     {View : Type 0} (view : Snapshot → View) (is_greedy : Bool) (file : File) (time : ℕ)
@@ -302,10 +302,14 @@ returns_nothing = record {
 }
 
 main_needs_a_status : (program : Program) (file : File)
-    → ¬ (IsCompiledFrom roomy (record program { functions = λ _. some returns_nothing }) 0 file)
+    → ¬ (
+        IsCompiledFrom trusts_nothing roomy
+          (record program { functions = λ _. some returns_nothing })
+          0 file)
 main_needs_a_status _ _ claim = let never = (claim.has_signature returns_nothing refl).2 in cc never
 
-calls_must_be_linux : (file : File) → ¬ (IsCompiledFrom roomy (one_page (λ _. none) false) 0 file)
+calls_must_be_linux :
+    (file : File) → ¬ (IsCompiledFrom trusts_nothing roomy (one_page (λ _. none) false) 0 file)
 unfolding call_table
 calls_must_be_linux _ claim = none-ne-some _ λ i. claim.is_for_linux.1 i "write"
 

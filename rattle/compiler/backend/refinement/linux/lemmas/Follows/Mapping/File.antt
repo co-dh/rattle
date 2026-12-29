@@ -6,6 +6,7 @@
 -- This restates a few lines of the model's `Linux/Mm/Mmap.antt`.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.linux.specs.Executable use IsTrusted
 from Rattle.linux.specs.Lemmas.Follows.Calls use HasResult, entering
 from Rattle.linux.specs.Lemmas.Follows.Follows use Becomes, Stay, Then, Wp
 from Rattle.linux.specs.Lemmas.Follows.Group use Feels, dying
@@ -46,6 +47,7 @@ from Rattle.linux.specs.Lemmas.Follows.Transfers.Descriptors.Events use
 from Rattle.linux.specs.Lemmas.Follows.Transfers.Grants use begins_plainly, ends_plainly
 from Rattle.linux.specs.Lemmas.Follows.Transfers.Words use
     length_of_bytes_in, length_of_numbers, offset_address
+from Rattle.linux.specs.Lemmas.Follows.Trusting use with_enough
 from Rattle.linux.specs.Lemmas.Follows.Waiters use awaits_reply, is_waiting
 from Rattle.linux.specs.Observe use
     LinuxEvent, Opening, Shown, add_mapped, asks_for_thread, is_ordinary, not_mapped, numbers,
@@ -112,6 +114,7 @@ pub record MapsFile (setup : Setup) (size file : U64) (wants : Transfer) : Type 
       (trace : List Event) → row.allows trace (not_mapped (opening_of size file).request) ≡ true
   pub may_map : (trace : List Event) (bytes : List ℕ) (start : ℕ)
       → length bytes ≡ toNat size
+      → setup.subscription.trust.holds bytes ≡ true
       → all (λ n. ltb n 256) bytes ≡ true
       → start % 4096 ≡ 0
       → 4096 ≤ start
@@ -706,8 +709,8 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
       (is_count : part.count ≡ pagesFor (toNat size))
       (in_bounds : 0 < part.first × part.first + part.count < 2 ^ 35)
       (is_small : (address : ℕ) → bytes address < 256)
-      (are_shown : bytes_in bytes (part.first * 4096) (toNat size)
-        ≡ with_zeros (toNat size) read) where
+      (are_shown : bytes_in bytes (part.first * 4096) (toNat size) ≡ with_zeros (toNat size) read)
+      (is_trusted : setup.subscription.trust.holds (with_zeros (toNat size) read) ≡ true) where
     abbrev shown_before : Stay setup
     shown_before =
         during (asking []) asked_duty
@@ -899,7 +902,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
                   })
                   (is_file.has_size ∙ ap some (sym is_long))
                   (omega only (is_file.has_bytes, is_long)) is_file.is_listed
-                  (is_file.may_map now.process.trace content start is_long
+                  (is_file.may_map now.process.trace content start is_long is_trusted
                     (ap (all λ n. ltb n 256) (sym are_shown)
                       ∙ bytes_in_are_small bytes is_small start (toNat size))
                     omega (omega in_bounds.0) unfold pagesFor in omega (in_bounds.1, is_count))
@@ -924,14 +927,28 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
         during (asking []) asked_duty
           (holding_at part frame true true bytes (record the_opening { read = read }))
 
+    abbrev HoldsWith : List ℕ → (rest : List Byte) → Type 0
+    HoldsWith read rest =
+        setup.subscription.trust.holds (with_zeros (toNat size) (read ++ numbers rest)) ≡ true
+
+    holds_at_end : (read : List ℕ) (rest : List Byte)
+        → HoldsWith read rest
+        → (rest ≡ []) ⊎ (toNat size ≤ length read)
+        → setup.subscription.trust.holds (with_zeros (toNat size) read) ≡ true
+    holds_at_end read _ trusted (inl is_over) =
+        rw (append-nil read) at (subst (HoldsWith read) is_over trusted)
+    holds_at_end read rest trusted (inr enough) =
+        ap setup.subscription.trust.holds
+          (sym (with_enough (toNat size) read (numbers rest) enough))
+        ∙ trusted
+
     abbrev pub Fails : ℕ → Stay setup → Type 0
     Fails code = HasResult slot registers (transfers wants) (negErrno code)
 
     mod _ {bytes : ℕ → ℕ} {read : Option (List ℕ)} {is_drained has_stored : Bool} where
-      fills_all : (size : ℕ) → (List.length (replicate {A = Byte} size (0 # 8)) ≤ᵇ size) ≡ true
-      unfolding replicate
-      fills_all zero = refl
-      fills_all (suc size) = grind_qf only (fills_all size)
+      fits_itself : (size : ℕ) → (size ≤ᵇ size) ≡ true
+      fits_itself zero = refl
+      fits_itself (suc size) = grind_qf only (fits_itself size)
 
       -- The trace doesn't show it if Linux stops a thread that reads.
       stops : {Returns : U64 → Stay setup → Type 0}
@@ -962,6 +979,8 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
             → ((more : List Byte)
                 → List.length more ≤ left
                 → (more ≡ [] → left < 4096)
+                → (rest : List Byte) × ((more ≡ []) × (0 < left) → rest ≡ [])
+                  × HoldsWith (get_or read [] ++ numbers more) rest
                 → Returns (ofNat 64 (List.length more)) (
                     reading
                       (filled_with [ range (toNat at) (List.length more) ] [ numbers more ] bytes)
@@ -985,7 +1004,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
                                 (append-nil _))
                           i);
                   },
-                wp_await _ _ _ (λ _. rw (fills_all left) refl,
+                wp_await _ _ _ (λ _ _ is_long. rw (is_long, fits_itself left) refl,
                   λ now sees. (is_alive now.kernel.groupExit,
                     λ over. (_,
                       learns _ sees dying (sym (some_is_some now.kernel.groupExit) ∙ over), stops),
@@ -1016,7 +1035,13 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
                             inside = λ place found.
                                 grind_qf only
                                   (found, places, fits, is_short, contains_is part (place / 4096));
-                            next = wp_pure (next more (grind_qf only is_short) given);
+                            next = wp_pure (
+                                next more (grind_qf only is_short) given.0 (
+                                  subst
+                                    (λ asked.
+                                      IsTrusted setup.subscription.trust (reads asked more)
+                                        ((more ≡ []) × (0 < left)))
+                                    (sees.knows.reserved.0 _ refl) given.1));
                           })))))))))
 
     -- What is there once the call has read enough: less than a page is missing, and that is past the
@@ -1027,6 +1052,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
         × (length read ≤ part.count * 4096)
         × (part.count * 4096 < length read + 4096)
         × HoldsRead bytes (part.first * 4096) read
+        × (setup.subscription.trust.holds (with_zeros (toNat size) read) ≡ true)
 
     is_empty : (bytes : List Byte) → List.length bytes ≡ 0 → bytes ≡ []
     is_empty [] _ = refl
@@ -1043,6 +1069,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
 
     reads_file : {Returns : U64 → Stay setup → Type 0}
         → part.first + part.count < 2 ^ 35
+        → toNat size ≤ part.count * 4096
         → ((stop : U64) (bytes : ℕ → ℕ) (read : List ℕ) (is_drained has_stored : Bool)
             → HasReadAll stop bytes read
             → Returns stop (reading bytes (some read) is_drained has_stored))
@@ -1051,22 +1078,27 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
         → toNat at ≡ part.first * 4096 + length (get_or read [])
         → length (get_or read []) + left ≡ part.count * 4096
         → left ≤ chunks
-        → (chunks ≡ 0 → read ≡ some (get_or read []))
+        → (chunks ≡ 0
+            → (read ≡ some (get_or read []))
+              × ((rest : List Byte) × HoldsWith (get_or read []) rest))
         → HoldsRead bytes (part.first * 4096) (get_or read [])
         → Wp slot Returns Fails
             (readFile source offset at left chunks)
             (reading bytes read is_drained has_stored)
     unfolding readFile
-    reads_file {Returns} _ next zero left _ at bytes read is_drained has_stored places fits short
-          has_read holds =
+    reads_file {Returns} _ has_room next zero left _ at bytes read is_drained has_stored places fits
+          short has_read holds =
         wp_pure (
-          subst (λ it. Returns at (reading bytes it is_drained has_stored)) (sym (has_read refl))
-            (next at bytes (get_or read []) is_drained has_stored
-              (places, omega (fits, short), omega (fits, short), holds)))
-    reads_file is_low next (suc chunks) left offset at bytes read is_drained has_stored places fits
-          short _ holds =
+          subst (λ it. Returns at (reading bytes it is_drained has_stored)) (sym (has_read refl).0)
+            (next at bytes (get_or read []) is_drained has_stored (places, omega (fits, short),
+              omega (fits, short), holds,
+              let (rest, trusted) = (has_read refl).1 in
+                holds_at_end (get_or read []) rest trusted (inr (omega (has_room, fits, short))))))
+    reads_file is_low has_room next (suc chunks) left offset at bytes read is_drained has_stored
+          places fits short _ holds =
         wp_bind _ _ (
-          reads_chunk offset at left places (omega fits) λ more is_short given.
+          reads_chunk offset at left places (omega fits) λ more is_short given told.
+            let (rest, no_rest, trusted) = told in
             let got = get_or read [] in
             let now_read = got ++ numbers more in
             let count = ofNat 64 (List.length more) in
@@ -1090,13 +1122,20 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
                 next _ _ now_read false true (later, omega (longer, is_short, fits),
                   grind_qf only
                     (over, is_count, BitVec.toNat_ofNat 64 0, longer, fits, is_last, is_short),
-                  held)))
+                  held,
+                  holds_at_end now_read rest trusted (
+                    by_cases (ltb (List.length more) left)
+                      (λ less.
+                        let none : List.length more ≡ 0 =
+                          grind_qf only (over, is_count, BitVec.toNat_ofNat 64 0, less) in
+                        inl (no_rest (is_empty more none, grind only less)))
+                      λ whole. inr (grind only (whole, longer, fits, has_room))))))
               λ goes_on.
-                reads_file is_low next chunks (left - toNat count) (BitVec.add offset count)
-                  (BitVec.add at count) _ (some now_read) false true later
+                reads_file is_low has_room next chunks (left - toNat count)
+                  (BitVec.add offset count) (BitVec.add at count) _ (some now_read) false true later
                   (omega (longer, is_short, fits, is_count))
-                  (grind_qf only (goes_on, is_count, BitVec.toNat_ofNat 64 0, short)) (λ _. refl)
-                  held)
+                  (grind_qf only (goes_on, is_count, BitVec.toNat_ofNat 64 0, short))
+                  (λ _. (refl, (rest, trusted))) held)
 
     is_read_write : 3 # 64 ≡ readWrite
     unfolding readWrite x86_user-specs-Proofs-Unfold-all
@@ -1213,9 +1252,9 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
                 wp_pure (
                   rw (starts_at {has_stored = true} sees has_pages) (
                     wp_bind _ _ (
-                      reads_file is_low
+                      reads_file is_low (unfold pagesFor in omega is_count)
                         (λ stop bytes read is_drained has_stored has_read.
-                          let (stops_at, short, enough, holds) = has_read in
+                          let (stops_at, short, enough, holds, trusted) = has_read in
                           let count = pagesFor (toNat stop) * 4096 - toNat stop in
                           let is_whole : pagesFor (toNat stop) ≡ part.first + part.count =
                             unfold pagesFor in omega (stops_at, short, enough) in
@@ -1275,7 +1314,7 @@ mod _ (setup : Setup) (slot : ℕ) (id : ThreadId) (registers : Registers) (size
                                                 refl)
                                               (wp_request (KernelReq.notify _) λ now sees. (_,
                                                 shows {has_stored = true} sees is_count
-                                                  (is_placed, is_low) small shown
+                                                  (is_placed, is_low) small shown trusted
                                                   old.kernel.mm.nextMapping,
                                                 next)))))));
                               }))))

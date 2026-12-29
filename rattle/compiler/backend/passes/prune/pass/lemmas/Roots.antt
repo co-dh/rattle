@@ -16,6 +16,7 @@ from Rattle.pruning.specs.Roots use IsReachedFrom, PrunesFrom
 from Rattle.pruning.specs.Walk use Entry, all_entries, all_roots, ids_of, in_entry, roots
 from RattleGuarantees.Crates use all_code
 from RattleLanguage.Limits use CompilationConfig
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Proofs.Lists use in_either, in_left, in_right
 from RattleTables.Table use IsIn
 from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
@@ -36,32 +37,35 @@ pub adds_later : {old middle new second : List ℕ} (others first : List ℕ)
 adds_later {second = second} others first earlier later =
     adds_as (sym (append_assoc others first second)) (adds_both earlier later)
 
-mod _ (limits : CompilationConfig) (crates : List Crate) (main : ℕ) (others : List ℕ) where
+mod _ (trust : Trust) (limits : CompilationConfig) (crates : List Crate) (main : ℕ)
+    (others : List ℕ) where
   pub names_are_reached : (entry : ℕ × Entry) (id : ℕ)
       → AreDistinct (ids_of (all_entries crates))
       → IsIn entry (all_entries crates)
-      → IsReachedFrom limits crates main others entry.0
+      → IsReachedFrom trust limits crates main others entry.0
       → IsIn id (in_entry entry.1)
-      → IsReachedFrom limits crates main others id
+      → IsReachedFrom trust limits crates main others id
   names_are_reached entry id distinct listed it named = record {
     first = it.first;
     is_first = it.is_first;
     reaches =
-        One.names_are_reached limits crates it.first entry id distinct listed it.reaches named;
+        One.names_are_reached trust limits crates it.first entry id distinct listed it.reaches
+          named;
   }
 
-  pub roots_are_reached :
-      (id : ℕ) → IsIn id (all_roots crates main others) → IsReachedFrom limits crates main others id
+  pub roots_are_reached : (id : ℕ)
+      → IsIn id (all_roots crates main others)
+      → IsReachedFrom trust limits crates main others id
   roots_are_reached id listed = elim (in_either id others (roots crates main) listed) [
     | inl other ↦ record {
       first = id;
       is_first = inr other;
-      reaches = One.roots_are_reached limits crates id id (inl refl);
+      reaches = One.roots_are_reached trust limits crates id id (inl refl);
     }
     | inr root ↦ record {
       first = main;
       is_first = inl refl;
-      reaches = One.roots_are_reached limits crates main id root;
+      reaches = One.roots_are_reached trust limits crates main id root;
     }
   ]
 
@@ -83,26 +87,28 @@ mod _ (limits : CompilationConfig) (crates : List Crate) (main : ℕ) (others : 
           → Holds entry.0
           → IsIn id (in_entry entry.1)
           → Named id)
-      → {id : ℕ} → IsReachedFrom limits crates main others id
+      → {id : ℕ} → IsReachedFrom trust limits crates main others id
       → Named id
   of_reached Holds Named gives of_roots of_names it =
-      One.of_reached limits crates it.first Holds Named gives
+      One.of_reached trust limits crates it.first Holds Named gives
         (λ id root. of_roots id (is_a_root it.first id it.is_first root)) of_names it.reaches
 
-pub keeps_roots : (limits : CompilationConfig) {old new : List Crate} {main : ℕ} {others : List ℕ}
+pub keeps_roots :
+    (trust : Trust) (limits : CompilationConfig) {old new : List Crate} {main : ℕ} {others : List ℕ}
     → PrunesFrom old main others new
-    → KeepsRoots limits (map code_of old) (map code_of new) main
-keeps_roots limits {old} {main = main} it = record {
+    → KeepsRoots trust limits (map code_of old) (map code_of new) main
+keeps_roots trust limits {old} {main = main} it = record {
   keeps = it.keeps;
   all_reached = λ id reaches.
-      it.all_reached limits id (record { first = main; is_first = inl refl; reaches = reaches });
+      it.all_reached trust limits id
+        (record { first = main; is_first = inl refl; reaches = reaches });
   only_reached = λ id is_kept.
-      let from = it.only_reached limits id is_kept in
+      let from = it.only_reached trust limits id is_kept in
       record {
         root = from.first;
         reaches = from.reaches;
         is_whole = λ name reaches.
-            it.all_reached limits name
+            it.all_reached trust limits name
               (record { first = from.first; is_first = from.is_first; reaches = reaches });
       };
   is_filtered =
@@ -114,12 +120,13 @@ pub from_main_alone :
 from_main_alone {old} {new} {main} it = record {
   distinct = it.distinct;
   keeps = it.keeps;
-  all_reached = λ limits id reaches.
-      it.all_reached limits id (record { first = main; is_first = inl refl; reaches = reaches });
-  only_reached = λ limits id kept.
-      let found = it.only_reached limits id kept in
+  all_reached = λ trust limits id reaches.
+      it.all_reached trust limits id
+        (record { first = main; is_first = inl refl; reaches = reaches });
+  only_reached = λ trust limits id kept.
+      let found = it.only_reached trust limits id kept in
       elim found.is_first [
-        | inl same ↦ subst (λ first. One.Reached limits old first id) same found.reaches
+        | inl same ↦ subst (λ first. One.Reached trust limits old first id) same found.reaches
         | inr never ↦ absurd never
       ];
   is_filtered = it.is_filtered;

@@ -21,6 +21,7 @@ from RattleLanguage.Syntax use
 from RattleLanguage.Target use little_endian, x86_64
 from RattleLanguage.Types use instantiate
 from RattleLanguage.Value use Callee, to_function
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMirOptimizer.Inlined use plain_callee
 from RattleMirOptimizerTests.Returning use usual_limits
 from RattlePruning.Pruned use context_in
@@ -46,7 +47,7 @@ in_all test (_ ∷ rest) a holds (inr later) = in_all test rest a (grind_qf only
 
 fits : (callee : Callee) (choice : Choice (nonzero_addresses x86_64))
     → has_type
-        (context_in (program_of usual_limits [ whole ]) [])
+        (context_in (program_of trusts_nothing usual_limits [ whole ]) [])
         (pointer_to (λ origin. to_function origin callee) choice.0)
         Ty.non_null
       ≡ true
@@ -83,7 +84,7 @@ tested {X} test items id it holds found =
     in_all (λ (item : ℕ × X). test item.1) items (own, it) holds listed
 
 abbrev program : Program
-program = program_of usual_limits [ whole ]
+program = program_of trusts_nothing usual_limits [ whole ]
 
 abbrev has_head : Term → Bool
 has_head (named_term id _) = is_some (program.declarations.types id)
@@ -174,6 +175,7 @@ builds_whole config bytes =
 -- So the executable does only what the safe program `whole` allows.
 runs_as_whole : (bytes : List ℕ)
     → IsBuiltFrom usual_limits (usual whole).config [ kept ] 0 bytes
-    → IsExecutableOf (usual whole) (file_of bytes) × IsSafe (usual whole)
+    → IsExecutableOf trusts_nothing (usual whole) (file_of bytes) × IsSafe (usual whole)
 runs_as_whole bytes built =
-    (((builds_whole _ bytes built).is_compiled whole_is_closed).is_executable, whole_is_safe)
+    (((builds_whole _ bytes built).is_compiled trusts_nothing whole_is_closed).is_executable,
+      whole_is_safe)

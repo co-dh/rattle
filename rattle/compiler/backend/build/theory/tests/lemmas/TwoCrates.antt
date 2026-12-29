@@ -17,6 +17,7 @@ from Rattle.mir.types use
     rvalue-Operand as Operand, ty-Term as Term-variants, ty-Ty as Ty
 from Rattle.pruned.specs.Pruned use HaveDistinctIds, Prunes
 from RattleLanguage.Limits use CompilationConfig
+from RattleLinux.SystemCalls use Trust
 from RattlePruning.Proofs.Checking use covers, is_listed, listed_found
 from RattlePruning.Reaching use Reaches, from_function, from_impl, from_static, is_main
 from RattlePruningTests.Accepted use All, each, ◌⹁◌
@@ -90,12 +91,13 @@ new = [
   record { functions = [ function 1 [], function 3 [] ]; declarations = [ impl 5 1 ] },
 ]
 
-abbrev Reached : CompilationConfig → ℕ → Type 0
-Reached limits = Reaches (program_of limits (map code_of old)) 0
+abbrev Reached : Trust → CompilationConfig → ℕ → Type 0
+Reached trust limits = Reaches (program_of trust limits (map code_of old)) 0
 
-reaches_each : (limits : CompilationConfig) → All (Reached limits) [ 0, 1, 3, 5 ]
-reaches_each limits =
-    let witness : Reached limits 5 = from_function 0 _ is_main refl (inl refl) in
+reaches_each :
+    (trust : Trust) (limits : CompilationConfig) → All (Reached trust limits) [ 0, 1, 3, 5 ]
+reaches_each trust limits =
+    let witness : Reached trust limits 5 = from_function 0 _ is_main refl (inl refl) in
     is_main
     ⹁ from_impl 5 _ witness refl (inl refl)
     ⹁ from_static _ (inl refl) (inl refl)
@@ -118,9 +120,10 @@ prunes : Prunes old 0 new
 prunes = record {
   distinct = distinct;
   keeps = is_listed [ 0, 1, 3, 5 ];
-  all_reached = λ limits _. covers (program_of limits (map code_of old)) 0 [ 0, 1, 3, 5 ] refl;
-  only_reached = λ limits id listed.
-      each (Reached limits) [ 0, 1, 3, 5 ] (reaches_each limits) id
+  all_reached =
+      λ trust limits _. covers (program_of trust limits (map code_of old)) 0 [ 0, 1, 3, 5 ] refl;
+  only_reached = λ trust limits id listed.
+      each (Reached trust limits) [ 0, 1, 3, 5 ] (reaches_each trust limits) id
         (listed_found [ 0, 1, 3, 5 ] id listed);
   is_filtered = refl;
 }

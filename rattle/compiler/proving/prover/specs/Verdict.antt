@@ -32,6 +32,14 @@ abbrev pub for_the_build : Term → Term
 for_the_build =
     let_instance (item "RattleGlue" "Linking" "targeting" · item "RattleLanguage" "Target" "x86_64")
 
+-- `main-trust` is `main`'s `requires trust`. Without one, the kernel's calls say nothing of a file's bytes.
+abbrev pub calls_of : (trusts : Bool) (main_crate : Text) → Term
+calls_of trusts main_crate =
+    cond trusts
+      (item "RattleLinux" "SystemCalls" "linux_calls_trusting"
+        · global [ codes "Rattle", main_crate, codes "contracts" ] (codes "main-trust"))
+      (item "RattleLinux" "SystemCalls" "linux_calls")
+
 -- For a program with so many `asm fn`s.
 abbrev pub claim_of : (routines : ℕ) → Term
 claim_of routines = cond (eqb routines 0) (item "RattleGuarantees" "Verified" "IsVerified") (
@@ -39,22 +47,24 @@ claim_of routines = cond (eqb routines 0) (item "RattleGuarantees" "Verified" "I
     · global [ codes "Program" ] (codes "routines"))
 
 abbrev pub statement_of :
-    (routines : ℕ) → CompilationConfig → (code : Term) (main_crate : Text) → Term
-statement_of routines limits code main_crate =
+    (routines : ℕ) → CompilationConfig → (trusts : Bool) (code : Term) (main_crate : Text) → Term
+statement_of routines limits trusts code main_crate =
     claim_of routines
     · item "RattleLanguage" "Target" "x86_64"
     · quote_limits limits
-    · item "RattleLinux" "SystemCalls" "linux_calls"
+    · calls_of trusts main_crate
     · item "RattleLinuxInputs" "Inputs" "linux_loader"
     · code
     · number (item_id [ main_crate, codes "main" ])
     · global [ codes "Rattle", main_crate, codes "contracts" ] (codes "main-guarantee")
 
 -- `paths` are the libraries that have the crates' code.
-abbrev pub statement :
-    (routines : ℕ) → CompilationConfig → (paths : List Path) (main_crate : Text) → Term
-statement routines limits paths main_crate = for_the_build (
-    statement_of routines limits (quote_list (λ path. global path (codes "code")) paths) main_crate)
+abbrev pub statement : (routines : ℕ)
+    → CompilationConfig
+    → (trusts : Bool) (paths : List Path) (main_crate : Text) → Term
+statement routines limits trusts paths main_crate = for_the_build (
+    statement_of routines limits trusts (quote_list (λ path. global path (codes "code")) paths)
+      main_crate)
 
 abbrev pub IsStated : List Definition → (type : Term) → Type 0
 IsStated program type =
@@ -115,8 +125,9 @@ IsQuotedIn libraries path unit =
     (all : List Definition) × IsIn (path, generated all) libraries × Quotes path all unit
 
 -- The program's library is the last, so it finds the others.
+-- If it `trusts`, the statement names `main-trust` and holds only where mapped files meet that.
 pub record WasChecked (crates : List Crate) (main : ℕ) (limits : CompilationConfig)
-    (uses_avx512 : Bool) (assembly : List Code) (axioms : List Text) : Type 0 where
+    (trusts uses_avx512 : Bool) (assembly : List Code) (axioms : List Text) : Type 0 where
   pub below : Libraries
   pub program : List Definition
   pub accepted : Accepted axioms (below ++ [ ([ codes "Program" ], generated program) ])
@@ -125,7 +136,7 @@ pub record WasChecked (crates : List Crate) (main : ℕ) (limits : CompilationCo
   pub quoted : AllZip (IsQuotedIn below) paths crates
   pub main_crate : Text
   pub is_main : main ≡ item_id [ main_crate, codes "main" ]
-  pub stated : IsStated program (statement (length assembly) limits paths main_crate)
+  pub stated : IsStated program (statement (length assembly) limits trusts paths main_crate)
   pub assembled : 0 < length assembly → HasRoutines uses_avx512 program assembly
   pub is_needed : length assembly ≡ 0 → uses_avx512 ≡ false
 

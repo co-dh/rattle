@@ -11,7 +11,7 @@ from RattleDenotation.Platform use Exchange, SystemCall
 from RattleDescriptions.Use {𝓁} use Host, Use, of_the_host
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from native.List use get_or, length
-from std.Bool use true
+from std.Bool use Bool, true
 from std.List use List, [], ◌∷◌
 from std.Option use some
 from std.Path use ◌≡◌
@@ -40,6 +40,22 @@ pub record HasFileMap (name : String) (host : Host) : Type 0 where
   pub answers : (earlier : _) (call : Exchange)
       → row.allows earlier call ≡ true
       → AnswersMapping call call.result
+
+-- What the program's theorem takes on trust of the bytes that a file shows. A crate that needs it
+-- cites it, and then links only into a program whose theorem names that trust.
+abbrev pub ShowsTrusted : (holds : List ℕ → Bool) → Exchange → (result : ℤ) → Type 0
+ShowsTrusted holds call (pos _) = holds (get_or call.received 0 []) ≡ true
+ShowsTrusted _ _ (negsuc _) = Unit
+
+pub record TrustsFiles (name : String) (holds : List ℕ → Bool) (host : Host) : Type 0 where
+  pub row : SystemCall
+  pub listed : host.system_calls name ≡ some row
+  pub answers : (earlier : _) (call : Exchange)
+      → row.allows earlier call ≡ true
+      → ShowsTrusted holds call call.result
+
+abbrev pub trusts_its_files : (name : String) (holds : List ℕ → Bool) → Use
+trusts_its_files name holds = of_the_host 8 (TrustsFiles name holds)
 
 abbrev pub maps_a_file : (name : String) → Use
 maps_a_file name = of_the_host 7 (HasFileMap name)

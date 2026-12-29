@@ -23,11 +23,11 @@ from RattleLinux.Messages use message
 from RattleLinux.Translation use Kind, call_with, kind_of, no_load, room_size
 from RattleLinux.Vectored use at_cursor, at_offset, vectored, with_flags
 from native.Bool use eqb, leb, ltb
-from native.List use drop, get_elem?, get_or, length, take
+from native.List use drop, get_elem?, get_or, length, replicate, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use refl
+from std.Path use refl, ◌≡◌
 
 abbrev pub has_flag : (flags flag : ℕ) → Bool
 has_flag flags flag = eqb (flags / flag % 2) 1
@@ -228,12 +228,24 @@ map_operands [ int u32 (pos file), int u64 (pos size) ] =
     only_if (ltb 0 size) (record { arguments = [ file, size ]; sent = []; filled = [] })
 map_operands _ = none
 
--- A success gives the address of whole pages below 2^47, and the bytes that they show. A failure
--- shows nothing, and always gives -1, since by then Linux may not have chosen its error.
-abbrev pub may_map : Exchange → Bool
-may_map call = elim call.result [
+-- What a program takes on trust about the files that it maps: nothing checks it at run time, and the
+-- theorem holds only where each mapping shows bytes of which `holds` is true. A file of zeros has to
+-- pass, whatever its size, so that a trust never rules out every file.
+pub record Trust : Type 0 where
+  pub holds : (shown : List ℕ) → Bool
+  pub takes_zeros : (size : ℕ) → holds (replicate size 0) ≡ true
+
+abbrev pub trusts_nothing : Trust
+trusts_nothing = record { holds = λ _. true; takes_zeros = λ _. refl }
+
+-- A success gives the address of whole pages below 2^47, and the bytes that they show, which the
+-- trust covers. A failure shows nothing, and always gives -1, since by then Linux may not have
+-- chosen its error.
+abbrev pub may_map : Trust → Exchange → Bool
+may_map trust call = elim call.result [
   | pos start ↦
-      eqb (length call.received) 1
+      trust.holds (get_or call.received 0 [])
+      && eqb (length call.received) 1
       && eqb (length (get_or call.received 0 [])) (get_or call.request.arguments 1 0)
       && all (λ byte. ltb byte 256) (get_or call.received 0 [])
       && eqb (start % 4096) 0
@@ -246,15 +258,15 @@ may_map call = elim call.result [
 -- unmapped nobody may write or shorten the file, as `cp` onto it does, and no error of the disk may
 -- lose one of its pages. At the call it has at least the size asked for. A new file with the same
 -- name does no harm.
-abbrev pub map_file : SystemCall
-map_file = record {
+abbrev pub map_file : Trust → SystemCall
+map_file trust = record {
   header = λ _. no_load;
   list = λ _ _. no_load;
   footprint = λ _ _. map_operands;
   accepts = λ _. true;
   exits = false;
   maps = true;
-  allows = λ _. may_map;
+  allows = λ _. may_map trust;
   can_answer = λ _ _. (negsuc 0, refl, refl);
 }
 
@@ -375,10 +387,13 @@ report =
 abbrev pub has_report_form : (arguments : List ℕ) → Bool
 has_report_form = starts_with [ 2, 1, 0xffff_ffff_ffff_ffff, 0, 0 ]
 
-abbrev pub linux_calls : (name : String) → Option SystemCall
-linux_calls name = cond (same_name "report" name) (some report) (
-    cond (same_name "mmap" name) (some map_file)
+abbrev pub linux_calls_trusting : Trust → (name : String) → Option SystemCall
+linux_calls_trusting trust name = cond (same_name "report" name) (some report) (
+    cond (same_name "mmap" name) (some (map_file trust))
       (bind (find (λ (it : Entry). same_name it.0 name) allowed) meaning))
+
+abbrev pub linux_calls : (name : String) → Option SystemCall
+linux_calls = linux_calls_trusting trusts_nothing
 
 -- What its registers hold. The model's row for a message has its header's fields instead.
 -- For `getxattrat` and `setxattrat` it is the row's, whose fifth and sixth are a pointer and a

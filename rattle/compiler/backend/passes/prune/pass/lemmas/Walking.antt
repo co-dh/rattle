@@ -23,6 +23,7 @@ from Rattle.std.specs.Collections.Hashed use Map
 from Rattle.std_lemmas.specs.Maps use get
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Options use any, without
+from RattleLinux.SystemCalls use Trust, trusts_nothing
 from RattleMirOptimizer.Proofs.Lists use gathered_from, gathers, in_either, in_left, in_right
 from RattleTables.Table use IsIn, gather
 from native.Bool use eqb
@@ -100,9 +101,9 @@ mod _ (crates : List Crate) (main : ℕ) (others : List ℕ) where
       record {
         distinct = it.distinct;
         are_listed = it.are_listed;
-        names_are_reached = λ limits id listed. elim (adds.only_has id listed) [
+        names_are_reached = λ trust limits id listed. elim (adds.only_has id listed) [
           | inl never ↦ absurd never
-          | inr named ↦ it.names_are_reached limits id named
+          | inr named ↦ it.names_are_reached trust limits id named
         ];
         gone_are_reached = it.gone_are_reached;
         roots_come_up = λ id listed. still id (it.roots_come_up id listed);
@@ -117,12 +118,12 @@ mod _ (crates : List Crate) (main : ℕ) (others : List ℕ) where
   starts waiting names index adds = record {
     distinct = index.distinct;
     are_listed = index.are_listed;
-    names_are_reached = λ limits id listed. elim (adds.only_has id listed) [
+    names_are_reached = λ trust limits id listed. elim (adds.only_has id listed) [
       | inl never ↦ absurd never
-      | inr root ↦ roots_are_reached limits crates main others id root
+      | inr root ↦ roots_are_reached trust limits crates main others id root
     ];
     gone_are_reached =
-        λ _ id listed gone. absurd (false≢true (sym (index.has_each id listed) ∙ gone));
+        λ _ _ id listed gone. absurd (false≢true (sym (index.has_each id listed) ∙ gone));
     roots_come_up = λ id root. inl (adds.now_has id root);
     names_come_up = λ entry _ listed gone _.
         absurd (false≢true (sym (index.has_each entry.0 (in_ids _ entry listed)) ∙ gone));
@@ -137,9 +138,10 @@ mod _ (crates : List Crate) (main : ℕ) (others : List ℕ) where
     is_taken : (id : ℕ) → is_gone new id ≡ true → is_gone old id ≡ false → taken ≡ id
     is_taken id gone waited = let it = removes id in grind_qf only (it, gone, waited)
 
-    taken_is_reached : (limits : CompilationConfig) → IsReachedFrom limits crates main others taken
-    taken_is_reached limits =
-        before.names_are_reached limits taken (in_right taken rest [ taken ] (inl refl))
+    taken_is_reached : (trust : Trust) (limits : CompilationConfig)
+        → IsReachedFrom trust limits crates main others taken
+    taken_is_reached trust limits =
+        before.names_are_reached trust limits taken (in_right taken rest [ taken ] (inl refl))
 
     mod _ (extra more : List ℕ) (adds : Adds rest extra more) where
       still_up : (id : ℕ)
@@ -153,9 +155,9 @@ mod _ (crates : List Crate) (main : ℕ) (others : List ℕ) where
       ]
 
       after_taking :
-          ((limits : CompilationConfig) (id : ℕ)
+          ((trust : Trust) (limits : CompilationConfig) (id : ℕ)
             → IsIn id extra
-            → IsReachedFrom limits crates main others id)
+            → IsReachedFrom trust limits crates main others id)
           → ((entry : Entry) (id : ℕ)
               → IsIn (taken, entry) (all_entries crates)
               → is_gone old taken ≡ false
@@ -166,14 +168,15 @@ mod _ (crates : List Crate) (main : ℕ) (others : List ℕ) where
         distinct = before.distinct;
         are_listed = λ id item found.
             let it = removes id in before.are_listed id item (grind_qf only (it, found));
-        names_are_reached = λ limits id listed. elim (adds.only_has id listed) [
-          | inl earlier ↦ before.names_are_reached limits id (in_left id rest [ taken ] earlier)
-          | inr added ↦ reached limits id added
+        names_are_reached = λ trust limits id listed. elim (adds.only_has id listed) [
+          | inl earlier ↦
+              before.names_are_reached trust limits id (in_left id rest [ taken ] earlier)
+          | inr added ↦ reached trust limits id added
         ];
-        gone_are_reached = λ limits id listed gone.
-            either_way (is_gone old id) (before.gone_are_reached limits id listed) λ waited.
-              subst (IsReachedFrom limits crates main others) (is_taken id gone waited)
-                (taken_is_reached limits);
+        gone_are_reached = λ trust limits id listed gone.
+            either_way (is_gone old id) (before.gone_are_reached trust limits id listed) λ waited.
+              subst (IsReachedFrom trust limits crates main others) (is_taken id gone waited)
+                (taken_is_reached trust limits);
         roots_come_up = λ id root. still_up id (before.roots_come_up id root);
         names_come_up = λ entry id listed gone named.
             either_way (is_gone old entry.0)
@@ -189,7 +192,7 @@ mod _ (crates : List Crate) (main : ℕ) (others : List ℕ) where
 
     pub passes_over : get eqb old taken ≡ None → IsUnderWay crates main others new rest
     passes_over missing =
-        after_taking [] rest adds_nothing (λ _ _ never. absurd never)
+        after_taking [] rest adds_nothing (λ _ _ _ never. absurd never)
           λ _ _ _ waited _. absurd (grind_qf only (missing, waited))
 
     pub takes : (item : Item)
@@ -198,9 +201,9 @@ mod _ (crates : List Crate) (main : ℕ) (others : List ℕ) where
     takes item found more adds =
         let listed = before.are_listed taken item found in
         after_taking _ more adds
-          (λ limits id.
-            names_are_reached limits crates main others (taken, entry_of item) id before.distinct
-              listed (taken_is_reached limits))
+          (λ trust limits id.
+            names_are_reached trust limits crates main others (taken, entry_of item) id
+              before.distinct listed (taken_is_reached trust limits))
           λ entry id other _.
             subst (λ it. IsIn id (in_entry it))
               (one_entry _ taken entry (entry_of item) before.distinct other listed)
@@ -217,11 +220,11 @@ mod _ (crates : List Crate) (main : ℕ) (others : List ℕ) where
     gone _ (inl never) = absurd never
     gone _ (inr it) = it
 
-    all_mentioned : (limits : CompilationConfig) (id : ℕ)
-        → IsReachedFrom limits crates main others id
+    all_mentioned : (trust : Trust) (limits : CompilationConfig) (id : ℕ)
+        → IsReachedFrom trust limits crates main others id
         → (is_gone waiting id ≡ true) × IsIn id mentioned
-    all_mentioned limits _ =
-        of_reached limits crates main others (λ id. is_gone waiting id ≡ true)
+    all_mentioned trust limits _ =
+        of_reached trust limits crates main others (λ id. is_gone waiting id ≡ true)
           (λ id. (is_gone waiting id ≡ true) × IsIn id mentioned) (λ _ it. it.0)
           (λ id root. (gone id (done.roots_come_up id root),
             in_left id (all_roots crates main others) (gather if_gone (all_entries crates)) root))
@@ -230,41 +233,43 @@ mod _ (crates : List Crate) (main : ℕ) (others : List ℕ) where
               gathers if_gone id (all_entries crates) entry listed
                 (subst (λ test. IsIn id (cond test (in_entry entry.1) [])) (sym was) named)))
 
-    only_mentioned : (limits : CompilationConfig) (id : ℕ)
+    only_mentioned : (trust : Trust) (limits : CompilationConfig) (id : ℕ)
         → IsIn id mentioned
-        → IsReachedFrom limits crates main others id
-    only_mentioned limits id listed = elim (in_either id (all_roots crates main others) _ listed) [
-      | inl root ↦ roots_are_reached limits crates main others id root
-      | inr named ↦
-          let (entry, has, own) = gathered_from if_gone id (all_entries crates) named in
-          either_way (is_gone waiting entry.0)
-            (λ was.
-              names_are_reached limits crates main others entry id done.distinct has
-                (done.gone_are_reached limits entry.0 (in_ids _ entry has) was)
-                (subst (λ test. IsIn id (cond test (in_entry entry.1) [])) was own))
-            λ waits. absurd (subst (λ test. IsIn id (cond test (in_entry entry.1) [])) waits own)
-    ]
+        → IsReachedFrom trust limits crates main others id
+    only_mentioned trust limits id listed =
+        elim (in_either id (all_roots crates main others) _ listed) [
+          | inl root ↦ roots_are_reached trust limits crates main others id root
+          | inr named ↦
+              let (entry, has, own) = gathered_from if_gone id (all_entries crates) named in
+              either_way (is_gone waiting entry.0)
+                (λ was.
+                  names_are_reached trust limits crates main others entry id done.distinct has
+                    (done.gone_are_reached trust limits entry.0 (in_ids _ entry has) was)
+                    (subst (λ test. IsIn id (cond test (in_entry entry.1) [])) was own))
+                λ waits.
+                  absurd (subst (λ test. IsIn id (cond test (in_entry entry.1) [])) waits own)
+        ]
 
     abbrev keeps : ℕ → Bool
     keeps id = any (eqb id) mentioned
 
-    same_choice : (limits : CompilationConfig) (entry : ℕ × Entry)
+    same_choice : (trust : Trust) (limits : CompilationConfig) (entry : ℕ × Entry)
         → IsIn entry (all_entries crates)
         → is_gone waiting entry.0 ≡ keeps entry.0
-    same_choice limits entry listed =
+    same_choice trust limits entry listed =
         either_way (is_gone waiting entry.0)
           (λ was.
             was
             ∙ sym (
                 finds_any entry.0 mentioned
-                  (all_mentioned limits entry.0
-                    (done.gone_are_reached limits entry.0 (in_ids _ entry listed) was)).1))
+                  (all_mentioned trust limits entry.0
+                    (done.gone_are_reached trust limits entry.0 (in_ids _ entry listed) was)).1))
           λ waits.
             either_way (keeps entry.0)
               (λ kept. absurd (false≢true (
                   sym waits
-                  ∙ (all_mentioned limits entry.0
-                      (only_mentioned limits entry.0 (any_found entry.0 mentioned kept))).0)))
+                  ∙ (all_mentioned trust limits entry.0
+                      (only_mentioned trust limits entry.0 (any_found entry.0 mentioned kept))).0)))
               λ dropped. waits ∙ sym dropped
 
     pub finishes : (kept : List Crate)
@@ -273,8 +278,12 @@ mod _ (crates : List Crate) (main : ℕ) (others : List ℕ) where
     finishes _ is_filtered = record {
       distinct = subst AreDistinct (same_ids crates) done.distinct;
       keeps = keeps;
-      all_reached = λ limits id reached. finds_any id mentioned (all_mentioned limits id reached).1;
-      only_reached = λ limits id kept. only_mentioned limits id (any_found id mentioned kept);
+      all_reached = λ trust limits id reached.
+          finds_any id mentioned (all_mentioned trust limits id reached).1;
+      only_reached =
+          λ trust limits id kept. only_mentioned trust limits id (any_found id mentioned kept);
       is_filtered =
-          is_filtered ∙ same_pruning _ keeps crates (same_choice (record { max_type_depth = 0 }));
+          is_filtered
+          ∙ same_pruning _ keeps crates
+              (same_choice trusts_nothing (record { max_type_depth = 0 }));
     }

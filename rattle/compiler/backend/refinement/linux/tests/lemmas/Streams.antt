@@ -3,9 +3,10 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from Prim.Native.String use String
 from Rattle.linux.specs.Claim use MeetsClaim, source_of
-from Rattle.linux.specs.Executable use IsHost, MayReply, is_at_most_sigpipe, outside
+from Rattle.linux.specs.Executable use IsHost, is_at_most_sigpipe, outside
 from Rattle.linux.specs.Lemmas.AnyWorld use
-    DoesItsPart, EventuallyPromises, IsPassive, grants_freely, in_any_world, seen
+    DoesItsPart, EventuallyPromises, IsPassive, IsReply, grants_freely, in_any_world,
+    is_passive_without_trust, seen
 from Rattle.linux.specs.Lemmas.Follows.Transfers.Ask use with_reply
 from Rattle.linux.specs.Observe use
     LinuxEvent, Opening, Openings, Shown, add_event, add_mapped, block_call, is_mapped_at, name_of,
@@ -28,6 +29,7 @@ from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use FunctionId, i64
 from RattleLanguage.Value use from_bits
 from RattleLinux.Proofs use call_table
+from RattleLinux.SystemCalls use trusts_nothing
 from X86.Base.Bits use Byte, ofNat, toNat
 use X86.Base.Lts
 from X86.Init use eqNat, ◌==◌
@@ -115,7 +117,7 @@ pipes input will_reply = record {
   input = λ state _. state;
   describes = λ _ _ _. true;
   Replies = λ before thread asked answer after.
-      MayReply asked answer × Flows before (reply thread asked answer) after;
+      IsReply asked answer × Flows before (reply thread asked answer) after;
   willReply = λ _ _ _. will_reply;
   Samples = λ before _ _ _ after. before ≡ after;
   Moves = λ _ _ _ _. ⊥;
@@ -128,14 +130,12 @@ Piped = Closed interface State Streams
 mod _ (input : List ℕ) where
   is_passive : (will_reply : Bool) {config : UserConfig} {how : Launch} {start : Piped}
       → start.trace ≡ []
-      → IsPassive (pipes input will_reply) config how start
-  is_passive will_reply {config} {how} {start} is_new = record {
-    only_allowed_acts = λ _ _ _ _ _ never. absurd never;
-    raises_only_sigpipe = λ _ _ _ _ _ replies. replies.0;
-    grants_no_late_thread = λ now _ _ asked answer reached _.
-        grants_freely {world = pipes input will_reply} {host = config} {start = start} how is_new
-          (λ _ _ _ _ _ never. absurd never) now asked answer reached;
-  }
+      → IsPassive (pipes input will_reply) trusts_nothing config how start
+  is_passive will_reply {config} {how} {start} is_new =
+      is_passive_without_trust (λ _ _ _ _ _ never. absurd never) (λ _ _ _ _ _ replies. replies.0)
+        λ now _ _ asked answer reached _.
+          grants_freely {world = pipes input will_reply} {host = config} {start = start}
+            trusts_nothing how is_new (λ _ _ _ _ _ never. absurd never) now asked answer reached
 
   -- If they promised replies, this would need a lemma that the model's kernel accepts one of them.
   does_its_part : (now : Piped) → DoesItsPart (pipes input false) now
@@ -201,8 +201,7 @@ writes_buffers = record {
       ap (λ sent. moved "write" 1 sent (with_result call result)) none_sent
       ∙ moves_nothing "write" 1 call result;
   none_by_blocking = λ _. refl;
-  none_by_mapping = λ it maps.
-      maps_only "write" 1 it.request.sent it (ap (is_named "write") maps);
+  none_by_mapping = λ it maps. maps_only "write" 1 it.request.sent it (ap (is_named "write") maps);
 }
 
 adds_reply :
@@ -223,8 +222,9 @@ IsNamedMap (some it) = it.request.name ≡ "mmap"
 abbrev AreNamedMaps : Openings → Type 0
 AreNamedMaps opened = (thread : ℕ) → IsNamedMap (opened thread)
 
-with_one : (opened : Openings) → AreNamedMaps opened → (thread : ℕ) (it : Option Opening)
-    → IsNamedMap it
+with_one : (opened : Openings)
+    → AreNamedMaps opened
+    → (thread : ℕ) (it : Option Opening) → IsNamedMap it
     → AreNamedMaps (with_opening opened thread it)
 with_one _ each thread _ is_named_map other =
     by_cases (eqb other thread) (λ it. rw it is_named_map) λ it. rw it (each other)
@@ -234,8 +234,8 @@ reads_the_same :
 reads_the_same none _ _ = tt
 reads_the_same (some _) _ is_named_map = is_named_map
 
-still_named_maps :
-    (opened : Openings) (event : LinuxEvent) → AreNamedMaps opened
+still_named_maps : (opened : Openings) (event : LinuxEvent)
+    → AreNamedMaps opened
     → AreNamedMaps (open_files opened event)
 still_named_maps opened (request thread (openMapping _ _ _ _ _)) each =
     with_one opened each thread _ refl
@@ -254,17 +254,17 @@ adds_mapped _ _ _ none _ _ = sym (append-nil _)
 adds_mapped bytes ⦃plain⦄ trace _ (some it) (some address) maps =
     all_of-append bytes trace _
     ∙ ap (λ own. all_of bytes trace ++ (own ++ []))
-      (plain.none_by_mapping (is_mapped_at it address) maps)
+        (plain.none_by_mapping (is_mapped_at it address) maps)
 adds_mapped bytes ⦃plain⦄ trace _ (some it) none maps =
-    by_cases (is_some it.read) (λ found. rw found (sym (append-nil _))) λ found.
-      rw found (
+    by_cases (is_some it.read) (λ found. rw found (sym (append-nil _)))
+      λ found. rw found (
         all_of-append bytes trace _
         ∙ ap (λ own. all_of bytes trace ++ (own ++ []))
-          (plain.none_by_mapping (not_mapped it.request) maps))
+            (plain.none_by_mapping (not_mapped it.request) maps))
 
 adds :
-    (bytes : Exchange → List ℕ) ⦃plain : IsOfBuffers bytes⦄ (opened : Openings)
-    (trace : List Event) (event : LinuxEvent)
+    (bytes : Exchange → List ℕ) ⦃plain : IsOfBuffers bytes⦄ (opened : Openings) (trace : List Event)
+    (event : LinuxEvent)
     → AreNamedMaps opened
     → all_of bytes (add_event opened trace event) ≡ all_of bytes trace ++ in_event bytes event
 adds bytes _ trace (request thread (syscall call args is_cut)) _ =
@@ -285,7 +285,7 @@ adds bytes _ trace (request _ (openMapping _ _ _ _ _)) _ = all_of-append bytes t
 adds bytes ⦃plain⦄ _ trace (reply _ (openMapping size _ _ file _) (OrError.error _, _)) _ =
     all_of-append bytes trace _
     ∙ ap (λ own. all_of bytes trace ++ (own ++ []))
-      (plain.none_by_mapping (not_mapped (opening_of size file).request) refl)
+        (plain.none_by_mapping (not_mapped (opening_of size file).request) refl)
 adds bytes opened trace (notice thread (Notice.mapped (some (_, address)))) each =
     adds_mapped bytes trace thread (opened thread) (some (toNat address)) (each thread)
 adds bytes opened trace (notice thread (Notice.mapped none)) each =
@@ -305,8 +305,8 @@ with_event bytes shown (first ∷ rest) last each =
 mod _ (input : List ℕ) (will_reply : Bool) where
   abbrev Accounts : Piped → Type 0
   Accounts now =
-      (all_of bytes_read (seen launch now).trace ++ now.world.unread ≡ input)
-      × (now.world.output ≡ all_of bytes_written (seen launch now).trace)
+      (all_of bytes_read (seen trusts_nothing launch now).trace ++ now.world.unread ≡ input)
+      × (now.world.output ≡ all_of bytes_written (seen trusts_nothing launch now).trace)
 
   flows : {before after : Streams} {task : Option ℕ} {event : LinuxEvent}
       → World.Step (pipes input will_reply) before (task, some event) after
@@ -324,8 +324,10 @@ mod _ (input : List ℕ) (will_reply : Bool) where
   step_accounts (ofWorld _ (World.Step.internal never)) _ = absurd never
   step_accounts {before} (sync {e = event} _ heard) so_far =
       let flow = flows heard in
-      (rw (with_event bytes_read (shown_in []) before.trace event λ _. tt, append_assoc, flow.0) so_far.0,
-        rw (with_event bytes_written (shown_in []) before.trace event λ _. tt) (cc only (flow.1, so_far.1)))
+      (rw (with_event bytes_read (shown_in []) before.trace event λ _. tt, append_assoc, flow.0)
+          so_far.0,
+        rw (with_event bytes_written (shown_in []) before.trace event λ _. tt)
+          (cc only (flow.1, so_far.1)))
 
   accounts : {host : Host} {file : File} {launch : Launch} {start now : Piped}
       → Start host (pipes input will_reply) file launch start
@@ -337,7 +339,7 @@ mod _ (input : List ℕ) (will_reply : Bool) where
 -- ## What the theorem gives
 
 mod _ {config : RuntimeConfig} {program : Program} {main : FunctionId} (claim : Claim {0, 0})
-    {file : File} (meets : MeetsClaim config program main (λ _. copying claim) file)
+    {file : File} (meets : MeetsClaim trusts_nothing config program main (λ _. copying claim) file)
     (input : List ℕ) {host : Host} {launch : Launch}
     (is_host : IsHost
       (launched launch meets.locals_size (source_of config program main))
@@ -491,7 +493,7 @@ last_of first = later (piped [ 7, 8, 9 ] first) 600
 abbrev Leaves : (output : List ℕ) → Machine → Type 0
 Leaves output first =
     ((last_of first).world ≡ record { unread = [ 9 ]; output = output })
-    × ((seen launch (last_of first)).status ≡ exited 1)
+    × ((seen trusts_nothing launch (last_of first)).status ≡ exited 1)
 
 it_copies : WhenLoaded (loaded (copier 0)) (Leaves [ 7, 8 ])
 unfolding x86_user-specs-Proofs-Unfold-all advance proceed
@@ -504,7 +506,7 @@ it_skips = (refl, refl)
 skipping_is_refused :
     (config : RuntimeConfig) (program : Program) (main : FunctionId) (claim : Claim {0, 0})
     → config.uses_avx512 ≡ false
-    → ¬ (MeetsClaim config program main (λ _. copying claim) (copier 1))
+    → ¬ (MeetsClaim trusts_nothing config program main (λ _. copying claim) (copier 1))
 skipping_is_refused _ _ _ claim is_plain meets =
     let (first, found, leaves) = when_loaded (loaded (copier 1)) (Leaves [ 8, 0 ]) it_skips in
     ∥∥₁_elim

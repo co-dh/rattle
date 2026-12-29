@@ -12,6 +12,7 @@ from RattleBehavior.Budget use RuntimeConfig
 from RattleGuarantees.Crates use CrateCode, all_code
 from RattleInstances.Program use no_instances
 from RattleLanguage.Limits use CompilationConfig
+from RattleLinux.SystemCalls use Trust, trusts_nothing
 use RattlePruning.Vacated as Theory
 from RattlePruning.Vacated use Shows, is_hidden, may_select
 from RattleTables.Table use IsIn
@@ -26,18 +27,18 @@ whole crates = all_code (map code_of crates)
 pub record Vacates (limits : CompilationConfig) (old : List Crate) (main : ℕ) (others : List ℕ)
     (new : List Crate) : Type 0 where
   pub used : ℕ → Bool
-  pub shows :
-      Shows
-        (program_of limits (map code_of old))
-        no_instances main
-        (λ id. used id ≡ true)
-        (λ it. may_select used it ≡ true)
-        used
+  pub shows : (trust : Trust)
+      → Shows
+          (program_of trust limits (map code_of old))
+          no_instances main
+          (λ id. used id ≡ true)
+          (λ it. may_select used it ≡ true)
+          used
   pub has_others : (id : ℕ) → IsIn id others → used id ≡ true
   pub same_rest : whole new ≡ record (whole old) { statics = (whole new).statics }
   pub vacates :
       Theory.Vacates
-        (program_of limits (map code_of old)).declarations
+        (program_of trusts_nothing limits (map code_of old)).declarations
         used false
         (whole old).statics
         (whole new).statics

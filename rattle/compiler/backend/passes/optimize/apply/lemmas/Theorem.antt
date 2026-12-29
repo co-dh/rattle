@@ -20,6 +20,7 @@ from Rattle.rewrite.specs.Rewrite use Rewrite
 from Rattle.std.specs.Collections.Hashed use Map
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Options use is_some
+from RattleLinux.SystemCalls use Trust
 from RattleOwnership.References use RefValue as Bor
 from std.Bool use false
 from std.List use List
@@ -39,8 +40,8 @@ is_new _ _ _ (inr missing) _ = missing
 
 mod _ {items : Items} {limits : CompilationConfig} {source : List Crate} {rewrites : List Rewrite}
     (has : AreItemsOf items limits source rewrites) (fit : Every (Fits items) rewrites) where
-  suits : (it : Rewrite) → Fits items it → Suits it (program_in limits source)
-  suits _ fits = record {
+  suits : (trust : Trust) (it : Rewrite) → Fits items it → Suits it (program_in trust limits source)
+  suits _ _ fits = record {
     is_for_x86 = refl;
     has_limits = sym has.has_limits ∙ fits.limits;
     has_sources = record {
@@ -62,7 +63,7 @@ mod _ {items : Items} {limits : CompilationConfig} {source : List Crate} {rewrit
 
   pub applies : Applies limits source rewrites (new_crates items.changed rewrites source)
   applies = record {
-    suit = record { each = λ it is_in. suits it (fit.each it is_in) };
+    suit = λ trust. record { each = λ it is_in. suits trust it (fit.each it is_in) };
     are_distinct = has.changed.are_distinct;
-    is_replaced = is_replaced items.changed limits rewrites source has.changed;
+    is_replaced = λ trust. is_replaced items.changed trust limits rewrites source has.changed;
   }

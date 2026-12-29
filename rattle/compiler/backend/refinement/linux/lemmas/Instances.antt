@@ -19,7 +19,7 @@ from RattleInstances.Declaring use plain_source
 use RattleInstances.Proofs.FromMir
 from RattleInstances.Proofs.ToMir use allows, may_reach, was_safe
 from RattleLanguage.Value use Value
-from RattleLinux.SystemCalls use kinds_named
+from RattleLinux.SystemCalls use Trust, kinds_named
 from RattleLinux.Translation use Kind
 from RattleThreads.Proofs.Endless.Extend use goes_on
 from X86User.Abi.Elf use File
@@ -97,14 +97,14 @@ mod _ {new : Source} {old : Given.Source} where
   }
 
 mod _ (new : Source) (old : Given.Source) where
-  pub is_executable_of_old : (file : File)
+  pub is_executable_of_old : (trust : Trust) (file : File)
       → ((launch : Launch) (size : ℕ)
           → Given.IsSafe (Settings.launched launch size old)
           → StandsFor (launched launch size new) (Settings.launched launch size old))
       → HasNoMoreLocals new.program.declarations old.program.declarations
-      → IsExecutableOf new file
-      → Trusted.IsExecutableOf old file
-  is_executable_of_old _ stands fewer it = record {
+      → IsExecutableOf trust new file
+      → Trusted.IsExecutableOf trust old file
+  is_executable_of_old _ _ stands fewer it = record {
     loads = it.loads;
     no_writable_code = it.no_writable_code;
     locals_size = it.locals_size;
@@ -128,11 +128,11 @@ mod _ (new : Source) (old : Given.Source) where
         };
   }
 
-pub with_no_instances : (source : Given.Source) (file : File)
-    → IsExecutableOf (plain_source source) file
-    → Trusted.IsExecutableOf source file
-with_no_instances source file =
-    is_executable_of_old (plain_source source) source file
+pub with_no_instances : (trust : Trust) (source : Given.Source) (file : File)
+    → IsExecutableOf trust (plain_source source) file
+    → Trusted.IsExecutableOf trust source file
+with_no_instances trust source file =
+    is_executable_of_old (plain_source source) source trust file
       (λ launch size safe.
         let own = Settings.launched launch size source in
         record {
@@ -173,10 +173,10 @@ is_trusted_host source it = record {
 }
 
 -- The converse of `with_no_instances`.
-pub declares_no_instances : (source : Given.Source) (file : File)
-    → Trusted.IsExecutableOf source file
-    → IsExecutableOf (plain_source source) file
-declares_no_instances source _ it = record {
+pub declares_no_instances : (trust : Trust) (source : Given.Source) (file : File)
+    → Trusted.IsExecutableOf trust source file
+    → IsExecutableOf trust (plain_source source) file
+declares_no_instances _ source _ it = record {
   loads = it.loads;
   no_writable_code = it.no_writable_code;
   locals_size = it.locals_size;

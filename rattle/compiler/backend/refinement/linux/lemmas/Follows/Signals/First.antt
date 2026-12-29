@@ -13,6 +13,7 @@ from Rattle.linux.specs.Lemmas.Follows.Signals.Lists use listing_thread
 from Rattle.linux.specs.Lemmas.Follows.Signals.Spawn use few_if_listed
 from RattleFunction.Processor use Processor
 from RattleLanguage.Options use is_some
+from RattleLinux.SystemCalls use Trust, trusts_nothing
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Machine use Task, absent
 from RattleX86Process.Replies use IsLoose
@@ -84,14 +85,14 @@ mod _ (loaded : ProcessImage) (boot : Boot) (launch : Launch) where
           ∙ ap (λ (entry : KernelTask). entry.thread) same,
         same)
 
-  pub first_is_calm : Feels (subscription_at launch) 0 calm first_group
+  pub first_is_calm : (trust : Trust) → Feels (subscription_at trust launch) 0 calm first_group
   unfolding Feels ProcessImage-state Launch-task KernelTask-new
-  first_is_calm = (main_task, refl, refl, refl, (refl, λ _ _. refl))
+  first_is_calm _ = (main_task, refl, refl, refl, (refl, λ _ _. refl))
 
-  is_not_ignored : (signo : Signo)
-      → stays_default (subscription_at launch) signo ≡ true
+  is_not_ignored : (trust : Trust) (signo : Signo)
+      → stays_default (subscription_at trust launch) signo ≡ true
       → sigismember (blockable launch.ignored) signo ≡ false
-  is_not_ignored signo usual =
+  is_not_ignored _ signo usual =
       by_cases (eqb signo SIGKILL)
         (λ on.
           let same : signo ≡ SIGKILL = grind_qf only on in
@@ -101,11 +102,13 @@ mod _ (loaded : ProcessImage) (boot : Boot) (launch : Launch) where
           ∙ unfold sigismember in
             grind_qf only (usual, off, bit-or launch.blocked launch.ignored (signo - 1))
 
-  pub first_is_group : isTaskId loaded.pid ≡ true → IsGroup (subscription_at launch) first_group
+  pub first_is_group : (trust : Trust)
+      → isTaskId loaded.pid ≡ true
+      → IsGroup (subscription_at trust launch) first_group
   unfolding ProcessImage-state Launch-task KernelTask-new Launch-actions Table.get Table.ofFn
-  first_is_group valid = record {
+  first_is_group trust valid = record {
     is_usual = (refl, refl, refl, refl);
-    are_default = λ signo usual. rw (is_not_ignored signo usual);
+    are_default = λ signo usual. rw (is_not_ignored trust signo usual);
     is_killable = λ it. it;
     was_sent = λ never. never;
     orders_once = List.Pairwise.nil;
@@ -155,6 +158,8 @@ mod _ (loaded : ProcessImage) (boot : Boot) (launch : Launch) where
         unborn = unborn;
         all_seated = λ _. elim [ zero ↦ inr (0, refl) | suc id ↦ inl (unborn (suc id) omega) ];
         all_listed = λ _. listed;
-        are_few = few_if_listed first_seats tasks first_group (first_is_group valid) listed;
+        are_few =
+            few_if_listed first_seats tasks first_group (first_is_group trusts_nothing valid)
+              listed;
         has_cause = λ status never. absurd (none-ne-some status never);
       }

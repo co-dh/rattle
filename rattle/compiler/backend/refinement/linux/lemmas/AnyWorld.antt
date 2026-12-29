@@ -3,16 +3,17 @@
 
 -- The claim holds in worlds with state, since forgetting it turns their runs into `outside`'s.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.linux.specs.Claim use KeepsClaim, MeetsClaim, RunsWell, source_of
 from Rattle.linux.specs.Executable use
     IsHost, IsNeverKilled, MayGrant, MayReply, MayShow, Process, Subscription, dumps_core, hear,
-    is_fatal, is_open, may_act, may_dump, outside, snapshot, subscription_at, will_reply
+    is_at_most_sigpipe, is_fatal, is_open, may_act, may_dump, outside, snapshot, subscription_at,
+    will_reply
 from Rattle.linux.specs.Lemmas.Follows.Signals.Arrival use races_with_none, writes_nothing
-from Rattle.linux.specs.Lemmas.Follows.Signals.Subscribed use heard_after
+from Rattle.linux.specs.Lemmas.Follows.Signals.Subscribed use heard_after, hears_alone, keeps_trust
 from Rattle.linux.specs.Lemmas.Placement use usually_runs_well
 from Rattle.linux.specs.NewMemory use IsNew, WaitsForReturn
-from Rattle.linux.specs.Observe use LinuxEvent, is_ordinary
+from Rattle.linux.specs.Observe use LinuxEvent, Opening, is_ordinary
 from Rattle.linux.specs.Rights use HasRights
 from Rattle.linux.specs.Settings use inputs_of, launched
 from Rattle.linux.specs.Subset use KeepsToSubset
@@ -22,6 +23,7 @@ from RattleDenotation.Program use Program
 from RattleGuarantees.Calls use calls_of, count
 from RattleGuarantees.Guarantee use Assumptions, Claim
 from RattleLanguage.Syntax use FunctionId
+from RattleLinux.SystemCalls use Trust, trusts_nothing
 from RattleLinuxDescriptors.Table use IsRunFrom
 from RattleLinuxInputs.Inputs use Inputs
 use X86.Base.Lts
@@ -49,7 +51,7 @@ use X86User.Machine.World
 from X86User.Machine.World use World
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], foldl, ◌++◌, ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌↔◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -63,38 +65,40 @@ abbrev pub other_calls : Assumptions → HangingCalls
 other_calls assumed name arguments = not (assumed.returns name arguments)
 
 mod _ {Data : Type 0} where
-  abbrev pub forget : Launch → Closed interface State Data → Process
-  forget launch now = record {
+  abbrev pub forget : Trust → Launch → Closed interface State Data → Process
+  forget trust launch now = record {
     machine = now.machine;
-    world = foldl hear (subscription_at launch) now.trace;
+    world = foldl hear (subscription_at trust launch) now.trace;
     trace = now.trace;
   }
 
-  abbrev pub seen : Launch → Closed interface State Data → Snapshot
-  seen launch now = snapshot (forget launch now)
+  abbrev pub seen : Trust → Launch → Closed interface State Data → Snapshot
+  seen trust launch now = snapshot (forget trust launch now)
 
 mod _ {Data : Type 0} (world : World interface Data) where
   -- ## What is assumed
 
   -- Its state may change at any time, but it affects the process only by answering, by the signals
   -- that `outside` may send, and by the order of wakes.
-  pub record IsPassive (host : UserConfig) (launch : Launch) (start : Closed interface State Data)
-      : Type 0 where
+  pub record IsPassive (trust : Trust) (host : UserConfig) (launch : Launch)
+      (start : Closed interface State Data) : Type 0 where
     pub only_allowed_acts :
         (now : Closed interface State Data) (after : Data) (task : ℕ) (action : WorldAction)
         → Reachable x86Isa host linux world start now
         → world.Moves now.world task (some action) after
-        → may_act (forget launch now).world (some action) ≡ true
+        → may_act (forget trust launch now).world (some action) ≡ true
     pub raises_only_sigpipe :
-        (before after : Data) (thread : ℕ) (request : Request) (answer : Request-Reply request)
-        → world.Replies before thread request answer after
-        → MayReply request answer
+        (now : Closed interface State Data) (after : Data) (thread : ℕ) (request : Request)
+        (answer : Request-Reply request)
+        → Reachable x86Isa host linux world start now
+        → world.Replies now.world thread request answer after
+        → MayReply trust ((forget trust launch now).world.opened thread) request answer
     pub grants_no_late_thread :
         (now : Closed interface State Data) (after : Data) (thread : ℕ) (request : Request)
         (answer : Request-Reply request)
         → Reachable x86Isa host linux world start now
         → world.Replies now.world thread request answer after
-        → MayGrant (forget launch now).world request answer
+        → MayGrant (forget trust launch now).world request answer
 
   -- This much of `Defined` is up to the world.
   pub record DoesItsPart (now : Closed interface State Data) : Type 0 where
@@ -118,8 +122,8 @@ mod _ {Data : Type 0} (world : World interface Data) where
 
     -- ## What is proved
 
-    pub record RunsWellIn {κ μ} (launch : Launch) (source : Source) (claim : Claim {κ, μ})
-        : Type (κ ⊔ μ) where
+    pub record RunsWellIn {κ μ} (trust : Trust) (launch : Launch) (source : Source)
+        (claim : Claim {κ, μ}) : Type (κ ⊔ μ) where
       pub is_defined :
           ((now : Closed interface State Data)
             → Reachable x86Isa host linux world start now
@@ -134,18 +138,18 @@ mod _ {Data : Type 0} (world : World interface Data) where
       pub waits_for_return : WaitsForReturn host linux world start
       pub follows_table : (now : Closed interface State Data)
           → Reachable x86Isa host linux world start now
-          → IsRunFrom (is_open start.machine.kernel) (seen launch now).trace
+          → IsRunFrom (is_open start.machine.kernel) (seen trust launch now).trace
       pub keeps : (now : Closed interface State Data)
           → Reachable x86Isa host linux world start now
-          → KeepsClaim claim (seen launch now)
+          → KeepsClaim claim (seen trust launch now)
       pub is_explained : (now : Closed interface State Data)
           → Reachable x86Isa host linux world start now
-          → MayShow source (seen launch now)
+          → MayShow source (seen trust launch now)
       pub has_cause : (may_hang : HangingCalls) (run : Run x86Isa host linux world start)
           → Run-Fair run
           → EventuallyPromises may_hang run
-          → IsNeverKilled (λ time. forget launch (run.state time))
-          → ∥ Explanation source may_hang (λ time. seen launch (run.state time)) ∥₁
+          → IsNeverKilled (λ time. forget trust launch (run.state time))
+          → ∥ Explanation source may_hang (λ time. seen trust launch (run.state time)) ∥₁
       pub ends : (assumed : Assumptions)
           → claim.total ≡ some assumed
           → (run : Run x86Isa host linux world start) → Run-Fair run
@@ -153,9 +157,60 @@ mod _ {Data : Type 0} (world : World interface Data) where
           → (since : ℕ)
           → ((time : ℕ)
               → since ≤ time
-              → count assumed.finitely_many (calls_of (seen launch (run.state time)).trace)
-                ≡ count assumed.finitely_many (calls_of (seen launch (run.state since)).trace))
+              → count assumed.finitely_many (calls_of (seen trust launch (run.state time)).trace)
+                ≡ count assumed.finitely_many
+                    (calls_of (seen trust launch (run.state since)).trace))
           → ¬ ((time : ℕ) → (run.state time).status ≡ none)
+
+-- ## A program that trusts no file is told what it always was
+
+-- What Linux may reply whatever a program trusts. A read that ends early has met the file's end.
+abbrev pub IsReply : (request : Request) → Request-Reply request → Type 0
+IsReply (Request.readMapping _ _ size) bytes = bytes ≡ [] → size < 4096
+IsReply (Request.syscall _ _ _) answer = is_at_most_sigpipe answer.signal ≡ true
+IsReply _ _ = Unit
+
+pub trusts_nothing_more :
+    (asked : Option Opening) (request : Request) (answer : Request-Reply request)
+    → MayReply trusts_nothing asked request answer ↔ IsReply request answer
+trusts_nothing_more none (Request.readMapping _ _ _) _ = (λ it. it.0, λ short. (short, tt))
+trusts_nothing_more (some _) (Request.readMapping _ _ _) _ =
+    (λ it. it.0, λ short. (short, ([], λ _. refl, refl)))
+trusts_nothing_more _ (Request.syscall _ _ _) _ = (λ it. it, λ it. it)
+trusts_nothing_more _ Request.threadId _ = (λ it. it, λ it. it)
+trusts_nothing_more _ (Request.execve _ _ _ _ _) _ = (λ it. it, λ it. it)
+trusts_nothing_more _ (Request.openMapping _ _ _ _ _) _ = (λ it. it, λ it. it)
+trusts_nothing_more _ (Request.openSegment _ _) _ = (λ it. it, λ it. it)
+trusts_nothing_more _ (Request.releaseMappings _) _ = (λ it. it, λ it. it)
+trusts_nothing_more _ Request.syncAtExit _ = (λ it. it, λ it. it)
+trusts_nothing_more _ Request.abandon _ = (λ it. it, λ it. it)
+trusts_nothing_more _ (Request.timeout _ _ _) _ = (λ it. it, λ it. it)
+trusts_nothing_more _ (Request.changed _ _) _ = (λ it. it, λ it. it)
+
+-- So `in_any_world` says of such a program what it said before there was trust: a world that keeps
+-- to what was asked of it then is passive.
+pub is_passive_without_trust :
+    {Data : Type 0} {world : World interface Data} {host : UserConfig} {launch : Launch}
+    {start : Closed interface State Data}
+    → ((now : Closed interface State Data) (after : Data) (task : ℕ) (action : WorldAction)
+        → Reachable x86Isa host linux world start now
+        → world.Moves now.world task (some action) after
+        → may_act (forget trusts_nothing launch now).world (some action) ≡ true)
+    → ((before after : Data) (thread : ℕ) (request : Request) (answer : Request-Reply request)
+        → world.Replies before thread request answer after
+        → IsReply request answer)
+    → ((now : Closed interface State Data) (after : Data) (thread : ℕ) (request : Request)
+          (answer : Request-Reply request)
+        → Reachable x86Isa host linux world start now
+        → world.Replies now.world thread request answer after
+        → MayGrant (forget trusts_nothing launch now).world request answer)
+    → IsPassive world trusts_nothing host launch start
+is_passive_without_trust acts replies grants = record {
+  only_allowed_acts = acts;
+  raises_only_sigpipe = λ _ _ _ request answer _ given.
+      (trusts_nothing_more _ request answer).1 (replies _ _ _ request answer given);
+  grants_no_late_thread = grants;
+}
 
 -- ## A world that sends no fatal signal that dumps core may give any thread its number
 
@@ -191,101 +246,110 @@ still_no_dump _ (reply _ Request.threadId (OrError.ok _)) _ no_dump = no_dump
 still_no_dump _ _ _ no_dump = no_dump
 
 mod _ {Data : Type 0} {world : World interface Data} {host : UserConfig}
-    {start : Closed interface State Data} (launch : Launch) (is_new : start.trace ≡ [])
+    {start : Closed interface State Data} (trust : Trust) (launch : Launch)
+    (is_new : start.trace ≡ [])
     (sends_none : (now : Closed interface State Data) (after : Data) (task : ℕ)
         (action : WorldAction)
       → Reachable x86Isa host linux world start now
       → world.Moves now.world task (some action) after
-      → is_fatal_dump (forget launch now).world action ≡ false) where
+      → is_fatal_dump (forget trust launch now).world action ≡ false) where
   is_no_dump :
       {now : Closed interface State Data} {after : Data} {task : Option ℕ} {event : LinuxEvent}
       → Reachable x86Isa host linux world start now
       → World.Step world now.world (task, some event) after
-      → is_dump (forget launch now).world event ≡ false
+      → is_dump (forget trust launch now).world event ≡ false
   is_no_dump reached (World.Step.act moves) = sends_none _ _ _ _ reached moves
   is_no_dump _ _ = refl
 
   never_dumps : {now : Closed interface State Data}
       → Reachable x86Isa host linux world start now
-      → may_dump (forget launch now).world ≡ false
-  never_dumps Lts.Reachable.start = λ i. may_dump (foldl hear (subscription_at launch) (is_new i))
+      → may_dump (forget trust launch now).world ≡ false
+  never_dumps Lts.Reachable.start =
+      λ i. may_dump (foldl hear (subscription_at trust launch) (is_new i))
   never_dumps (Lts.Reachable.step earlier step) = after_step earlier step (never_dumps earlier)
     where
       after_step : {before after : Closed interface State Data} {label : Label}
           → Reachable x86Isa host linux world start before
           → Closed.Step x86Isa host linux world before label after
-          → may_dump (forget launch before).world ≡ false
-          → may_dump (forget launch after).world ≡ false
+          → may_dump (forget trust launch before).world ≡ false
+          → may_dump (forget trust launch after).world ≡ false
       after_step _ (ofMachine _) no_dump = no_dump
       after_step _ (ofWorld _ _) no_dump = no_dump
       after_step {before} reached (sync {e} _ heard) no_dump =
-          ap may_dump (heard_after (subscription_at launch) before.trace e)
-          ∙ still_no_dump (forget launch before).world e (is_no_dump reached heard) no_dump
+          ap may_dump (heard_after (subscription_at trust launch) before.trace e)
+          ∙ still_no_dump (forget trust launch before).world e (is_no_dump reached heard) no_dump
 
   pub grants_freely :
       (now : Closed interface State Data) (request : Request) (answer : Request-Reply request)
       → Reachable x86Isa host linux world start now
-      → MayGrant (forget launch now).world request answer
+      → MayGrant (forget trust launch now).world request answer
   grants_freely now request answer reached =
-      may_grant (forget launch now).world (never_dumps reached) request answer
+      may_grant (forget trust launch now).world (never_dumps reached) request answer
 
 -- ## Forgetting the state
 
 mod _ {Data : Type 0} {world : World interface Data} {host : UserConfig}
-    {start : Closed interface State Data} {launch : Launch}
-    (passive : IsPassive world host launch start) (may_hang : HangingCalls) where
+    {start : Closed interface State Data} {trust : Trust} {launch : Launch}
+    (passive : IsPassive world trust host launch start) (may_hang : HangingCalls) where
   mod _ {before : Closed interface State Data}
       (reached : Reachable x86Isa host linux world start before) where
     forget_event : {after : Data} {task : Option ℕ} {event : LinuxEvent}
         → World.Step world before.world (task, some event) after
         → World.Step
             (outside may_hang)
-            (forget launch before).world
+            (forget trust launch before).world
             (task, some event)
-            (hear (forget launch before).world event)
+            (hear (forget trust launch before).world event)
     forget_event World.Step.request = World.Step.request
     forget_event World.Step.notice = World.Step.notice
     forget_event (World.Step.reply replies) =
-        World.Step.reply (passive.raises_only_sigpipe _ _ _ _ _ replies, refl,
-          passive.grants_no_late_thread _ _ _ _ _ reached replies)
+        World.Step.reply
+          (subst (λ kept. MayReply kept ((forget trust launch before).world.opened _) _ _)
+              (sym (keeps_trust (subscription_at trust launch) before.trace))
+              (passive.raises_only_sigpipe _ _ _ _ _ reached replies),
+            refl, passive.grants_no_late_thread _ _ _ _ _ reached replies)
     forget_event (World.Step.sample _) = World.Step.sample refl
     forget_event (World.Step.act moves) =
-        World.Step.act (passive.only_allowed_acts _ _ _ _ reached moves, refl)
+        World.Step.act (passive.only_allowed_acts _ _ _ _ reached moves,
+          hears_alone (forget trust launch before).world _)
 
     forget_step : {after : Closed interface State Data} {label : Label}
         → Closed.Step x86Isa host linux world before label after
         → (task : Option ℕ) × Closed.Step x86Isa host linux
             (outside may_hang)
-            (forget launch before)
+            (forget trust launch before)
             (record label { task = task })
-            (forget launch after)
+            (forget trust launch after)
     forget_step (ofMachine step) = (none, ofMachine step)
     forget_step (ofWorld _ _) = (none, ofMachine stutter)
     forget_step (sync {task} {e} step heard) = (task,
         sync step (
-          subst (World.Step (outside may_hang) (forget launch before).world (task, some e))
-            (sym (heard_after (subscription_at launch) before.trace e)) (forget_event heard)))
+          subst (World.Step (outside may_hang) (forget trust launch before).world (task, some e))
+            (sym (heard_after (subscription_at trust launch) before.trace e)) (forget_event heard)))
 
   blocked_in :
       (other : World interface Subscription) (now : Closed interface State Data) (thread : ℕ)
       → ((request : Request)
           → awaited (Threads-get now.threads thread) ≡ some request
-          → other.willReply (forget launch now).world thread request ≡ true
+          → other.willReply (forget trust launch now).world thread request ≡ true
           → world.willReply now.world thread request ≡ true)
       → Closed-blocked linux world now thread ≡ true
-      → Closed-blocked linux other (forget launch now) thread ≡ true
+      → Closed-blocked linux other (forget trust launch now) thread ≡ true
   unfolding Closed-blocked
   blocked_in other now thread promises is_blocked = grind promises
 
   stays_blocked : (now : Closed interface State Data) (thread : ℕ)
       → PromisesReplies world may_hang now
       → Closed-blocked linux world now thread ≡ true
-      → Closed-blocked linux (outside may_hang) (forget launch now) thread ≡ true
+      → Closed-blocked linux (outside may_hang) (forget trust launch now) thread ≡ true
   stays_blocked now thread promises = blocked_in (outside may_hang) now thread (promises thread)
 
   forget_reached : {now : Closed interface State Data}
       → Reachable x86Isa host linux world start now
-      → Reachable x86Isa host linux (outside may_hang) (forget launch start) (forget launch now)
+      → Reachable x86Isa host linux
+          (outside may_hang)
+          (forget trust launch start)
+          (forget trust launch now)
   forget_reached Lts.Reachable.start = Lts.Reachable.start
   forget_reached (Lts.Reachable.step earlier step) =
       Lts.Reachable.step (forget_reached earlier) (forget_step earlier step).1
@@ -298,7 +362,11 @@ mod _ {Data : Type 0} {world : World interface Data} {host : UserConfig}
 
   forget_new : {slot page : ℕ} {now : Closed interface State Data}
       → IsNew host linux world start slot page now
-      → IsNew host linux (outside may_hang) (forget launch start) slot page (forget launch now)
+      → IsNew host linux
+          (outside may_hang)
+          (forget trust launch start)
+          slot page
+          (forget trust launch now)
   forget_new (IsNew.opens earlier step by_it was_in opened is_in) =
       IsNew.opens (forget_reached earlier) (forget_step earlier step).1 by_it was_in opened is_in
   forget_new (IsNew.stays earlier step is_in) =
@@ -315,16 +383,16 @@ mod _ {Data : Type 0} {world : World interface Data} {host : UserConfig}
 
   abbrev forget_run :
       Run x86Isa host linux world start
-      → Run x86Isa host linux (outside may_hang) (forget launch start)
+      → Run x86Isa host linux (outside may_hang) (forget trust launch start)
   forget_run run = record {
     run = record {
-      state = λ time. forget launch (run.state time);
+      state = λ time. forget trust launch (run.state time);
       label = λ time. record (run.label time) {
         task = (forget_step (is_reached run time) (run.step time)).0;
       };
       step = λ time. (forget_step (is_reached run time) (run.step time)).1;
     };
-    first = ap (forget launch) run.first;
+    first = ap (forget trust launch) run.first;
   }
 
   stays_fair : (run : Run x86Isa host linux world start)
@@ -374,21 +442,22 @@ is_undisturbed {now} runs reached thread _ disturbed =
     (runs.keeps _ next).has_not_crashed (rw (ends_oddly now.trace _ refl))
 
 pub in_any_world {κ μ} :
-    {config : RuntimeConfig} {program : Program} {main : FunctionId} {claim : Inputs → Claim {κ, μ}}
-    {file : File} (meets : MeetsClaim config program main claim file) {Data : Type 0}
+    {trust : Trust} {config : RuntimeConfig} {program : Program} {main : FunctionId}
+    {claim : Inputs → Claim {κ, μ}} {file : File}
+    (meets : MeetsClaim trust config program main claim file) {Data : Type 0}
     {world : World interface Data} (host : Host) (launch : Launch)
     (start : Closed interface State Data)
-    → IsPassive world host.config launch start
+    → IsPassive world trust host.config launch start
     → IsHost (launched launch meets.locals_size (source_of config program main)) host launch
     → Start host world file launch start
-    → RunsWellIn world host.config start launch
+    → RunsWellIn world host.config start trust launch
         (launched launch meets.locals_size (source_of config program main))
         (claim (inputs_of launch))
-in_any_world meets host launch start passive is_host starts =
+in_any_world {trust} meets host launch start passive is_host starts =
     let runs = λ (may_hang : HangingCalls). usually_runs_well (
-      meets.runs host launch may_hang (forget launch start) is_host (record {
+      meets.runs host launch may_hang (forget trust launch start) is_host (record {
         machine = starts.machine;
-        world = ap (foldl hear (subscription_at launch)) starts.trace;
+        world = ap (foldl hear (subscription_at trust launch)) starts.trace;
         trace = starts.trace;
       })) in
     let never : HangingCalls = λ _ _. false in
@@ -399,10 +468,10 @@ in_any_world meets host launch start passive is_host starts =
           record {
             machine = ((runs never).is_defined _ forgotten).machine;
             worldRaceFree = λ _ _ action _ moves _.
-                races_with_none (forget launch now).world action _ _
+                races_with_none (forget trust launch now).world action _ _
                   (passive.only_allowed_acts _ _ _ _ reached moves);
             defined = λ _ action _ _ moves.
-                (writes_nothing (forget launch now).world action now.kernel
+                (writes_nothing (forget trust launch now).world action now.kernel
                   (passive.only_allowed_acts _ _ _ _ reached moves)).1;
             describes =
                 λ thread _ request _ _ _ waits. part.describes thread request (ap awaited waits);

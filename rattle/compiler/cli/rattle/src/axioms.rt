@@ -1,9 +1,10 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! The axioms of a program: one contract for each import of foreign code, and those of the logic that its
-//! build accepts.
+//! What a verdict assumes: one contract for each import of foreign code, the axioms of the logic that the
+//! program's build accepts, and what its `main` trusts of mapped files.
 
+use base::Name;
 use cli::render::printable;
 use prover::Import;
 
@@ -14,6 +15,9 @@ const TRUSTED: &str =
     "Each also says that what it gives is valid at its type, and that it doesn't exit unless it is unconfined.\nNo theorem covers the executable. It also trusts the backend, the link, libc and all other code in the image.\n";
 
 const LOGIC_HEADING: &str = "this verdict is conditional: its proofs may use these axioms";
+
+const TRUST_HEADING: &str =
+    "This proof assumes that every file the program maps meets the trust below. If a file doesn't, nothing is guaranteed for that run, not even memory safety.";
 
 /// One of the paths has to allow each import.
 #[never_panics]
@@ -51,21 +55,54 @@ fn allows(path: &str, name: &str) -> bool {
 }
 
 #[never_panics]
-pub fn list(imports: &[Import], of_logic: &[String]) -> String {
+pub fn list(imports: &[Import], conditions: &str) -> String {
     let mut text = format!("{HEADING}\n\n");
     for import in imports {
         describe(import, &mut text);
     }
     text.push_str(TRUSTED);
-    if !of_logic.is_empty() {
+    if !conditions.is_empty() {
         text.push('\n');
-        text.push_str(&list_of_logic(of_logic));
+        text.push_str(conditions);
     }
     text
 }
 
+/// The build has to say that a program trusts its files, since it keeps the list of what a verdict assumes
+/// only where it expects one: a cached build prints nothing again.
 #[never_panics]
-pub fn list_of_logic(descriptions: &[String]) -> String {
+pub fn check_trust(is_expected: bool, trust: Option<&Name>) -> Result<(), String> {
+    match trust {
+        Some(it) if !is_expected => Err(format!(
+            "error: `main` has `requires trust {{ {} }}`, so its `rattle_binary` needs `trusts_files = True`, which is `--trusts-files` here\n\n",
+            printable(it.as_str())
+        )),
+        None if is_expected => Err(String::from(
+            "error: `trusts_files` is set, and `main` has no `requires trust`, so remove one or add the other\n\n",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// What a verdict assumes beside foreign contracts. It is empty if that is nothing.
+#[never_panics]
+pub fn conditions(trust: Option<&Name>, of_logic: &[String]) -> String {
+    let mut text = String::new();
+    if let Some(trust) = trust {
+        text.push_str(&format!("{TRUST_HEADING}\n\nrequires trust {{ {} }}\n", printable(trust.as_str())));
+    }
+    if of_logic.is_empty() {
+        return text;
+    }
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text.push_str(&list_of_logic(of_logic));
+    text
+}
+
+#[never_panics]
+fn list_of_logic(descriptions: &[String]) -> String {
     let mut text = format!("{LOGIC_HEADING}\n");
     for description in descriptions {
         text.push('\n');

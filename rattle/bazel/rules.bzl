@@ -197,6 +197,9 @@ def _prove(ctx, is_program):
     is_shared = not (is_program or ctx.attr.keeps_tests)
     return prove_crate(ctx, [dep[CrateInfo].interface for dep in ctx.attr.deps], _for_constants(ctx), is_shared)
 
+def _trust_options(ctx):
+    return ["--trusts-files"] if ctx.attr.trusts_files else []
+
 def _verdict(ctx, options, bodies, listed):
     interfaces = [dep[CrateInfo].interface for dep in ctx.attr.deps] if is_io_harness(ctx) else []
     return prove_and_compile(ctx, _prove(ctx, is_program = True), options + if_io_tests(ctx, interfaces), bodies, interfaces + _profile(ctx), listed)
@@ -241,9 +244,9 @@ def _binary_impl(ctx):
         checks = ctx.attr.with_tests[ProofInfo].checks
 
         # An IO harness with no test writes no list, so only the plain harness declares one. The two would be equal.
-        if ctx.attr.axioms and not is_io_harness(ctx):
+        if (ctx.attr.axioms or ctx.attr.trusts_files) and not is_io_harness(ctx):
             listed.append(ctx.actions.declare_file(ctx.label.name + ".verdict.axioms"))
-        executable = _verdict(ctx, _level_options(ctx) + _runtime_options(ctx), _hints(ctx, crate), listed)
+        executable = _verdict(ctx, _trust_options(ctx) + _level_options(ctx) + _runtime_options(ctx), _hints(ctx, crate), listed)
     elif ctx.attr.o3:
         executable = _build_whole(ctx, crate)
     else:
@@ -284,7 +287,7 @@ def _check_axioms(ctx):
 def _conditional_binary_impl(ctx):
     _check_axioms(ctx)
     crate, proof, image = ctx.attr.crate[CrateInfo], ctx.attr.crate[ProofInfo], ctx.executable.image
-    options = ["--image", image.path] + _level_options(ctx) + _runtime_options(ctx)
+    options = ["--image", image.path] + _trust_options(ctx) + _level_options(ctx) + _runtime_options(ctx)
 
     listed = ctx.actions.declare_file(ctx.label.name + ".verdict.axioms")
     executable = prove_and_compile(ctx, proof, options, _hints(ctx, crate), [image] + _profile(ctx), [listed])
@@ -317,6 +320,10 @@ _FALLBACK = {
     "profile": attr.label(doc = "What ran when it was last measured, which guides O3.", allow_single_file = [".txt"]),
 }
 
+_TRUST = {
+    "trusts_files": attr.bool(doc = "Whether its `main` has a `requires trust`, which NAME.verdict.axioms then has."),
+}
+
 _LINK_ATTRIBUTES = _STEP_ATTRIBUTES | _FUEL | _LEVEL | {"crate": attr.label(providers = [CrateInfo])}
 
 _ATTRIBUTES = _STEP_ATTRIBUTES | _FUEL | FOREIGN_ATTRIBUTES | PROOF_ATTRIBUTES | {
@@ -343,7 +350,7 @@ _RUNTIME_CONFIG = {
 _library = rule(implementation = _library_impl, attrs = _ATTRIBUTES)
 _binary = rule(
     implementation = _binary_impl,
-    attrs = _ATTRIBUTES | _RUNTIME_CONFIG | _LEVEL | _FALLBACK,
+    attrs = _ATTRIBUTES | _RUNTIME_CONFIG | _LEVEL | _FALLBACK | _TRUST,
     executable = True,
 )
 _crate_test = rule(
@@ -367,7 +374,7 @@ _hosted_binary = rule(
 )
 _conditional_binary = rule(
     implementation = _conditional_binary_impl,
-    attrs = _LINK_ATTRIBUTES | _FALLBACK | _RUNTIME_CONFIG | PROOF_ATTRIBUTES | {"image": attr.label(executable = True, cfg = "target")},
+    attrs = _LINK_ATTRIBUTES | _FALLBACK | _RUNTIME_CONFIG | _TRUST | PROOF_ATTRIBUTES | {"image": attr.label(executable = True, cfg = "target")},
     executable = True,
 )
 
@@ -460,7 +467,7 @@ def rattle_library(name, deps = [], cc_deps = None, rust_deps = None, uses_core 
     _add_dev(name, attributes)
     _library(name = name, **_with_tests(name, test_deps, unproved_tests, _with_shims(name, cc_deps, rust_deps, attributes)))
 
-def rattle_binary(name, deps = [], cc_deps = None, rust_deps = None, axioms = [], stack_size = 0, table_space = 0, foreign_stack = 0, test_deps = [], unproved_tests = [], **kwargs):
+def rattle_binary(name, deps = [], cc_deps = None, rust_deps = None, axioms = [], trusts_files = False, stack_size = 0, table_space = 0, foreign_stack = 0, test_deps = [], unproved_tests = [], **kwargs):
     """A crate with a `main`, linked into a Linux executable.
 
     The sizes are in bytes, and 0 means the compiler's default.
@@ -468,16 +475,18 @@ def rattle_binary(name, deps = [], cc_deps = None, rust_deps = None, axioms = []
     With `cc_deps` or `rust_deps`, libc starts it, and its verdict is conditional. `axioms` has the crates, functions or
     modules, as `app::ffi::*`, whose foreign contracts that may assume, and NAME.verdict.axioms lists each one.
     Any program's `axioms` may also have the logic's, like `Prim.Axiom.lem`, which that file lists too.
+
+    A `main` with a `requires trust` needs `trusts_files = True`, and that file has it.
     """
     _export_files(name)
     of_logic, foreign = [it for it in axioms if "." in it], [it for it in axioms if "." not in it]
     attributes = _defaults(_root("src/main", kwargs), deps, True) | kwargs | {"axioms": of_logic}
     _add_dev(name, attributes)
-    config = _sizes(stack_size, table_space, foreign_stack)
+    config, trust = _sizes(stack_size, table_space, foreign_stack), {"trusts_files": trusts_files}
     if cc_deps == None and rust_deps == None:
         if foreign_stack or foreign:
             fail("%s calls no foreign code, so it has no use for `foreign_stack` or foreign `axioms`" % name)
-        _binary(name = name, **(_with_tests(name, test_deps, unproved_tests, attributes) | config))
+        _binary(name = name, **(_with_tests(name, test_deps, unproved_tests, attributes) | config | trust))
         return
 
     if attributes.get("proved", True) != bool(foreign):
@@ -500,7 +509,7 @@ def rattle_binary(name, deps = [], cc_deps = None, rust_deps = None, axioms = []
     link_image(image, crate, name + ".imports")
     if foreign:
         proving = _among(attributes, ["large", "logic", "proof_megabytes"])
-        _conditional_binary(name = name, axioms = axioms, crate = crate, fallback = fallback, image = image, profile = profile, **(common | level | config | proving))
+        _conditional_binary(name = name, axioms = axioms, crate = crate, fallback = fallback, image = image, profile = profile, **(common | level | config | proving | trust))
     else:
         _hosted_binary(name = name, crate = crate, image = image, **(common | level | config))
 

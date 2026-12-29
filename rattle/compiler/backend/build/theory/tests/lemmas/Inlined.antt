@@ -4,19 +4,20 @@ from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.codegen.specs.Program use IsBuiltFrom
 from Rattle.inlined.specs.Inlined use NamesExist
 from Rattle.inlined.specs.Lemmas.Theorem use optimized_build
-from Rattle.inlined.specs.Optimized use AreOptimized
+from Rattle.inlined.specs.Optimized use AreOptimizedTrusting
 from Rattle.link.specs.Loading use file_of
 from Rattle.linux.specs.Claim use MeetsClaim
 from RattleBehavior.Budget use RuntimeConfig
 from RattleDenotation.Program use Program
 from RattleLanguage.Syntax use Function, Ty, u8
+from RattleLinux.SystemCalls use Trust, trusts_nothing
 from RattleMirOptimizer.Foreign use no_code_is_tame
 from RattleMirOptimizer.Inlined use plain_callee
 from RattleMirOptimizer.Optimized use AreDerived, Derived, from_source
 from RattleMirOptimizerTests.Examples use
     byte_type, calling, claim, copies_main, small_is_verified, small_source, small_target
 from RattleMirOptimizerTests.Promoting use is_derived, promoted
-from RattleMirOptimizerTests.Returning use crate_of, on_linux, usual_limits
+from RattleMirOptimizerTests.Returning use crate_of, on_linux, on_linux_trusting, usual_limits
 from RattleMirOptimizerTests.Storing use storing
 from RattleTables.Table use IsIn
 from std.List use List, [], ◌∷◌
@@ -30,12 +31,12 @@ only_main : (P : ℕ → Type 0) → P 0 → (id : ℕ) → IsIn id [ 0 ] → P 
 only_main P p _ (inl same) = subst P (sym same) p
 only_main _ _ _ (inr never) = absurd never
 
-mod _ (old new : Function) (rest : List (ℕ × Function)) where
+mod _ (trust : Trust) (old new : Function) (rest : List (ℕ × Function)) where
   abbrev source : Program
-  source = on_linux ((0, old) ∷ rest)
+  source = on_linux_trusting trust ((0, old) ∷ rest)
 
   abbrev target : Program
-  target = on_linux ((0, new) ∷ rest)
+  target = on_linux_trusting trust ((0, new) ∷ rest)
 
   record ChangesMain : Type 0 where
     is_derived : Derived source (λ _. none) (plain_callee 0) new
@@ -73,7 +74,10 @@ mod _ (old new : Function) (rest : List (ℕ × Function)) where
     }
 
     main_is_optimized :
-        AreOptimized usual_limits [ crate_of ((0, old) ∷ rest) ] [ crate_of ((0, new) ∷ rest) ] 0
+        AreOptimizedTrusting trust usual_limits
+          [ crate_of ((0, old) ∷ rest) ]
+          [ crate_of ((0, new) ∷ rest) ]
+          0
     unfolding passes
     main_is_optimized = record {
       same_rest = refl;
@@ -90,27 +94,27 @@ mod _ (old new : Function) (rest : List (ℕ × Function)) where
 
 returns_seven : (config : RuntimeConfig) (bytes : List ℕ)
     → IsBuiltFrom usual_limits config [ crate_of small_target ] 0 bytes
-    → MeetsClaim config (on_linux small_source) 0 (λ _. claim) (file_of bytes)
+    → MeetsClaim trusts_nothing config (on_linux small_source) 0 (λ _. claim) (file_of bytes)
 returns_seven config bytes built =
-    let copies =
-      copies_main 1 byte_type (record { has_terms = refl; has_layouts = refl })
+    let copies = λ (trust : Trust).
+      copies_main trust 1 byte_type (record { has_terms = refl; has_layouts = refl })
         (record { has_terms = refl; has_layouts = refl }) in
     (optimized_build usual_limits config [ crate_of small_source ] [ crate_of small_target ] 0 bytes
-        (main_is_optimized _ _ _ (record {
-          is_derived = from_source (plain_callee 0) (calling 1) _ refl copies;
+        (λ trust. main_is_optimized trust _ _ _ (record {
+          is_derived = from_source (plain_callee 0) (calling 1) _ refl (copies trust);
           names = (λ _ never. absurd never, λ _ _ never. absurd never);
           has_signature = (refl, refl, refl);
         }))
         built).meets
-      (λ _. claim) small_is_verified
+      trusts_nothing (λ _. claim) small_is_verified
 
 builds_promoted : (config : RuntimeConfig) (bytes : List ℕ)
     → IsBuiltFrom usual_limits config [ crate_of promoted ] 0 bytes
     → IsBuiltFrom usual_limits config [ crate_of storing ] 0 bytes
 builds_promoted config bytes =
-    optimized_build usual_limits config [ crate_of storing ] [ crate_of promoted ] 0 bytes (
-      main_is_optimized _ _ [] (record {
-        is_derived = is_derived;
+    optimized_build usual_limits config [ crate_of storing ] [ crate_of promoted ] 0 bytes λ trust.
+      main_is_optimized trust _ _ [] (record {
+        is_derived = is_derived trust;
         names = (λ _ never. absurd never, λ _ _ never. absurd never);
         has_signature = (refl, refl, refl);
-      }))
+      })

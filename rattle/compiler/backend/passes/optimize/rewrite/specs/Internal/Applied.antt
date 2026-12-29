@@ -11,6 +11,7 @@ from Rattle.rewrite.specs.Internal.Rewrite use Item, Suits
 from Rattle.rewrite.specs.Rewrite use Rewrite
 from RattleDenotation.Program use Program
 from RattleLanguage.Limits use CompilationConfig
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Inlined use Functions, with_functions
 from RattleTables.Table use gather
 from native.Bool use eqb
@@ -19,8 +20,8 @@ from std.List use List, [], map, ◌∷◌
 from std.Option use some
 from std.Path use ◌≡◌
 
-abbrev pub program_in : CompilationConfig → List Crate → Program
-program_in limits crates = program_of limits (map code_of crates)
+abbrev pub program_in : Trust → CompilationConfig → List Crate → Program
+program_in trust limits crates = program_of trust limits (map code_of crates)
 
 abbrev pub all_changed : List Rewrite → List Item
 all_changed = gather λ (it : Rewrite). it.changed
@@ -35,10 +36,10 @@ replaced (first ∷ rest) old id =
 
 pub record Applies (limits : CompilationConfig) (source : List Crate) (rewrites : List Rewrite)
     (new : List Crate) : Type 0 where
-  pub suit : Every (λ it. Suits it (program_in limits source)) rewrites
+  pub suit : (trust : Trust) → Every (λ it. Suits it (program_in trust limits source)) rewrites
   pub are_distinct : AreDistinct (λ (it : Item). it.id) (all_changed rewrites)
-  pub is_replaced :
-      program_in limits new
-      ≡ with_functions
-          (program_in limits source)
-          (replaced (all_changed rewrites) (program_in limits source).functions)
+  pub is_replaced : (trust : Trust)
+      → program_in trust limits new
+        ≡ with_functions
+            (program_in trust limits source)
+            (replaced (all_changed rewrites) (program_in trust limits source).functions)

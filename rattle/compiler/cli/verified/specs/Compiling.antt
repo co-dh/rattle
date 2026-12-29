@@ -22,6 +22,7 @@ from Rattle.object.specs.Formats.Rope use format as bytes_format
 from RattleBehavior.Budget use RuntimeConfig
 from RattleDenotation.Program use Program
 from RattleLanguage.Limits use CompilationConfig
+from RattleLinux.SystemCalls use Trust
 from RattleTableAssembly.Reserve use stack_reserve
 from std.Bool use false
 from std.List use List, map
@@ -47,6 +48,6 @@ pub record Compiles (input output : List ℕ) : Type 0 where
   pub config : RuntimeConfig
   pub is_usual : IsUsual config
   -- If the MIR has all that it names and never faults, the executable does only what it allows.
-  pub is_compiled :
-      let program = program_of limits (map code_of crates) in
-      IsClosed program → IsCompiledFrom config program main (file_of output)
+  pub is_compiled : (trust : Trust)
+      → let program = program_of trust limits (map code_of crates) in
+        IsClosed program → IsCompiledFrom trust config program main (file_of output)

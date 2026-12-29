@@ -16,6 +16,7 @@ from RattleBehavior.Budget use RuntimeConfig
 from RattleInstances.Program use no_instances
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use Function
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Operands use EachBy
 from RattlePruning.Hollowed use Covers
 from RattlePruning.Selections use Selection
@@ -42,9 +43,9 @@ mod _ (used : ℕ → Bool) where
 pub record Hollows (old : List Crate) (main : ℕ) (others : List ℕ) (new : List Crate) : Type 0 where
   pub used : ℕ → Bool
   pub selected : Selection → Bool
-  pub covers : (limits : CompilationConfig)
+  pub covers : (trust : Trust) (limits : CompilationConfig)
       → Covers
-          (program_of limits (map code_of old))
+          (program_of trust limits (map code_of old))
           no_instances main
           (λ id. used id ≡ true)
           λ it. selected it ≡ true

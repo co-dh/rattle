@@ -20,8 +20,8 @@ from RattleLinux.Proofs use
     Indirect, Row, as_computed, attribute_row, by_attribute, by_header, by_list, call_of, computed,
     indirect_call, indirect_calls, kinds_of, last_calls, message_flags, rows
 from RattleLinux.SystemCalls use
-    address_at, exit_operands, is_joined, linux_calls, map_file, map_operands, may_take, report,
-    same_name
+    Trust, address_at, exit_operands, is_joined, linux_calls_trusting, map_file, map_operands,
+    may_take, report, same_name
 from RattleLinux.Translation use
     Kind, add_operand, add_operands, add_or_skip, any_bytes, buffer_at, input, is_missing,
     keeps_apart, may_be_null, narrow, no_load, number_at, output, path, updated, wide
@@ -436,8 +436,8 @@ all_ignore_ids : (among : List Row)
 all_ignore_ids [] = last_ignore_ids indirect_calls
 all_ignore_ids (first ∷ rest) = (row_ignores_ids first, all_ignore_ids rest)
 
-map_ignores_ids : IgnoresIds map_file
-map_ignores_ids f _ operands = (refl, λ _. refl, λ _ _. its_operands operands)
+map_ignores_ids : (trust : Trust) → IgnoresIds (map_file trust)
+map_ignores_ids _ f _ operands = (refl, λ _. refl, λ _ _. its_operands operands)
   where
     its_test : (passes : Bool) (it : Footprint)
         → only_if passes (in_footprint f it) ≡ map_some (in_footprint f) (only_if passes it)
@@ -459,12 +459,13 @@ report_ignores_ids = row_ignores_ids (record {
   params = [ Param.inCounted 1, Param.long ];
 })
 
-pub linux_ignores_ids : CallsIgnoreIds linux_calls
-linux_ignores_ids f apart name row operands found =
+pub linux_ignores_ids : (trust : Trust) → CallsIgnoreIds (linux_calls_trusting trust)
+linux_ignores_ids trust f apart name row operands found =
     let is_named = λ (it : String × SystemCall). same_name it.0 name in
     let (entry, listed, is) =
-      bind_found (find is_named computed) (λ it. some it.1) (as_computed name ∙ found) in
+      bind_found (find is_named (computed trust)) (λ it. some it.1)
+        (as_computed trust name ∙ found) in
     subst IgnoresIds (some-injective entry.1 row is)
-      (find_found (λ (it : String × SystemCall). IgnoresIds it.1) is_named computed entry
-        (report_ignores_ids, (map_ignores_ids, all_ignore_ids rows)) listed).0
+      (find_found (λ (it : String × SystemCall). IgnoresIds it.1) is_named (computed trust) entry
+        (report_ignores_ids, (map_ignores_ids trust, all_ignore_ids rows)) listed).0
       f apart operands

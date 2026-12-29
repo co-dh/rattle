@@ -38,6 +38,7 @@ use RattleLanguage.Syntax as Mir
 from RattleLanguage.Syntax use Constant, Constants
 from RattleLanguage.Target use max_type_size, x86_64
 from RattleLanguage.Types use Declarations
+from RattleLinux.SystemCalls use Trust, trusts_nothing
 from RattleLinuxInputs.Inputs use input_bounds_id, input_bytes_id, input_pointers_id
 from RattleMirOptimizer.Proofs.Lists use gathered_from, gathers, in_either, in_left, in_right
 from RattlePruning.Names use
@@ -94,10 +95,12 @@ from_static (_ ∷ rest) it later =
     let (named, own, listed, is, same) = from_static rest it later in
     (named, own, inr listed, is, same)
 
-pub are_declared : (limits : CompilationConfig) (crates : List Crate)
+pub are_declared : (trust : Trust) (limits : CompilationConfig) (crates : List Crate)
     → AreDistinct (ids_of (all_entries crates))
-    → AreDeclared (program_of limits (map code_of crates)).declarations (declarations_in crates)
-are_declared limits crates distinct = record {
+    → AreDeclared
+        (program_of trust limits (map code_of crates)).declarations
+        (declarations_in crates)
+are_declared trust limits crates distinct = record {
   each = λ it listed.
       let (unit, there, own) = gathered_from (λ (c : Crate). c.declarations) it crates listed in
       by_kind it.id it.item (
@@ -108,7 +111,7 @@ are_declared limits crates distinct = record {
   where
     by_kind : (id : ℕ) (item : Declaration)
         → IsIn (id, a_declaration item) (all_entries crates)
-        → Declares (program_of limits (map code_of crates)).declarations id item
+        → Declares (program_of trust limits (map code_of crates)).declarations id item
     by_kind id (Kinds.«Type» it) listed =
         sym (ap (λ list. with_id list id) (all_types crates))
         ∙ is_found (declared as_type) _ id (a_declaration (Kinds.«Type» it)) _ distinct listed refl
@@ -192,7 +195,7 @@ mod _ {used : ℕ → Bool} where
       subst (λ own. All used (in_thread_local own ++ [])) (some-injective _ it same)
   of_thread_local _ it never = absurd (none-ne-some it never)
 
-  mod _ (crates : List Crate) (follow : Every (UnitShows used) crates)
+  mod _ (crates : List Crate) (follow : Every (UnitShows used) crates) (trust : Trust)
       (limits : CompilationConfig) where
     entry_follows : (id : ℕ) (entry : Entry)
         → IsIn (id, entry) (all_entries crates)
@@ -204,7 +207,7 @@ mod _ {used : ℕ → Bool} where
 
     function_follows : (id : ℕ) (it : Mir.Function)
         → used id ≡ true
-        → (program_of limits (map code_of crates)).functions id ≡ some it
+        → (program_of trust limits (map code_of crates)).functions id ≡ some it
         → All used (in_function it) × All (may_select used) (by_body it.body)
     function_follows id it is_used found =
         let (entry, listed, picks) =
@@ -214,7 +217,7 @@ mod _ {used : ℕ → Bool} where
 
     impl_follows : (id : ℕ) (it : Mir.Impl)
         → used id ≡ true
-        → (program_of limits (map code_of crates)).declarations.impls id ≡ some it
+        → (program_of trust limits (map code_of crates)).declarations.impls id ≡ some it
         → All used (in_impl it ++ gather held_in it.constants)
     impl_follows id it is_used found =
         let (entry, listed, picks) =
@@ -223,7 +226,7 @@ mod _ {used : ℕ → Bool} where
         of_impl entry it picks (entry_follows id entry listed is_used)
 
     static_follows : (it : Mir.Static)
-        → IsIn it (program_of limits (map code_of crates)).statics
+        → IsIn it (program_of trust limits (map code_of crates)).statics
         → used it.id ≡ true
         → All used (in_static it ++ pointed_to it.initial)
     static_follows it listed is_used =
@@ -242,7 +245,7 @@ mod _ {used : ℕ → Bool} where
           × (used input_pointers_id ≡ true)
           × (used input_bounds_id ≡ true)
         → Shows
-            (program_of limits (map code_of crates))
+            (program_of trust limits (map code_of crates))
             no_instances main
             (λ id. used id ≡ true)
             (λ it. may_select used it ≡ true)
@@ -335,16 +338,16 @@ pub is_vacated :
     → Vacates limits old main others new
 is_vacated {used} limits old _ main _ _ _ room distinct includes has_main has_others has_inputs
       follow deep measures two small (_, writes) =
-    let program = (program_of limits (map code_of old)).declarations in
-    let (needs, can) =
-      rw (all_statics old) at
-        (measures.each program refl (includes program refl (are_declared limits old distinct))) in
+    let program = (program_of trusts_nothing limits (map code_of old)).declarations in
+    let (needs, can) = rw (all_statics old) at (
+      measures.each program refl
+        (includes program refl (are_declared trusts_nothing limits old distinct))) in
     let counts = rw (all_statics old) at measures.counts in
     let (first, second, differ, a, b) = two_hidden (whole old).statics (omega only (two, counts)) in
     let largest : max_type_size x86_64 ≡ 0x7fff_ffff_ffff_ffff = refl in
     record {
       used = used;
-      shows = shows old follow limits main has_main has_inputs;
+      shows = λ trust. shows old follow trust limits main has_main has_inputs;
       has_others = has_others.at;
       same_rest = writes.rest;
       vacates = rw writes.statics (

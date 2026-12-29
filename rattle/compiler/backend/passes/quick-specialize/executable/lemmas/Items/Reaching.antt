@@ -61,7 +61,8 @@ mod _ (scene : Scene) where
       → scene.keeps name ≡ true
   keeps_names id f name is_kept found named = elim (by_choice scene id) [
     | inl (missing, is) ↦
-        let (it, listed, same, is_f) = is_listed scene.limits scene.crates id f (rw is at found) in
+        let (it, listed, same, is_f) =
+          is_listed scene.trust scene.limits scene.crates id f (rw is at found) in
         let unchanged =
           scene.fit.functions it listed (rw (← same) is_kept)
             (rw (← same) (is_unchanged (versions scene) id missing)) in

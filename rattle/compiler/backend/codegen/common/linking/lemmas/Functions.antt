@@ -355,7 +355,7 @@ mod _ (source : Behavior.Source) (choices : Choices) (mapped : Mapped) (space : 
           (x86_chip host)
           (interface_of linking)
           (linked_of mapped)
-          (build_for source host mapped space linking)
+          (build_for source host mapped space linking fits.trust)
     has_descriptors region known bytes origin callee is_reachable holds_tables has_image
           (inl can_call) =
         let agree = (has_tables region).has_data in

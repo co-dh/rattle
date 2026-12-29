@@ -30,6 +30,7 @@ from RattleGuarantees.Crates use CrateCode, with_id
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Options use is_some
 use RattleLanguage.Syntax as Mir
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMirOptimizer.Inlined use Functions
 from RattleOwnership.References use RefValue as Bor
 from RattleTables.Table use IsIn
@@ -114,11 +115,11 @@ abbrev pub by_id : List Item → Functions
 by_id items = with_id (map function_entry items)
 
 pub functions_in : (limits : CompilationConfig) (crates : List Crate)
-    → (program_in limits crates).functions ≡ by_id (functions_of crates)
+    → (program_in trusts_nothing limits crates).functions ≡ by_id (functions_of crates)
 functions_in _ crates = ap (λ (code : CrateCode). with_id code.functions) (all_code_of crates)
 
 pub item_of : (limits : CompilationConfig) (crates : List Crate) (id : ℕ) (f : Mir.Function)
-    → (program_in limits crates).functions id ≡ some f
+    → (program_in trusts_nothing limits crates).functions id ≡ some f
     → (it : Item) × IsIn it (functions_of crates) × ((id, f) ≡ function_entry it)
 item_of limits crates id f is_defined =
     from_mapped function_entry (functions_of crates)
@@ -143,7 +144,7 @@ mod _ {table : Map ℕ (Bor Function)} where
   mod _ (limits : CompilationConfig) (crates : List Crate)
       (lists : Lists table (functions_of crates)) where
     was_listed : (id : ℕ) (f : Mir.Function)
-        → (program_in limits crates).functions id ≡ some f
+        → (program_in trusts_nothing limits crates).functions id ≡ some f
         → (item : Function) × (lookup table id ≡ some item) × (f ≡ function_of item)
     was_listed id f is_defined =
         let (it, is_in, same) = item_of limits crates id f is_defined in
@@ -151,23 +152,25 @@ mod _ {table : Map ℕ (Bor Function)} where
 
     pub is_defined : {item : Function} (id : ℕ)
         → lookup table id ≡ some item
-        → (program_in limits crates).functions id ≡ some (function_of item)
+        → (program_in trusts_nothing limits crates).functions id ≡ some (function_of item)
     is_defined id has =
         let (it, is_in, same, _) = listed_item id lists has in
         let (f, is_first) =
           in_is_found it.id (function_of it.item) _
             (in_mapped function_entry it (functions_of crates) is_in) in
-        let is_there : (program_in limits crates).functions id ≡ some f =
+        let is_there : (program_in trusts_nothing limits crates).functions id ≡ some f =
           (λ i. functions_in limits crates i (sym same i)) ∙ is_first in
         let (_, also, is_it) = was_listed id f is_there in
         is_there ∙ ap some (is_it ∙ ap function_of (same_value (sym also ∙ has)))
 
-    pub is_undefined :
-        (id : ℕ) → lookup table id ≡ none → (program_in limits crates).functions id ≡ none
-    is_undefined id missing = elim (lookup_of ((program_in limits crates).functions id)) [
-      | inl (f, is_there) ↦ absurd (not_some (sym missing ∙ (was_listed id f is_there).1))
-      | inr is_none ↦ is_none
-    ]
+    pub is_undefined : (id : ℕ)
+        → lookup table id ≡ none
+        → (program_in trusts_nothing limits crates).functions id ≡ none
+    is_undefined id missing =
+        elim (lookup_of ((program_in trusts_nothing limits crates).functions id)) [
+          | inl (f, is_there) ↦ absurd (not_some (sym missing ∙ (was_listed id f is_there).1))
+          | inr is_none ↦ is_none
+        ]
 
 -- ## Declarations
 
@@ -175,16 +178,16 @@ pub is_declared :
     {table : Map ℕ (Bor Declaration)} (limits : CompilationConfig) (crates : List Crate)
     → Lists table (declarations_of crates)
     → (wanted : Named Declaration) → Has table wanted
-    → IsDeclaredBy (program_in limits crates).declarations wanted
+    → IsDeclaredBy (program_in trusts_nothing limits crates).declarations wanted
 is_declared limits crates lists wanted has =
     let (it, is_in, same_id, same_item) = listed_item wanted.id lists has in
-    subst (λ id. Declares (program_in limits crates).declarations id wanted.item) same_id
-      (by_kind it is_in wanted.item same_item)
+    subst (λ id. Declares (program_in trusts_nothing limits crates).declarations id wanted.item)
+      same_id (by_kind it is_in wanted.item same_item)
   where
     by_kind : (it : Named Declaration)
         → IsIn it (declarations_of crates)
         → (item : Declaration) → it.item ≡ item
-        → Declares (program_in limits crates).declarations it.id item
+        → Declares (program_in trusts_nothing limits crates).declarations it.id item
     by_kind it is_in (Kinds.«Type» _) same =
         ap (λ (code : CrateCode). with_id code.types it.id) (all_code_of crates)
         ∙ finds_declared as_type _ lists.are_distinct it is_in (ap as_type same)
@@ -196,7 +199,7 @@ is_declared limits crates lists wanted has =
 pub is_listed : {table : Map ℕ (Bor Declaration)} (limits : CompilationConfig) (crates : List Crate)
     → Lists table (declarations_of crates)
     → (wanted : Named Declaration) → Has table wanted
-    → IsAmong wanted.item (program_in limits crates).statics
+    → IsAmong wanted.item (program_in trusts_nothing limits crates).statics
 is_listed _ crates lists wanted has =
     let (it, is_in, _, same_item) = listed_item wanted.id lists has in
     subst⁻¹ (λ (code : CrateCode). IsAmong wanted.item code.statics) (all_code_of crates)

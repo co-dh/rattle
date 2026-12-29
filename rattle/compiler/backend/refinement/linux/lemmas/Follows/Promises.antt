@@ -3,42 +3,38 @@
 
 -- The world has a reply that it may give, since it may always refuse a thread.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Prim.Native.Nat use ℕ
 from Rattle.linux.specs.Executable use MayGrant, MayReply, Subscription, is_at_most_sigpipe
 from Rattle.linux.specs.Lemmas.Follows.Follows use IsPending
+from Rattle.linux.specs.Lemmas.Follows.Transfers.Words use same_length
+from Rattle.linux.specs.Lemmas.Follows.Trusting use HasRest, may_read
 from RattleFunction.Processor use Processor
 from RattleThreads.Machine use Task
 from RattleX86Process.Replies use IsQuiet
-from X86.Base.Bits use Byte
-from X86.Init use ◌#◌
 from X86User.Abi.Errno use EAGAIN
 from X86User.Linux.Interface use Request, Request-Reply
 from X86User.Linux.State use State
 from X86User.Machine.Interface use OrError
-from native.List use replicate
 from std.Bool use Bool
-from std.List use [], cons≢nil
 from std.Option use Option, some
-from std.Path use ap, ◌≡◌
-
-is_whole : (size : ℕ) → replicate {A = Byte} size (0 # 8) ≡ [] → size < 4096
-unfolding replicate
-is_whole zero _ = omega
-is_whole (suc _) never = absurd (cons≢nil never)
+from std.Path use ap, ◌∙◌, ◌≡◌
 
 pub may_come :
-    {processor : Processor} (world : Subscription) (task : Task processor) (is_over : State → Bool)
-    (asked : Request) (admit : Request-Reply asked → State → Option State) (kernel : State)
+    {processor : Processor} (world : Subscription) (slot : ℕ) (task : Task processor)
+    (is_over : State → Bool) (asked : Request) (admit : Request-Reply asked → State → Option State)
+    (kernel : State)
     → IsPending task is_over asked admit
+    → HasRest world.trust (world.opened slot)
     → (found : Request-Reply asked) (after : State) → admit found kernel ≡ some after
     → IsQuiet (λ _. Unit) asked found after
     → (given : Request-Reply asked) × (last : State) × (admit given kernel ≡ some last)
-      × MayReply asked given
+      × MayReply world.trust (world.opened slot) asked given
       × MayGrant world asked given
-may_come _ _ _ (Request.syscall _ _ _) _ _ _ found after admitted quiet =
+may_come _ _ _ _ (Request.syscall _ _ _) _ _ _ _ found after admitted quiet =
     (found, after, admitted, ap is_at_most_sigpipe quiet.0, tt)
-may_come _ _ _ Request.threadId _ kernel refuses _ _ _ _ =
+may_come _ _ _ _ Request.threadId _ kernel refuses _ _ _ _ _ =
     (OrError.error EAGAIN, kernel, refuses kernel, tt, tt)
-may_come _ _ _ (Request.readMapping _ _ size) _ kernel fits _ _ _ _ =
-    (replicate size (0 # 8), kernel, fits kernel, is_whole size, tt)
-may_come _ _ _ _ _ _ _ found after admitted _ = (found, after, admitted, tt, tt)
+may_come world slot _ _ (Request.readMapping file offset size) _ kernel fits rests _ _ _ _ =
+    let (bytes, is_long, may) = may_read world.trust (world.opened slot) file offset size rests in
+    (bytes, kernel, fits kernel bytes (same_length bytes ∙ is_long), may, tt)
+may_come _ _ _ _ _ _ _ _ _ found after admitted _ = (found, after, admitted, tt, tt)

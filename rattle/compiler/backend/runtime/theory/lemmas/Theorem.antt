@@ -39,6 +39,7 @@ from RattleInstances.Proofs.Calls use reaches_only
 from RattleLanguage.Syntax use FunctionId
 from RattleLemmas.Quantifiers use All
 from RattleLemmas.Text use codes
+from RattleLinux.SystemCalls use Trust
 from RattleThreads.Build use setting_of
 from X86User.Linux.Execve.Loaded use Launch
 use X86User.Linux.Host as Linux
@@ -63,8 +64,8 @@ is_served runtime = record {
   is_runtime = runtime.is_runtime;
 }
 
-mod _ {source : Behavior.Source} {host : Processor.Host} {mapped : Mapped} {ids : List ℕ}
-    {holes : List Hole} (compiled : IsCompiled source host mapped ids holes)
+mod _ {trust : Trust} {source : Behavior.Source} {host : Processor.Host} {mapped : Mapped}
+    {ids : List ℕ} {holes : List Hole} (compiled : IsCompiled source host mapped trust ids holes)
     (main : FunctionId) where
   has_entry : (by_thunk : Bool)
       → (by_thunk ≡ true → compiled.linkings.has_thunk main ≡ true)
@@ -77,7 +78,7 @@ mod _ {source : Behavior.Source} {host : Processor.Host} {mapped : Mapped} {ids 
 
   is_backed : (by_thunk : Bool)
       → (by_thunk ≡ true → compiled.linkings.has_thunk main ≡ true)
-      → IsBacked source host mapped main (entry_of by_thunk main) ids holes
+      → IsBacked source host mapped trust main (entry_of by_thunk main) ids holes
   is_backed by_thunk has_thunk = record {
     interface = interface_of (linking_at mapped compiled.linkings no_space no_growth);
     cache = λ space is_space.
@@ -99,7 +100,7 @@ mod _ {source : Behavior.Source} {host : Processor.Host} {mapped : Mapped} {ids 
           let linking =
             linking_at mapped compiled.linkings space (compiled.growth space is_space) in
           starts_items follows linking
-            (setting_of (build_for source host mapped space linking) region) has_code
+            (setting_of (build_for source host mapped space linking trust) region) has_code
             (compiled.has_table_runtime space is_space region follows has_code) abi can Then
             is_loaded stack is_own at is_ours ids code (compiled.can_start space is_space)
             linking.growth.first s on_stack holds λ later t _. rest later t;
@@ -112,7 +113,8 @@ mod _ {source : Behavior.Source} {host : Processor.Host} {mapped : Mapped} {ids 
 
 -- `link` ensures the first three premises.
 pub compiled_is_executable :
-    (given : Behavior.Source) (objects : List Object) (bytes : List ℕ) (can_link : CanLink objects)
+    (trust : Trust) (given : Behavior.Source) (objects : List Object) (bytes : List ℕ)
+    (can_link : CanLink objects)
     → Loading.IsStaticPie bytes
     → Loading.WhenLoaded bytes (HasProgram objects)
     → (runtime : HasRuntime given objects)
@@ -126,12 +128,12 @@ pub compiled_is_executable :
         → (compiled : IsCompiled
             (launched mapped.launch size given)
             (chip_of is_host)
-            mapped runtime.is_runtime.ids runtime.is_runtime.holes)
+            mapped trust runtime.is_runtime.ids runtime.is_runtime.holes)
           × (runtime.by_thunk ≡ true → compiled.linkings.has_thunk runtime.main ≡ true))
-    → IsExecutableOf (declaring given instances) (Loading.file_of bytes)
-compiled_is_executable given objects bytes can_link is_pie when_loaded runtime fit instances
+    → IsExecutableOf trust (declaring given instances) (Loading.file_of bytes)
+compiled_is_executable trust given objects bytes can_link is_pie when_loaded runtime fit instances
       is_compiled =
-    backed_is_executable given objects bytes can_link is_pie (λ _ _. Unit)
+    backed_is_executable trust given objects bytes can_link is_pie (λ _ _. Unit)
       (λ boot launch process valid formed.
         (when_loaded boot launch process valid formed, λ _ _. tt))
       (is_served runtime) fit instances

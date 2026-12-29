@@ -15,7 +15,7 @@ from RattleLanguage.Syntax use
     u8, ◌⨾◌
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Environment
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use Trust, linux_calls
 from RattleLinuxInputs.Inputs use Inputs, input_statics, linux_loader
 from RattleMachine.Machine use State, halted, running, trace_of
 use RattleMirOptimizer.Copying as Copy
@@ -26,7 +26,8 @@ from RattleMirOptimizer.Inlined use plain_callee
 from RattleMirOptimizer.Matching use no_pairs
 from RattleMirOptimizer.Renaming use new_context, old_context, same_constant
 from RattleMirOptimizerTests.Returning use
-    Invariant, crate_of, must_end, must_return, on_linux, usual_limits, when_reached
+    Invariant, crate_of, must_end, must_return, on_linux, on_linux_trusting, usual_limits,
+    when_reached
 from native.List use length
 from std.Bool use false, not
 from std.List use List, [], ◌∷◌
@@ -86,12 +87,12 @@ expanded run ty = main_with run [ ty ] (assign 0 (operand (constant byte_type 7)
 abbrev pub with_helper : Ty → Function → List (ℕ × Function)
 with_helper ty main = [ (0, main), (1, function_of [] [ ty ] just_seven) ]
 
-pub copies_main : (run : ℕ) (ty : Ty)
-    → let source = on_linux (with_helper ty (calling run)) in
+pub copies_main : (trust : Trust) (run : ℕ) (ty : Ty)
+    → let source = on_linux_trusting trust (with_helper ty (calling run)) in
       Copy.Starts source.declarations (function_of [] [ ty ] just_seven) [] []
       → Copy.Starts source.declarations (expanded run ty) [] []
       → CopiesFunction source (λ _. none) (calling run) [] (expanded run ty)
-copies_main run ty helper_starts starts = record {
+copies_main trust run ty helper_starts starts = record {
   old_terms = [];
   new_terms = [];
   local = λ x. some (0 + x);
@@ -115,7 +116,9 @@ copies_main run ty helper_starts starts = record {
 }
   where
     host : Host
-    host = host_of (on_linux (with_helper ty (calling run))) (λ _. none) (expanded run ty) []
+    host =
+        host_of (on_linux_trusting trust (with_helper ty (calling run))) (λ _. none)
+          (expanded run ty) []
 
     site : Inlining host (shifted (calling run) [] 0 to_caller) (function 1 [])
     site = record {

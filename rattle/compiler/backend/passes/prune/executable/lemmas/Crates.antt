@@ -18,6 +18,7 @@ from RattleGuarantees.Crates use all_code
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Options use without
 from RattleLanguage.Syntax use FunctionId
+from RattleLinux.SystemCalls use Trust
 from RattlePruning.Crates use filtered, only
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
@@ -130,10 +131,10 @@ mod _ (keeps : ℕ → Bool) where
 pub are_pruned : (limits : CompilationConfig) (old new : List Crate) (main : FunctionId)
     → Prunes old main new
     → ArePruned limits (map code_of old) (map code_of new) main
-are_pruned limits old _ _ it = record {
+are_pruned limits old _ _ it trust = record {
   keeps = it.keeps;
-  all_reached = it.all_reached limits;
-  only_reached = it.only_reached limits;
+  all_reached = it.all_reached trust limits;
+  only_reached = it.only_reached trust limits;
   is_filtered =
       ap (λ crates. all_code (map code_of crates)) it.is_filtered ∙ code_kept it.keeps old;
 }

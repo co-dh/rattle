@@ -16,7 +16,7 @@ use crate::clauses::triples::is_one_rule;
 use crate::contents::{by_contents, by_fields};
 use crate::futures::is_of_future;
 use crate::generics::Generics;
-use crate::terms::{fields, is_of_closure, lambdas, list, opening, record, variable, word};
+use crate::terms::{fields, is_main, is_of_closure, lambdas, list, opening, record, variable, word};
 use crate::{Error, Written};
 use antt::Term;
 use syntax::{Clause, Parameter, PatternKind};
@@ -34,10 +34,11 @@ const REPEATED: [&str; 6] = [
 ];
 
 /// It has at most one of each of these. `spec defaults` is a lemma, and so claims nothing.
-const SINGLE: [&str; 11] = [
+const SINGLE: [&str; 12] = [
     "total_if",
     "panics_only_if",
     "requires io",
+    "requires trust",
     "always io",
     "ensures io",
     "spec",
@@ -173,6 +174,7 @@ impl<'a> Clauses<'a> {
         if is_said_twice
             || clauses.has(&["canceled"]) && !clauses.is_async()
             || clauses.has(&["for"]) && !signature.is_asm()
+            || clauses.has(&["requires trust"]) && !is_main(written.item)
         {
             Err(Error::NoPlace)
         } else {
@@ -268,11 +270,12 @@ impl<'a> Clauses<'a> {
         self.has(&["requires io", "always io", "ensures io"])
     }
 
+    /// A `requires trust` is in no list, since it is about the whole program: `new` refuses it but on `main`.
     pub fn allow_only(&self, kinds: &[&str]) -> Result<(), Error> {
         if self
             .all
             .iter()
-            .all(|(kind, _)| kinds.contains(&kind.as_str()))
+            .all(|(kind, _)| kinds.contains(&kind.as_str()) || kind.as_str() == "requires trust")
         {
             Ok(())
         } else {

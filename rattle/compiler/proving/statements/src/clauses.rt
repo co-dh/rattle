@@ -13,8 +13,12 @@ use antt::Term;
 use base::Name;
 use syntax::{Attribute, Clause, ItemKind, List, Origin, Parameter, PatternKind};
 
+/// What `main` takes on trust of the files that the program maps, which the verdict repeats.
+pub(crate) const TRUST: (&str, &str) = ("requires", "trust");
+
 /// The keywords and names that aren't plain clauses. A function has at most one clause of each.
-const SPECIAL: [(&str, &str); 5] = [
+const SPECIAL: [(&str, &str); 6] = [
+    TRUST,
     ("spec", "defaults"),
     ("spec", "rows"),
     ("requires", "io"),

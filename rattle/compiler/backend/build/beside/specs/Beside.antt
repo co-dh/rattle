@@ -19,20 +19,33 @@ from RattleBehavior.Budget use RuntimeConfig
 from RattleDenotation.Program use Program, no_foreign_code
 from RattleGuarantees.Crates use CrateCode
 from RattleLanguage.Limits use CompilationConfig
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Foreign use Foreign, IsTame
 from RattleTables.Table use IsIn
 from std.List use List
 from std.Path use ◌≡◌
 
-abbrev pub program_beside : Foreign → CompilationConfig → List CrateCode → Program
-program_beside foreign limits crates = with_foreign (program_of limits crates) foreign
+abbrev pub program_beside : Trust → Foreign → CompilationConfig → List CrateCode → Program
+program_beside trust foreign limits crates = with_foreign (program_of trust limits crates) foreign
 
 -- The same as `IsBuiltFrom`'s `is_compiled`.
-pub record IsCompiledBeside (foreign : Foreign) (limits : CompilationConfig)
+pub record IsCompiledTrusting (trust : Trust) (foreign : Foreign) (limits : CompilationConfig)
     (config : RuntimeConfig) (crates : List CrateCode) (main : ℕ) (bytes : List ℕ) : Type 1 where
   pub if_closed :
-      IsClosed (program_beside foreign limits crates)
-      → IsCompiledFrom config (program_beside foreign limits crates) main (file_of bytes)
+      IsClosed (program_beside trust foreign limits crates)
+      → IsCompiledFrom trust config
+          (program_beside trust foreign limits crates)
+          main
+          (file_of bytes)
+
+abbrev pub IsCompiledBeside :
+    Foreign
+    → CompilationConfig
+    → RuntimeConfig
+    → List CrateCode
+    → (main : ℕ) (bytes : List ℕ) → Type 1
+IsCompiledBeside foreign limits config crates main bytes =
+    (trust : Trust) → IsCompiledTrusting trust foreign limits config crates main bytes
 
 pub record BuildsBeside (more : List Definition) (limits : CompilationConfig)
     (config : RuntimeConfig) (crates : List CrateCode) (main : ℕ) (bytes : List ℕ) : Type 1 where

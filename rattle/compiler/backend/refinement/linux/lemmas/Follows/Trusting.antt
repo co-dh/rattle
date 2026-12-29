@@ -1,0 +1,236 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- At any moment each file that Linux reads still has a rest with which the program's trust holds.
+-- So the world can always go on.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.linux.specs.Executable use IsTrusted, MayReply, Process, Subscription, hear, outside
+from Rattle.linux.specs.Lemmas.Follows.Signals.Subscribed use hears_alone, hears_trust
+from Rattle.linux.specs.Observe use
+    LinuxEvent, Opening, Openings, numbers, open_files, opening_of, reads, with_opening, with_zeros
+from RattleBehavior.Behavior use HangingCalls
+from RattleLinux.SystemCalls use Trust
+from X86.Base.Bits use Byte, toNat
+from X86.Init use ◌#◌
+from X86.Isa use x86Isa
+from X86.Proofs.Basics use by_cases
+use X86.Std.BitVec
+from X86User.Linux.Interface use Request, Request-Reply, interface
+from X86User.Linux.State use State
+use X86User.Machine.Closed
+use X86User.Machine.Interface
+from X86User.Machine.Interface use U64
+from X86User.Machine.Kernel use Kernel
+from X86User.Machine.UserConfig use UserConfig
+use X86User.Machine.World
+from native.Bool use eqb
+from native.List use
+    drop, drop-nil, length, length-append, length-replicate, length-take_of_le, replicate,
+    replicate-append-replicate, take, take-append_of_le, take-replicate, take_of_length-le
+from native.Nat use min-eq_left
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, get_or, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Zeros after the end
+
+zeros_cut : (size more : ℕ) → size ≤ more → take size (replicate {A = ℕ} more 0) ≡ replicate size 0
+zeros_cut size more fits = take-replicate size more 0 ∙ ap (λ n. replicate n 0) (min-eq_left fits)
+
+zeros_after : (size more extra : ℕ) (bytes : List ℕ)
+    → size ≤ more
+    → take size (bytes ++ (replicate extra 0 ++ replicate more 0))
+      ≡ take size (bytes ++ replicate more 0)
+zeros_after size more extra [] fits =
+    ap (take size) (replicate-append-replicate extra more 0)
+    ∙ zeros_cut size (extra + more) (omega fits)
+    ∙ sym (zeros_cut size more fits)
+zeros_after zero _ _ (_ ∷ _) _ = refl
+zeros_after (suc size) more extra (n ∷ rest) fits =
+    ap (λ cut. n ∷ cut) (zeros_after size more extra rest (omega fits))
+
+-- Zeros past the end of a file don't show.
+pub with_more_zeros : (size extra : ℕ) (bytes : List ℕ)
+    → with_zeros size (bytes ++ replicate extra 0) ≡ with_zeros size bytes
+with_more_zeros size extra bytes =
+    ap (take size) (append_assoc bytes (replicate extra 0) (replicate size 0))
+    ∙ zeros_after size size extra bytes omega
+
+-- What comes after the first `size` bytes doesn't show either.
+pub with_enough : (size : ℕ) (bytes rest : List ℕ)
+    → size ≤ length bytes
+    → with_zeros size (bytes ++ rest) ≡ with_zeros size bytes
+with_enough size bytes rest fits =
+    take-append_of_le size (bytes ++ rest) (replicate size 0)
+      (omega (fits, length-append bytes rest))
+    ∙ take-append_of_le size bytes rest fits
+    ∙ sym (take-append_of_le size bytes (replicate size 0) fits)
+
+-- ## What is left of a file
+
+abbrev pub HasRest : Trust → Option Opening → Type 0
+HasRest _ none = Unit
+HasRest trust (some it) =
+    (rest : List Byte) × (trust.holds (with_zeros it.size (get_or it.read [] ++ numbers rest))
+      ≡ true)
+
+abbrev zeros : ℕ → List Byte
+zeros count = replicate count (0 # 8)
+
+-- Linux gets the next bytes, and zeros if there are too few.
+next_bytes : (size : ℕ) (rest : List Byte) → List Byte
+next_bytes size rest = take size (rest ++ zeros size)
+
+has_length : (size : ℕ) (rest : List Byte) → length (next_bytes size rest) ≡ size
+unfolding next_bytes
+has_length size rest =
+    length-take_of_le size (rest ++ zeros size)
+      (omega (length-append rest (zeros size), length-replicate size (0 # 8)))
+
+-- Together with what then is left they are the rest again, but for zeros after its end.
+rejoined : (size room : ℕ) (rest : List Byte)
+    → size ≤ room
+    → (extra : ℕ) × (take size (rest ++ zeros room) ++ drop size rest ≡ rest ++ zeros extra)
+unfolding replicate
+rejoined size room [] _ = (min size room,
+    ap (λ left. take size (zeros room) ++ left) (drop-nil size)
+      ∙ append-nil (take size (zeros room))
+      ∙ take-replicate size room (0 # 8))
+rejoined zero _ (byte ∷ rest) _ = (0, sym (append-nil (byte ∷ rest)))
+rejoined (suc size) room (byte ∷ rest) fits =
+    let (extra, same) = rejoined size room rest (omega fits) in (extra, ap (λ all. byte ∷ all) same)
+
+numbers_of_zeros : (count : ℕ) → numbers (zeros count) ≡ replicate count 0
+unfolding replicate X86.Std.BitVec.toNat X86.Std.BitVec.ofNat
+numbers_of_zeros zero = refl
+numbers_of_zeros (suc count) = ap (λ rest. 0 ∷ rest) (numbers_of_zeros count)
+
+numbers_joined :
+    (first second : List Byte) → numbers (first ++ second) ≡ numbers first ++ numbers second
+numbers_joined [] _ = refl
+numbers_joined (byte ∷ first) second = ap (λ rest. toNat byte ∷ rest) (numbers_joined first second)
+
+shows_the_same : (size count : ℕ) (read : List ℕ) (rest : List Byte)
+    → with_zeros size ((read ++ numbers (next_bytes count rest)) ++ numbers (drop count rest))
+      ≡ with_zeros size (read ++ numbers rest)
+unfolding next_bytes
+shows_the_same size count read rest =
+    let more = take count (rest ++ zeros count) in
+    let (extra, same) = rejoined count count rest omega in
+    ap (with_zeros size) (
+      append_assoc read (numbers more) (numbers (drop count rest))
+      ∙ ap (λ list. read ++ list)
+          (sym (numbers_joined more (drop count rest))
+            ∙ ap numbers same
+            ∙ numbers_joined rest (zeros extra)
+            ∙ ap (λ list. numbers rest ++ list) (numbers_of_zeros extra))
+      ∙ sym (append_assoc read (numbers rest) (replicate extra 0)))
+    ∙ with_more_zeros size extra (read ++ numbers rest)
+
+isnt_empty : (size : ℕ) (rest : List Byte) → next_bytes size rest ≡ [] → size ≡ 0
+isnt_empty size rest never = sym (has_length size rest) ∙ ap length never
+
+pub may_read : (trust : Trust) (asked : Option Opening) (file offset : U64) (size : ℕ)
+    → HasRest trust asked
+    → (bytes : List Byte) × (length bytes ≡ size)
+      × MayReply trust asked (Request.readMapping file offset size) bytes
+may_read _ none _ _ size _ =
+    (next_bytes size [], has_length size [], (λ is_over. omega (isnt_empty size [] is_over), tt))
+may_read _ (some it) _ _ size (rest, holds) = (next_bytes size rest, has_length size rest,
+    (λ is_over. omega (isnt_empty size rest is_over), (drop size rest,
+    λ (is_over, wants). absurd (omega (isnt_empty size rest is_over, wants)),
+    rw (shows_the_same it.size size (get_or it.read []) rest) holds)))
+
+-- ## Every step leaves such a rest
+
+abbrev pub HaveRests : Subscription → Type 0
+HaveRests it = (thread : ℕ) → HasRest it.trust (it.opened thread)
+
+pub opens_with_rest :
+    (trust : Trust) (size file : U64) → HasRest trust (some (opening_of size file))
+opens_with_rest trust size _ = ([],
+    ap trust.holds (
+        take_of_length-le (replicate {A = ℕ} (toNat size) 0)
+          (omega (length-replicate {A = ℕ} (toNat size) 0)))
+      ∙ trust.takes_zeros (toNat size))
+
+still_has_rest :
+    (trust : Trust) (asked : Option Opening) → HasRest trust asked → HasRest trust (reads asked [])
+still_has_rest _ none _ = tt
+still_has_rest trust (some it) (rest, holds) = (rest, rw (append-nil (get_or it.read [])) holds)
+
+has_rest : (trust : Trust) (asked : Option Opening) (is_over : Type 0)
+    → IsTrusted trust asked is_over
+    → HasRest trust asked
+has_rest _ none _ _ = tt
+has_rest _ (some _) _ it = (it.0, it.2)
+
+mod _ (trust : Trust) (opened : Openings)
+    (each : (thread : ℕ) → HasRest trust (opened thread)) where
+  with_one : (own : ℕ) (it : Option Opening)
+      → HasRest trust it
+      → (thread : ℕ) → HasRest trust (with_opening opened own it thread)
+  with_one own it one thread =
+      by_cases (eqb thread own) (λ on. rw on one) λ off. rw off (each thread)
+
+  abbrev LeavesRest : LinuxEvent → Type 0
+  LeavesRest (Interface.reply own (Request.readMapping _ _ _) bytes) =
+      HasRest trust (reads (opened own) bytes)
+  LeavesRest _ = Unit
+
+  reply_leaves_rest : (own : ℕ) (asked : Request) (found : Request-Reply asked)
+      → MayReply trust (opened own) asked found
+      → LeavesRest (Interface.reply own asked found)
+  reply_leaves_rest own (Request.readMapping _ _ _) bytes may =
+      has_rest trust (reads (opened own) bytes) _ may.1
+  reply_leaves_rest _ _ _ _ = tt
+
+  still_have_rests : (event : LinuxEvent)
+      → LeavesRest event
+      → (thread : ℕ) → HasRest trust (open_files opened event thread)
+  still_have_rests (Interface.request own (Request.openMapping size _ _ file _)) _ =
+      with_one own _ (opens_with_rest trust size file)
+  still_have_rests (Interface.request own (Request.readMapping _ _ _)) _ =
+      with_one own _ (still_has_rest trust (opened own) (each own))
+  still_have_rests (Interface.reply own (Request.readMapping _ _ _) bytes) given =
+      with_one own _ given
+  still_have_rests _ _ = each
+
+hears_with_rests : (it : Subscription) (event : LinuxEvent) (each : HaveRests it)
+    → LeavesRest it.trust it.opened each event
+    → HaveRests (hear it event)
+hears_with_rests it event each leaves thread =
+    subst (λ trust. HasRest trust ((hear it event).opened thread)) (sym (hears_trust it event))
+      (still_have_rests it.trust it.opened each event leaves thread)
+
+pub world_leaves_rests :
+    (may_hang : HangingCalls) {label : Option ℕ × Option LinuxEvent} {before after : Subscription}
+    → World.Step (outside may_hang) before label after
+    → HaveRests before
+    → HaveRests after
+world_leaves_rests _ {before} (World.Step.request {i} {q}) each =
+    hears_with_rests before (Interface.request i q) each tt
+world_leaves_rests _ {before} (World.Step.notice {i} {x}) each =
+    hears_with_rests before (Interface.notice i x) each tt
+world_leaves_rests _ {before} (World.Step.reply {i} {q} {a} it) each = subst HaveRests (sym it.1) (
+    hears_with_rests before (Interface.reply i q a) each
+      (reply_leaves_rest before.trust before.opened each i q a it.0))
+world_leaves_rests _ {before} (World.Step.sample {i} {x} {v} it) each =
+    subst HaveRests (sym it) (hears_with_rests before (Interface.sample i x v) each tt)
+world_leaves_rests _ {before} (World.Step.act {a} it) each =
+    subst HaveRests (hears_alone before a ∙ sym it.1)
+      (hears_with_rests before (Interface.act a) each tt)
+world_leaves_rests _ (World.Step.internal it) each = subst HaveRests (sym it.1) each
+
+pub step_leaves_rests :
+    {config : UserConfig} {linux : Kernel interface State} (may_hang : HangingCalls)
+    {before after : Process} {label : Closed.Label}
+    → Closed.Step x86Isa config linux (outside may_hang) before label after
+    → HaveRests before.world
+    → HaveRests after.world
+step_leaves_rests _ (Closed.Step.ofMachine _) each = each
+step_leaves_rests may_hang (Closed.Step.ofWorld _ outer) each =
+    world_leaves_rests may_hang outer each
+step_leaves_rests may_hang (Closed.Step.sync _ outer) each = world_leaves_rests may_hang outer each

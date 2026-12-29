@@ -14,6 +14,7 @@ from RattleBehavior.Behavior use Status, crashed, exited, panicked, running
 from RattleBehaviorTests.OneCall use HarmlessCall, never_hangs
 from RattleGuarantees.Guarantee use Claim
 from RattleLanguage.Options use any
+from RattleLinux.SystemCalls use trusts_nothing
 from X86.Base.Bits use ofNat
 use X86.Base.Lts
 from X86.Isa use x86Isa
@@ -189,7 +190,7 @@ Crashes signal first = ending_of (later (in_world first) 200) ≡ as_crash signa
 
 pub rejects : (call : HarmlessCall) (file : File) (signal : ℕ)
     → WhenLoaded (loaded file) (Crashes signal)
-    → ¬ (IsExecutableOf (compiled call) file)
+    → ¬ (IsExecutableOf trusts_nothing (compiled call) file)
 rejects call file signal crashes claim =
     let (first, found, ends) = when_loaded (loaded file) (Crashes signal) crashes in
     has_not_crashed (runs_as call file first found claim) _
@@ -199,12 +200,13 @@ does_fault : WhenLoaded (loaded faults) (Crashes SIGSEGV)
 unfolding x86_user-specs-Proofs-Unfold-all proceed
 does_fault = refl
 
-faulting_is_wrong : (call : HarmlessCall) → ¬ (IsExecutableOf (compiled call) faults)
+faulting_is_wrong : (call : HarmlessCall) → ¬ (IsExecutableOf trusts_nothing (compiled call) faults)
 faulting_is_wrong call = rejects call faults SIGSEGV does_fault
 
 does_kill_itself : WhenLoaded (loaded kills_itself) (Crashes SIGKILL)
 unfolding x86_user-specs-Proofs-Unfold-all proceed
 does_kill_itself = refl
 
-killing_itself_is_wrong : (call : HarmlessCall) → ¬ (IsExecutableOf (compiled call) kills_itself)
+killing_itself_is_wrong :
+    (call : HarmlessCall) → ¬ (IsExecutableOf trusts_nothing (compiled call) kills_itself)
 killing_itself_is_wrong call = rejects call kills_itself SIGKILL does_kill_itself

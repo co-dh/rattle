@@ -17,7 +17,7 @@ from RattleGuarantees.Verified use IsVerified
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use StaticId
 from RattleLanguage.Target use x86_64
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use linux_calls, trusts_nothing
 from RattleLinuxInputs.Inputs use Inputs, linux_loader
 from RattleMini.Linker use jobs, piece_count
 from RattleMini.Linker.Directory use Hints, places
@@ -87,7 +87,10 @@ mod _ (source : Source) (ids : List StaticId) (hints : Hints) where
   pub pieces_are_compiled : (pieces : List (List ℕ))
       → source.declarations.target ≡ x86_64
       → AreComputed pieces
-      → IsCompiledFrom usual_config (program_of source ids) source.main (file_of (file_from pieces))
+      → IsCompiledFrom trusts_nothing usual_config
+          (program_of source ids)
+          source.main
+          (file_of (file_from pieces))
   pieces_are_compiled pieces is_for_x86 computed =
       let complete = (first_piece _ (computed.each 0 (omega only (computed.count, has_first)))).0 in
       let linked = pieces_are_linked hints _ _ pieces (are_linked pieces computed) in
@@ -95,7 +98,7 @@ mod _ (source : Source) (ids : List StaticId) (hints : Hints) where
         is_for_linux = (is_for_x86, refl);
         has_signature = main_fits source ids (places hints) complete;
         is_executable =
-            with_no_instances _ (file_of (file_from pieces))
+            with_no_instances trusts_nothing _ (file_of (file_from pieces))
               (is_executable source ids hints complete is_for_x86 (file_from pieces) linked);
       }
 
@@ -106,11 +109,13 @@ mod _ (source : Source) (ids : List StaticId) (hints : Hints) where
       → program_of source ids ≡ link x86_64 limits linux_calls crates
       → IsVerified x86_64 limits linux_calls linux_loader crates source.main claim
       → AreComputed pieces
-      → MeetsClaim usual_config
+      → MeetsClaim trusts_nothing usual_config
           (link x86_64 limits linux_calls crates)
           source.main claim
           (file_of (file_from pieces))
   pieces_meet_claim limits crates claim pieces same verified computed =
       executable_meets_claim verified (file_of (file_from pieces)) (
-        subst (λ it. IsCompiledFrom usual_config it source.main (file_of (file_from pieces))) same
-          (pieces_are_compiled pieces (λ i. (same i).declarations.target) computed))
+        subst
+          (λ it.
+            IsCompiledFrom trusts_nothing usual_config it source.main (file_of (file_from pieces)))
+          same (pieces_are_compiled pieces (λ i. (same i).declarations.target) computed))

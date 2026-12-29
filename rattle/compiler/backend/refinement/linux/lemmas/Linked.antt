@@ -19,7 +19,7 @@ from RattleBehavior.Locals use LocalsNeed
 from RattleDenotation.Platform use Event, Exchange, SystemCall
 from RattleInstances.Behavior use IsSafe, Source
 from RattleLinux.Proofs use by_list, rows
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use Trust, linux_calls_trusting
 from RattleThreads.Proofs.Theorem use threads_are_correct
 from RattleThreads.Start use IsStart, Layouts
 from RattleThreads.Theorem use IsLinked
@@ -34,10 +34,11 @@ from std.List use List
 from std.Option use some
 from std.Path use refl, ◌≡◌
 
-pub rows_ignore_trace : (name : String) (row : SystemCall) (a b : List Event) (it : Exchange)
-    → linux_calls name ≡ some row
+pub rows_ignore_trace :
+    (trust : Trust) (name : String) (row : SystemCall) (a b : List Event) (it : Exchange)
+    → linux_calls_trusting trust name ≡ some row
     → row.allows a it ≡ row.allows b it
-rows_ignore_trace name row a b it found = each (which_row name row found)
+rows_ignore_trace trust name row a b it found = each (which_row name row trust found)
   where
     each : {own : String} {call : SystemCall}
         → IsListed rows own call
@@ -45,21 +46,21 @@ rows_ignore_trace name row a b it found = each (which_row name row found)
     each (is_indirect (by_list _)) = refl
     each _ = refl
 
-pub record IsLinkedAt (source : Source) (chip : Host) (loaded : ProcessImage) (boot : Boot)
-    (launch : Launch) : Type 1 where
+pub record IsLinkedAt (trust : Trust) (source : Source) (chip : Host) (loaded : ProcessImage)
+    (boot : Boot) (launch : Launch) : Type 1 where
   pub abi : Abi
   pub loading : Loading
   pub ram : ℕ → ℕ
   pub is_loaded : IsLoadedAs loading ram loaded boot launch
-  pub layouts : Layouts (linux_host chip abi loading) source
+  pub layouts : Layouts (linux_host trust chip abi loading) source
   pub is_linked : (place : layouts.Place) → IsLinked (layouts.build place)
   pub starts :
       IsStart
-        (linux_host chip abi loading)
+        (linux_host trust chip abi loading)
         layouts
         (first_process (x86 chip abi) (registers_of loaded.regs) ram (first_mapped loading loaded))
 
-pub linked_is_executable : (source : Source) (file : File)
+pub linked_is_executable : (trust : Trust) (source : Source) (file : File)
     → ((launch : Launch) → Launch-valid launch ≡ true → loadable file launch ≡ true)
     → HasNoWritableCode file
     → (locals_size : ℕ) → LocalsNeed source.program.declarations locals_size
@@ -68,15 +69,15 @@ pub linked_is_executable : (source : Source) (file : File)
         → IsSafe (launched launch locals_size source)
         → ProcessImage-Valid loaded (Linux.boot host) file launch
         → WellFormed (ProcessImage-machine loaded (Linux.boot host) launch)
-        → IsLinkedAt
+        → IsLinkedAt trust
             (launched launch locals_size source)
             (chip_of is_host)
             loaded
             (Linux.boot host)
             launch)
-    → IsExecutableOf source file
-linked_is_executable source file can_load is_read_only size needed linked =
-    is_executable source file can_load is_read_only size needed
+    → IsExecutableOf trust source file
+linked_is_executable trust source file can_load is_read_only size needed linked =
+    is_executable trust source file can_load is_read_only size needed
       λ host loaded launch is_host safe valid formed.
         let it = linked host loaded launch is_host safe valid formed in
         (it.abi,

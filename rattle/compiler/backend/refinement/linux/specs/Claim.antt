@@ -22,7 +22,7 @@ from RattleGuarantees.Calls use calls_of, count
 from RattleGuarantees.Guarantee use Assumptions, Claim, main_call
 from RattleGuarantees.Limit use RequestsOnly
 from RattleLanguage.Syntax use FunctionId, user_abort
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use Trust, linux_calls
 from RattleLinuxDescriptors.Table use IsRunFrom
 from RattleLinuxInputs.Inputs use Inputs
 from X86.Isa use x86Isa
@@ -99,15 +99,15 @@ pub record RunsWell {κ μ} (source : Source) (claim : Claim {κ, μ}) (host : U
 abbrev pub source_of : RuntimeConfig → Program → (main : FunctionId) → Source
 source_of config program main = record { program = program; main = main_call main; config = config }
 
-pub record MeetsClaim {κ μ} (defaults : RuntimeConfig) (program : Program) (main : FunctionId)
-    (claim : Inputs → Claim {κ, μ}) (file : File) : Type (κ ⊔ μ) where
+pub record MeetsClaim {κ μ} (trust : Trust) (defaults : RuntimeConfig) (program : Program)
+    (main : FunctionId) (claim : Inputs → Claim {κ, μ}) (file : File) : Type (κ ⊔ μ) where
   pub loads : (launch : Launch) → Launch-valid launch ≡ true → loadable file launch ≡ true
   pub no_writable_code : HasNoWritableCode file
   pub locals_size : ℕ
   pub locals_need_it : LocalsNeed program.declarations locals_size
   pub runs : (host : Host) (launch : Launch) (may_hang : HangingCalls) (start : Process)
       → IsHost (launched launch locals_size (source_of defaults program main)) host launch
-      → IsStart host may_hang file launch start
+      → IsStart trust host may_hang file launch start
       → (allocator : Allocator)
       → RunsWell
           (launched launch locals_size (source_of defaults program main))

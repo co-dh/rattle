@@ -49,7 +49,7 @@ from RattleLanguage.Proofs.Options use only_if_found
 from RattleLinux.Proofs use
     Indirect, by_attribute, by_header, by_list, call_table, indirect_call, indirect_row,
     message_flags, message_row
-from RattleLinux.SystemCalls use call_name, linux_calls
+from RattleLinux.SystemCalls use Trust, call_name, linux_calls_trusting
 from RattleLists.Cases use both_true, both_true as and_right, by_test
 from RattleMemory.Memory use ThreadId
 from RattleThreads.Buffers use no_patch, seen_by
@@ -245,13 +245,13 @@ mod _ (word : ℕ → U64) where
               → call_name (Sysno.number call.call) arguments ≡ some call.extras.name)
           × ((takes_list call.extras.name ≡ true)
               × ((args : List Arg) → sizes_stack call.call args ≡ false))
-          × (linux_calls call.extras.name ≡ some call.meaning)
+          × ((trust : Trust) → linux_calls_trusting trust call.extras.name ≡ some call.meaning)
           × (List.contains call.raises Raise.sent ≡ false)
           × (accepts (list_row list_word call fills) call.call (passed_on fills is_null)
               ≡ (Param-accepts (word 2) (flags_param fills is_null) && true))
     unfolding x86_user-specs-Proofs-Unfold-all call_table
-    by_computing true _ = (refl, refl, λ _. refl, (refl, λ _. refl), refl, refl, refl)
-    by_computing false _ = (refl, refl, λ _. refl, (refl, λ _. refl), refl, refl, refl)
+    by_computing true _ = (refl, refl, λ _. refl, (refl, λ _. refl), λ _. refl, refl, refl)
+    by_computing false _ = (refl, refl, λ _. refl, (refl, λ _. refl), λ _. refl, refl, refl)
 
     has_flags : (fills is_null : Bool)
         → message_flags fills (number_at 2 % 2 ^ 32) ≡ true

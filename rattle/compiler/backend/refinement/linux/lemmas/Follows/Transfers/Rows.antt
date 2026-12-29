@@ -44,8 +44,8 @@ from RattleLinux.Calls use command_index
 from RattleLinux.Proofs use
     Row, call_of, call_table, kinds_of, mq_open, open_, openat, room_in, rows, sendto
 from RattleLinux.SystemCalls use
-    call_name, command_of, has_command, is_joined, kinds_named, linux_calls, may_start, padded,
-    passes_test, same_name, starts_with
+    call_name, command_of, has_command, is_joined, kinds_named, linux_calls_trusting, may_start,
+    padded, passes_test, same_name, starts_with
 from RattleLinux.Translation use is_unbounded, keeps_apart, limit_of
 from RattleLinuxDescriptors.Table use argument
 from RattleLists.Cases use both_true, both_true as and_right, by_test
@@ -353,7 +353,9 @@ mod _ (word : ℕ → U64) where
             ∙ has_name;
         is_traced = (λ i. (is_plain i).1, λ i. (is_plain i).2);
         is_listed = (call_of row,
-            for_rows member (λ it. linux_calls it.name) (λ it. some (call_of it)) refl);
+            λ trust.
+              for_rows member (λ it. linux_calls_trusting trust it.name) (λ it. some (call_of it))
+                refl);
         has_kinds =
             for_operands (λ it _. tests_by (kinds_of it)) (λ _ own. tests_by (map kind_in own))
               refl;

@@ -20,6 +20,7 @@ from RattleDenotation.Program use Program, no_foreign_code
 from RattleGuarantees.Guarantee use main_call
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Syntax use Function, Ty, u8
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Foreign use Foreign, IsTame, no_code_is_tame
 from RattleMirOptimizer.Inlined use Functions, with_functions
 from RattleMirOptimizer.Proofs.BlockIds.Linux use linux_ignores_ids
@@ -52,26 +53,27 @@ keeps_compiled :
     → AreFolded old new
     → IsCompiledBeside foreign limits config (map code_of new) main bytes
     → IsCompiledBeside foreign limits config (map code_of old) main bytes
-keeps_compiled foreign limits config old new main bytes is_tame it built = record {
+keeps_compiled foreign limits config old new main bytes is_tame it built trust = record {
   if_closed = λ closed.
-      let source = program_beside foreign limits (map code_of old) in
-      let functions = (program_of limits (map code_of new)).functions in
-      let same = same_rest foreign limits old new it in
-      let folds = is_folded foreign limits old new it is_tame in
+      let source = program_beside trust foreign limits (map code_of old) in
+      let functions = (program_of trust limits (map code_of new)).functions in
+      let same = same_rest trust foreign limits old new it in
+      let folds = is_folded trust foreign limits old new it is_tame in
       let given =
-        subst (λ (p : Program). IsCompiledFrom config p main (file_of bytes)) same
-          (built.if_closed (subst IsClosed (sym same) (stays_closed folds closed))) in
+        subst (λ (p : Program). IsCompiledFrom trust config p main (file_of bytes)) same
+          ((built trust).if_closed (subst IsClosed (sym same) (stays_closed folds closed))) in
       record {
         is_for_linux = (refl, refl);
         has_signature = had_signature folds main given.has_signature;
         is_executable =
-            is_executable_too source (with_functions source functions) main config (file_of bytes)
+            is_executable_too trust source (with_functions source functions) main config
+              (file_of bytes)
               (λ sizes.
                 folding_composes sizes source functions (main_call main) folds (λ _. refl)
-                  linux_ignores_ids)
+                  (linux_ignores_ids trust))
               (λ sizes.
                 folding_needs_no_more sizes source functions (main_call main) folds (λ _. refl)
-                  linux_ignores_ids)
+                  (linux_ignores_ids trust))
               (λ _ needed. needed) given.is_executable;
       };
 }
@@ -91,4 +93,4 @@ pub keeps_alone :
     → IsBuiltFrom limits config (map code_of old) main bytes
 keeps_alone limits config old new main bytes it built = is_built_alone (
     keeps_compiled no_foreign_code limits config old new main bytes no_code_is_tame it
-      (record { if_closed = built.is_compiled }))
+      λ trust. record { if_closed = built.is_compiled trust })

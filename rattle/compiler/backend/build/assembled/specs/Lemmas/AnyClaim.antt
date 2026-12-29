@@ -18,7 +18,7 @@ from RattleGuarantees.Crates use CrateCode
 from RattleGuarantees.Guarantee use Claim
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Target use x86_64
-from RattleLinux.SystemCalls use linux_calls
+from RattleLinux.SystemCalls use Trust, linux_calls_trusting
 from RattleLinuxInputs.Inputs use Inputs, linux_loader
 from RattleRoutines.Tree use Routine
 from RattleRoutines.Verified use IsVerifiedWith, only_functions, with_routines
@@ -28,16 +28,19 @@ pub meets_any_claim {κ μ} :
     {A : Type 0} {all : List (Named A)} {bytes_of : A → List ℕ} {config : RuntimeConfig}
     {limits : CompilationConfig} {crates : List CrateCode} {main : ℕ} {bytes : List ℕ}
     → IsBuiltWithRoutines all bytes_of limits config crates main bytes
-    → (routines : List (ℕ × Routine)) (claim : Inputs → Claim {κ, μ})
+    → (trust : Trust) (routines : List (ℕ × Routine)) (claim : Inputs → Claim {κ, μ})
     → IsAssembled all bytes_of config.uses_avx512 routines
-    → IsVerifiedWith routines x86_64 limits linux_calls linux_loader crates main claim
-    → MeetsClaim config
-        (with_routines routines (program_of limits crates))
+    → IsVerifiedWith routines x86_64 limits
+        (linux_calls_trusting trust)
+        linux_loader crates main claim
+    → MeetsClaim trust config
+        (with_routines routines (program_of trust limits crates))
         main claim
         (file_of bytes)
-meets_any_claim {limits} {crates} {bytes} built routines _ are_assembled verified =
+meets_any_claim {limits} {crates} {bytes} built trust routines _ are_assembled verified =
     correct_meets_claim verified.correct (file_of bytes) (
-      built.is_compiled routines are_assembled (
-        still_closed routines limits linux_calls verified.stand_ins crates verified.are_only_called
-          (correct_is_closed limits linux_calls (only_functions verified.stand_ins ∷ crates)
-            verified.typed verified.loads)))
+      built.is_compiled trust routines are_assembled (
+        still_closed routines limits (linux_calls_trusting trust) verified.stand_ins crates
+          verified.are_only_called
+          (correct_is_closed limits (linux_calls_trusting trust)
+            (only_functions verified.stand_ins ∷ crates) verified.typed verified.loads)))

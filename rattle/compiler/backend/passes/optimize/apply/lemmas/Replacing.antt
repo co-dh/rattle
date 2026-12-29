@@ -21,6 +21,7 @@ from RattleDenotation.Program use Program
 from RattleGuarantees.Crates use CrateCode, with_id
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Options use without
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Inlined use Functions, with_functions
 from RattleOwnership.References use RefValue as Bor
 from native.Bool use eqb
@@ -59,8 +60,8 @@ is_kept goes (first ∷ rest) id stays = elim (test_of (eqb first.id id)) [
   ]
 ]
 
-abbrev linked : CompilationConfig → CrateCode → Program
-linked limits code = record (program_in limits []) {
+abbrev linked : Trust → CompilationConfig → CrateCode → Program
+linked trust limits code = record (program_in trust limits []) {
   declarations.types = with_id code.types;
   declarations.impls = with_id code.impls;
   declarations.thread_locals = with_id code.thread_locals;
@@ -68,12 +69,13 @@ linked limits code = record (program_in limits []) {
   statics = code.statics;
 }
 
-same_rest : (limits : CompilationConfig) (old new : List Crate)
+same_rest : (trust : Trust) (limits : CompilationConfig) (old new : List Crate)
     → declarations_of new ≡ declarations_of old
-    → program_in limits new ≡ with_functions (program_in limits old) (by_id (functions_of new))
-same_rest limits old new same =
-    ap (linked limits) (all_code_of new ∙ ap (code_for (functions_of new)) same)
-    ∙ ap (λ code. with_functions (linked limits code) (by_id (functions_of new)))
+    → program_in trust limits new
+      ≡ with_functions (program_in trust limits old) (by_id (functions_of new))
+same_rest trust limits old new same =
+    ap (linked trust limits) (all_code_of new ∙ ap (code_for (functions_of new)) same)
+    ∙ ap (λ code. with_functions (linked trust limits code) (by_id (functions_of new)))
         (sym (all_code_of old))
 
 mod _ (changed : Map ℕ (Bor Function)) where
@@ -97,22 +99,24 @@ mod _ (changed : Map ℕ (Bor Function)) where
       ap (first.changed ++◌) (new_functions rest source)
       ∙ sym (regroup first.changed (all_changed rest) _)
 
-  pub is_replaced : (limits : CompilationConfig) (rewrites : List Rewrite) (source : List Crate)
+  pub is_replaced :
+      (trust : Trust) (limits : CompilationConfig) (rewrites : List Rewrite) (source : List Crate)
       → Lists changed (all_changed rewrites)
-      → program_in limits (new_crates rewrites source)
+      → program_in trust limits (new_crates rewrites source)
         ≡ with_functions
-            (program_in limits source)
-            (replaced (all_changed rewrites) (program_in limits source).functions)
-  is_replaced limits rewrites source lists =
-      same_rest limits source (new_crates rewrites source) (new_declarations rewrites source) ∙ λ i.
-      with_functions (program_in limits source) λ id. each id i
+            (program_in trust limits source)
+            (replaced (all_changed rewrites) (program_in trust limits source).functions)
+  is_replaced trust limits rewrites source lists =
+      same_rest trust limits source (new_crates rewrites source) (new_declarations rewrites source)
+      ∙ λ i. with_functions (program_in trust limits source) λ id. each id i
     where
       each : (id : ℕ)
           → by_id (functions_of (new_crates rewrites source)) id
-            ≡ replaced (all_changed rewrites) (program_in limits source).functions id
+            ≡ replaced (all_changed rewrites) (program_in trust limits source).functions id
       each id =
           ap (λ items. by_id items id) (new_functions rewrites source)
-          ∙ come_first (all_changed rewrites) _ (program_in limits source).functions id λ lacks.
-            is_kept (is_listed changed) (functions_of source) id
-              (λ it same. same_ids lists it.id ∙ ap (has_id (all_changed rewrites)) same ∙ lacks)
-            ∙ sym λ i. functions_in limits source i id
+          ∙ come_first (all_changed rewrites) _ (program_in trust limits source).functions id
+              λ lacks.
+                is_kept (is_listed changed) (functions_of source) id (λ it same.
+                  same_ids lists it.id ∙ ap (has_id (all_changed rewrites)) same ∙ lacks)
+                ∙ sym λ i. functions_in limits source i id

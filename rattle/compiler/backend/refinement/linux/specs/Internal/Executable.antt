@@ -19,6 +19,7 @@ from RattleDenotation.Operations use Builtin, system_call
 from RattleInstances.Behavior use Allows, Explains, IsSafe, MayReach, Source, StartsIn
 use RattleInstances.Fairness as Mir
 from RattleLanguage.Value use Value
+from RattleLinux.SystemCalls use Trust
 from RattleLinuxDescriptors.Table use IsRunFrom
 from X86.Chip.Claim use Evidence
 from X86.Config.Feature use avx, avx2, bmi1, bmi2, fma, lzcnt, popcnt, sse3, sse41, sse42, ssse3
@@ -93,7 +94,7 @@ pub record RunsAs (source : Source) (host : UserConfig) (may_hang : HangingCalls
       → IsNeverKilled run.state
       → Allows source may_hang λ time. snapshot (run.state time)
 
-pub record IsExecutableOf (source : Source) (file : File) : Type 0 where
+pub record IsExecutableOf (trust : Trust) (source : Source) (file : File) : Type 0 where
   pub loads : (launch : Launch) → Launch-valid launch ≡ true → loadable file launch ≡ true
   pub no_writable_code : HasNoWritableCode file
   pub locals_size : ℕ
@@ -101,7 +102,7 @@ pub record IsExecutableOf (source : Source) (file : File) : Type 0 where
   pub runs : (host : Host) (launch : Launch) (may_hang : HangingCalls) (start : Process)
       → IsSafe (launched launch locals_size source)
       → IsHost (launched launch locals_size source) host launch
-      → IsStart host may_hang file launch start
+      → IsStart trust host may_hang file launch start
       → (allocator : Allocator)
       → RunsAs
           (launched launch locals_size source)

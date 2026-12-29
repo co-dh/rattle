@@ -10,6 +10,7 @@ from RattleGuarantees.Crates use CrateCode
 from RattleGuarantees.Guarantee use main_call
 from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use Function, type_overflow
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMachine.Machine use MayEnd, State, aborted, faulted, halted
 from RattlePruning.Crates use KeepsReached
 from RattlePruning.Proofs.Checking use covers, is_listed
@@ -56,7 +57,7 @@ lacks : (id : ℕ)
     → is_some ((linked whole).functions id) ≡ true
     → IsRefused (without_function id)
 lacks id listed gone there pruned =
-    let same = ap is_some (pruned.keeps id (is_reached id listed)).function in
+    let same = ap is_some (pruned.keeps id (is_reached trusts_nothing id listed)).function in
     grind_qf only (same, gone, there)
 
 -- By a known witness, a `dyn`, a static, a function pointer and a direct call of generic code.
@@ -89,14 +90,16 @@ no_theorem_without_each =
     wrong 1 a ⹁ wrong 2 b ⹁ wrong 3 c ⹁ wrong 4 d ⹁ wrong 5 e ⹁ tt
 
 pub needs_impl : IsRefused without_impls
-needs_impl pruned = false≢true (ap is_some (pruned.keeps 10 (is_reached 10 refl)).impl)
+needs_impl pruned =
+    false≢true (ap is_some (pruned.keeps 10 (is_reached trusts_nothing 10 refl)).impl)
 
 pub no_theorem_without_impl : ¬ (MayReplace (usual without_impls) (usual whole))
 no_theorem_without_impl it =
     is_unsafe without_impls (may_end without_impls faulted refl) (it whole_is_safe).0
 
 pub needs_type : IsRefused without_types
-needs_type pruned = false≢true (ap is_some (pruned.keeps 20 (is_reached 20 refl)).type)
+needs_type pruned =
+    false≢true (ap is_some (pruned.keeps 20 (is_reached trusts_nothing 20 refl)).type)
 
 pub aborts_without_type : MayEnd (linked without_types) (main_call 0) (aborted type_overflow) []
 aborts_without_type = may_end without_types (aborted type_overflow) refl

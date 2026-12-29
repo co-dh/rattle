@@ -7,7 +7,9 @@ ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
 
 use super::layer::{Layer, layers_of};
 use super::staged::{self, Host, program_path};
-use super::{add_interfaces, add_typing, find_too_deep, main_of, mir_of, owners, quoting};
+use super::{
+    add_interfaces, add_typing, calls, find_too_deep, main_of, mir_of, owners, quoting, trust_among,
+};
 use crate::code::{antt_name, define_function};
 use crate::instances::{Added, find_added};
 use crate::layers::stack;
@@ -37,6 +39,7 @@ pub struct ConditionalVerdict {
     crates: Vec<Unit>,
     main: ItemId,
     limits: CompilationConfig,
+    trust: Option<Name>,
     imports: Vec<Import>,
     axioms: Vec<String>,
 }
@@ -71,6 +74,12 @@ impl ConditionalVerdict {
     #[total]
     pub fn imports(&self) -> &[Import] {
         self.imports.as_slice()
+    }
+
+    /// As `Verdict::trust`.
+    #[total]
+    pub fn trust(&self) -> Option<&Name> {
+        self.trust.as_ref()
     }
 
     /// Those of the logic that the proofs may use.
@@ -141,8 +150,9 @@ impl Prover {
         let stacked: Vec<&Theorem> = stacked.iter().map(|it| it.1).collect();
         let layers = layers_of(&stacked);
         quoting::add_all(&mut project, &layers);
+        let trust = trust_among(&theorems, main_crate);
         let program = program_theorem(
-            &theorems, added, &stacked, &layers, &imports, main_crate, limits,
+            &theorems, added, &stacked, &layers, &imports, main_crate, limits, trust.is_some(),
         );
         project.add_module(program_path(), program);
 
@@ -158,6 +168,7 @@ impl Prover {
             crates,
             main: main_of(main_crate),
             limits,
+            trust,
             imports,
             axioms,
         })
@@ -293,25 +304,27 @@ fn program_theorem(
     imports: &[Import],
     main_crate: &str,
     limits: CompilationConfig,
+    trusts: bool,
 ) -> Module {
     let mut program = Module::new();
     program.take_level();
-
-    define_axioms(&mut program, theorems, &added, stacked, imports, limits);
 
     let host = Host {
         limits,
         has_routines: false,
         has_imports: true,
+        trusts,
+        main_crate,
     };
+    define_axioms(&mut program, theorems, &added, stacked, imports, &host);
     staged::define_crates(&mut program, theorems, added);
     let proof = staged::is_verified(&mut program, stacked, main_crate, &host);
-    let about = Term::lambda("code", statement(Term::Innermost(2), main_crate, limits));
+    let about = Term::lambda("code", statement(Term::Innermost(2), &host));
     let proof = Term::lambda("foreign", Term::lambda("axioms", proof));
     let carried = quoting::carry(&mut program, layers, about, proof);
     all_for_the_build(&mut program);
 
-    let stated = statement(quoting::code(layers), main_crate, limits);
+    let stated = statement(quoting::code(layers), &host);
     program.define_opaque(
         "theorem",
         for_the_build(stated),
@@ -329,9 +342,8 @@ fn define_axioms(
     added: &[Added],
     stacked: &[&Theorem],
     imports: &[Import],
-    limits: CompilationConfig,
+    host: &Host<'_>,
 ) {
-    let host = || cite("RattleLinuxHost", "Host", "linux_host").apply(staged::quote_limits(limits));
     let (mut contracts, mut fields, mut each) = (
         Vec::new(),
         Fields::Empty,
@@ -344,7 +356,7 @@ fn define_axioms(
             || { Term::global(&foreign_library(krate), &name) },
         );
         let keeps = verified("Keeps")
-            .apply(host())
+            .apply(host.itself())
             .apply(own("contents"))
             .apply(Term::Innermost(0))
             .apply(contract());
@@ -373,7 +385,7 @@ fn define_axioms(
     );
     let are_enough = linking("AreEnough")
         .apply(own("Axioms"))
-        .apply(host())
+        .apply(host.itself())
         .apply(own("contents"))
         .apply(own("assumed"));
     program.define_opaque(
@@ -386,16 +398,16 @@ fn define_axioms(
 
 /// `(foreign : ForeignCode) → Axioms foreign → IsVerifiedBeside foreign`, of `IsVerified`'s arguments.
 #[never_panics]
-fn statement(code: Term, main_crate: &str, limits: CompilationConfig) -> Term {
-    let contracts = statements::Library::Contracts.path(main_crate);
+fn statement(code: Term, host: &Host<'_>) -> Term {
+    let contracts = statements::Library::Contracts.path(host.main_crate);
     let is_verified = verified("IsVerifiedBeside")
         .apply(Term::Innermost(1))
         .apply(staged::target())
-        .apply(staged::quote_limits(limits))
-        .apply(cite("RattleLinux", "SystemCalls", "linux_calls"))
+        .apply(staged::quote_limits(host.limits))
+        .apply(calls(host.trusts, host.main_crate))
         .apply(cite("RattleLinuxInputs", "Inputs", "linux_loader"))
         .apply(code)
-        .apply(quote_id(main_of(main_crate)))
+        .apply(quote_id(main_of(host.main_crate)))
         .apply(Term::global(&contracts, "main-guarantee"));
     let given = Term::pi(
         "axioms",

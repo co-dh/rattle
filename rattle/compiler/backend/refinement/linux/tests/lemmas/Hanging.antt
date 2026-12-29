@@ -3,8 +3,9 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from Rattle.linux.specs.Claim use MeetsClaim, RunsWell
-from Rattle.linux.specs.Executable use MayGrant, Process, may_act, outside, snapshot
-from Rattle.linux.specs.Lemmas.AnyWorld use IsPassive, in_any_world, other_calls
+from Rattle.linux.specs.Executable use MayGrant, MayReply, Process, may_act, outside, snapshot
+from Rattle.linux.specs.Lemmas.AnyWorld use IsPassive, forget, in_any_world, other_calls
+from Rattle.linux.specs.Lemmas.Follows.Signals.Subscribed use keeps_trust
 from Rattle.linux.specs.Lemmas.Follows.Stages use HasHeard, still_has_heard
 from Rattle.linux.specs.Lemmas.Placement use usually_runs_well
 from Rattle.linux_tests.specs.Lemmas.Run use
@@ -17,6 +18,7 @@ from RattleDenotation.Program use Program
 from RattleGuarantees.Calls use calls_of, count, is_named
 from RattleGuarantees.Guarantee use Assumptions, Claim, usual_assumptions
 from RattleLanguage.Syntax use FunctionId
+from RattleLinux.SystemCalls use trusts_nothing
 use X86.Base.Lts
 from X86.Isa use x86Isa
 from X86.Machine.Fair use Memory-ordered
@@ -178,7 +180,8 @@ has_heard may_hang first (Lts.Reachable.step before last) =
 mod _ (config : RuntimeConfig) (program : Program) (main : FunctionId) (claim : Claim {0, 0})
     (is_plain : config.uses_avx512 ≡ false) where
   abbrev ReaderEnds : Assumptions → Type 0
-  ReaderEnds assumed = MeetsClaim config program main (λ _. total claim assumed) reader
+  ReaderEnds assumed =
+      MeetsClaim trusts_nothing config program main (λ _. total claim assumed) reader
 
   -- It has to end even if every call may hang.
   naming_no_call_is_refused : ¬ (ReaderEnds usual_assumptions)
@@ -197,13 +200,23 @@ mod _ (config : RuntimeConfig) (program : Program) (main : FunctionId) (claim : 
       let may_hang = other_calls (assuming "write") in
       let (first, found, waits) =
         when_loaded (loaded reader) (Waits may_hang) waits_if_writes_return in
-      let passive : IsPassive (outside may_hang) host launch (in_world first) = record {
-        only_allowed_acts = λ _ _ _ action reached moves.
-            ap (λ it. may_act it (some action)) (sym (has_heard may_hang first reached)) ∙ moves.0;
-        raises_only_sigpipe = λ _ _ _ _ _ replies. replies.0;
-        grants_no_late_thread = λ _ _ _ asked answer reached replies.
-            subst (λ it. MayGrant it asked answer) (has_heard may_hang first reached) replies.2;
-      } in
+      let passive : IsPassive (outside may_hang) trusts_nothing host launch (in_world first) =
+        record {
+          only_allowed_acts = λ _ _ _ action reached moves.
+              ap (λ it. may_act it (some action)) (sym (has_heard may_hang first reached))
+              ∙ moves.0;
+          raises_only_sigpipe = λ now _ thread asked answer reached replies.
+              let heard = has_heard may_hang first reached in
+              let replies_as_heard =
+                subst (λ it. MayReply it.trust (it.opened thread) asked answer) heard replies.0 in
+              subst
+                (λ trust.
+                  MayReply trust ((forget trusts_nothing launch now).world.opened thread) asked
+                    answer)
+                (keeps_trust no_subscription now.trace) replies_as_heard;
+          grants_no_late_thread = λ _ _ _ asked answer reached replies.
+              subst (λ it. MayGrant it asked answer) (has_heard may_hang first reached) replies.2;
+        } in
       let runs =
         in_any_world meets plain_host launch (in_world first) passive (host_exists is_plain)
           (record {

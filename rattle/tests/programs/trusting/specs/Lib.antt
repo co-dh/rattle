@@ -1,0 +1,16 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero
+from RattleLinux.SystemCalls use Trust
+from native.Bool use ltb
+from native.List use get_or
+from std.Path use refl
+
+-- What nothing checks of the files that the program maps.
+abbrev pub starts_with_ascii : Trust
+unfolding native.List.replicate
+starts_with_ascii = record {
+  holds = λ shown. ltb (get_or shown 0 0) 128;
+  takes_zeros = elim [ zero ↦ refl | suc _ ↦ refl ];
+}

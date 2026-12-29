@@ -7,7 +7,8 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌, ◌^◌
 from Prim.Native.String use String
 from Rattle.linux.specs.NewMemory use WaitsForReturn
 from Rattle.linux.specs.Observe use
-    LinuxEvent, are_map_flags, is_page_advice, observe, request_of, sizes_stack
+    LinuxEvent, Opening, Openings, are_map_flags, is_page_advice, numbers, observe, open_files, reads,
+    request_of, sizes_stack, with_zeros
 from Rattle.linux.specs.Rights use HasRights
 from Rattle.linux.specs.Settings use launched
 from Rattle.linux.specs.Subset use KeepsToSubset
@@ -27,12 +28,12 @@ from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use scalar
 from RattleLanguage.Value use Value
 from RattleLinux.SystemCalls use
-    has_report_form, is_plain_select, is_plain_socket, kinds_named, lacks_address, linux_calls,
-    name_for, reads_own_limit
+    Trust, has_report_form, is_plain_select, is_plain_socket, kinds_named, lacks_address,
+    linux_calls_trusting, name_for, reads_own_limit
 from RattleLinux.Translation use Kind
 from RattleLinuxDescriptors.Table use IsRunFrom
 use RattleMachine.Fairness as Mir
-from X86.Base.Bits use toNat
+from X86.Base.Bits use Byte, toNat
 use X86.Base.Table
 from X86.Chip.Claim use Evidence
 from X86.Config.Feature use avx, avx2, bmi1, bmi2, fma, lzcnt, popcnt, sse3, sse41, sse42, ssse3
@@ -69,9 +70,9 @@ from X86User.Machine.UserConfig use Supports, UserConfig
 from X86User.Machine.World use World
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
-from std.List use List, [], map, ◌∷◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
-from std.Option use Option, none, some
+from std.Option use Option, get_or, none, some
 from std.Path use ◌≡◌
 
 -- ## What is assumed
@@ -181,10 +182,22 @@ is_at_most_sigpipe none = true
 
 -- While a file is mapped, nobody writes or shortens it and no disk error loses its pages, and it is
 -- as long as the call asks. So a read ends early only in the last page.
-abbrev pub MayReply : (request : Request) → Request-Reply request → Type 0
-MayReply (readMapping _ _ size) bytes = bytes ≡ [] → size < 4096
-MayReply (syscall _ _ _) answer = is_at_most_sigpipe answer.signal ≡ true
-MayReply _ _ = Unit
+--
+-- The program's trust covers what the file shows. Linux reads it in pieces, so after each piece the
+-- file has a `rest` with which the trust holds. No bytes, though Linux asked for some, mean that
+-- the file has ended and there is no rest.
+abbrev pub IsTrusted : Trust → Option Opening → (is_over : Type 0) → Type 0
+IsTrusted _ none _ = Unit
+IsTrusted trust (some it) is_over =
+    (rest : List Byte) × (is_over → rest ≡ [])
+    × (trust.holds (with_zeros it.size (get_or it.read [] ++ numbers rest)) ≡ true)
+
+abbrev pub MayReply : Trust → Option Opening → (request : Request) → Request-Reply request → Type 0
+MayReply trust asked (readMapping _ _ size) bytes =
+    (bytes ≡ [] → size < 4096)
+    × IsTrusted trust (reads asked bytes) ((bytes ≡ []) × (0 < size))
+MayReply _ _ (syscall _ _ _) answer = is_at_most_sigpipe answer.signal ≡ true
+MayReply _ _ _ _ = Unit
 
 abbrev pub will_reply : HangingCalls → Request → Bool
 will_reply may_hang (syscall number args _) =
@@ -199,16 +212,20 @@ pub record Subscription : Type 0 where
   pub has_threads : Bool
   pub has_blocked_late : Bool  -- after it started a thread
   pub kills : List (U64 × ℕ)  -- the process and number of each fatal signal that was sent
+  pub trust : Trust  -- what each file holds that the process maps
+  pub opened : Openings
 
 -- Of those that are blocked at the start, only the ones that `may_block` allows count.
-abbrev pub subscription_at : Launch → Subscription
-subscription_at launch = record {
+abbrev pub subscription_at : Trust → Launch → Subscription
+subscription_at trust launch = record {
   signals = launch.blocked &&& 0xffff_ffff_0800_4a07 # 64;
   muted = launch.blocked ||| launch.ignored;
   has_thread_id = false;
   has_threads = false;
   has_blocked_late = false;
   kills = [];
+  trust = trust;
+  opened = λ _. none;
 }
 
 -- By default these kill and dump no core, and no fault raises one: SIGHUP, SIGINT, SIGUSR1,
@@ -244,14 +261,17 @@ after_act it (some (WorldAction.signal pid details)) = record it {
 after_act it _ = it
 
 -- Any change of the mask but a block counts as a crash.
-abbrev pub hear : Subscription → LinuxEvent → Subscription
-hear it (notice _ (sigprocmask _ set)) =
+abbrev pub hear_signals : Subscription → LinuxEvent → Subscription
+hear_signals it (notice _ (sigprocmask _ set)) =
     cond it.has_threads (record it { has_blocked_late = true })
       (record it { signals = it.signals ||| set })
-hear it (reply _ threadId (OrError.ok _)) = record it { has_thread_id = true }
-hear it (notice _ (started _ _)) = record it { has_threads = true }
-hear it (act action) = after_act it (some action)
-hear it _ = it
+hear_signals it (reply _ threadId (OrError.ok _)) = record it { has_thread_id = true }
+hear_signals it (notice _ (started _ _)) = record it { has_threads = true }
+hear_signals it (act action) = after_act it (some action)
+hear_signals it _ = it
+
+abbrev pub hear : Subscription → LinuxEvent → Subscription
+hear it event = record (hear_signals it event) { opened = open_files it.opened event }
 
 -- A fatal signal may arrive at any time. So may one of `signals`, and a read may take it. Taking
 -- signal 0 only looks.
@@ -273,7 +293,7 @@ outside may_hang = record {
   input = hear;
   describes = λ _ _ _. true;
   Replies = λ before thread request answer after.
-      MayReply request answer
+      MayReply before.trust (before.opened thread) request answer
       × (after ≡ hear before (reply thread request answer))
       × MayGrant before request answer;
   willReply = λ _ _. will_reply may_hang;
@@ -288,10 +308,10 @@ outside may_hang = record {
 abbrev pub Process : Type 0
 Process = Closed interface State Subscription
 
-abbrev pub IsStart : Host → HangingCalls → File → Launch → Process → Type 0
-IsStart host may_hang file launch =
-    Start host (record (outside may_hang) { Initial = λ _ it. it ≡ subscription_at launch }) file
-      launch
+abbrev pub IsStart : Trust → Host → HangingCalls → File → Launch → Process → Type 0
+IsStart trust host may_hang file launch =
+    Start host (record (outside may_hang) { Initial = λ _ it. it ≡ subscription_at trust launch })
+      file launch
 
 abbrev pub has_sent : Subscription → (pid : U64) → Option ExitStatus → Bool
 has_sent world pid (some (killed signal)) =
@@ -359,7 +379,8 @@ HasNoWritableCode file =
     → (all elf.segments (λ it. not (it.writable && it.executable)) ≡ true)
       × (elf.executableStack ≡ false)
 
-pub record IsExecutableOf (source : Source) (file : File) : Type 0 where
+-- The theorem says nothing of a run that maps a file of which `trust.holds` is false.
+pub record IsExecutableOf (trust : Trust) (source : Source) (file : File) : Type 0 where
   pub loads : (launch : Launch) → Launch-valid launch ≡ true → loadable file launch ≡ true
   pub no_writable_code : HasNoWritableCode file
   pub locals_size : ℕ
@@ -367,7 +388,7 @@ pub record IsExecutableOf (source : Source) (file : File) : Type 0 where
   pub runs : (host : Host) (launch : Launch) (may_hang : HangingCalls) (start : Process)
       → IsSafe (launched launch locals_size source)
       → IsHost (launched launch locals_size source) host launch
-      → IsStart host may_hang file launch start
+      → IsStart trust host may_hang file launch start
       → (allocator : Allocator)
       → RunsAs
           (launched launch locals_size source)
@@ -375,15 +396,16 @@ pub record IsExecutableOf (source : Source) (file : File) : Type 0 where
           (linux_with allocator)
 
 -- What the compiler proves.
-pub record IsCompiledFrom (defaults : RuntimeConfig) (program : Program) (main : FunctionId)
-    (file : File) : Type 0 where
+pub record IsCompiledFrom (trust : Trust) (defaults : RuntimeConfig) (program : Program)
+    (main : FunctionId) (file : File) : Type 0 where
   -- Otherwise `IsSafe` could fail with no fault, and then any file would do.
-  pub is_for_linux : (program.declarations.target ≡ x86_64) × (program.system_calls ≡ linux_calls)
+  pub is_for_linux :
+      (program.declarations.target ≡ x86_64) × (program.system_calls ≡ linux_calls_trusting trust)
   pub has_signature : (f : Function)
       → program.functions main ≡ some f
       → (f.generics.parameter_count ≡ 0) × (f.parameters ≡ []) × (f.result ≡ Ty.int u8)
   pub is_executable :
-      IsExecutableOf
+      IsExecutableOf trust
         (record {
           program = program;
           main = call (record { id = main; generic_args = [] }) [] (scalar (Ty.int u8));

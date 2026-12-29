@@ -26,6 +26,7 @@ from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Options use is_some
 from RattleLanguage.Syntax use Function
 from RattleLanguage.Value use Callee
+from RattleLinux.SystemCalls use Trust
 from RattleMirOptimizer.Copying use Instances
 from RattleMirOptimizer.Inlined use Functions, origin, plain_callee
 from RattleSpecializer.Proofs.Outputs use CanStand
@@ -39,6 +40,7 @@ from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- All that the theorem starts from.
 pub record Scene : Type 1 where
+  pub trust : Trust
   pub limits : CompilationConfig
   pub crates : List Crate
   pub main : ℕ
@@ -50,12 +52,13 @@ pub record Scene : Type 1 where
   pub fit : Fit limits crates main shares origins known keeps is_whole
   pub whole : List Definition
   pub rest : Beside (shown_in (versions_of shares))
-  pub made : AreMade (program_beside rest.foreign limits (map code_of crates)) whole shares
+  pub made : AreMade (program_beside trust rest.foreign limits (map code_of crates)) whole shares
 
-pub is_listed : (limits : CompilationConfig) (crates : List Crate) (id : ℕ) (f : Function)
-    → (program_of limits (map code_of crates)).functions id ≡ some f
+pub is_listed :
+    (trust : Trust) (limits : CompilationConfig) (crates : List Crate) (id : ℕ) (f : Function)
+    → (program_of trust limits (map code_of crates)).functions id ≡ some f
     → (it : Body) × IsIn it (functions_of crates) × (id ≡ it.id) × (f ≡ function_of it.item)
-is_listed _ crates id f found =
+is_listed _ _ crates id f found =
     let all = functions_of crates in
     let (it, listed, same) =
       from_mapped function_entry all
@@ -77,7 +80,7 @@ by_description None = inr refl
 
 mod _ (scene : Scene) where
   abbrev pub source : Program
-  source = program_beside scene.rest.foreign scene.limits (map code_of scene.crates)
+  source = program_beside scene.trust scene.rest.foreign scene.limits (map code_of scene.crates)
 
   abbrev pub versions : List Version
   versions = versions_of scene.shares
@@ -228,7 +231,8 @@ mod _ (scene : Scene) where
   specializes = record {
     functions = are_specialized;
     has_signature = λ f found.
-        let (it, listed, same, is_f) = is_listed scene.limits scene.crates scene.main f found in
+        let (it, listed, same, is_f) =
+          is_listed scene.trust scene.limits scene.crates scene.main f found in
         rw is_f (is_main it.item (scene.fit.main_suits.each it listed (sym same)));
   }
 

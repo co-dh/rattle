@@ -34,3 +34,4 @@ pub mod Calls
 pub mod Dispatch
 pub mod Modeled
 pub mod Promises
+pub mod Trusting

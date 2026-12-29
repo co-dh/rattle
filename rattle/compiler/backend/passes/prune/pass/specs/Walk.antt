@@ -19,6 +19,7 @@ from Rattle.std_lemmas.specs.Maps use get
 from RattleGenerated.Prelude use Err, Ok, Result
 from RattleLanguage.Limits use CompilationConfig
 from RattleLanguage.Options use is_some
+from RattleLinux.SystemCalls use Trust
 from RattlePruning.Names use in_function
 from RattleTables.Table use IsIn, gather
 from native.Bool use eqb
@@ -96,13 +97,13 @@ pub record IsUnderWay (crates : List Crate) (main : ℕ) (others : List ℕ) (wa
   pub are_listed : (id : ℕ) (item : Item)
       → get eqb waiting id ≡ Some item
       → IsIn (id, entry_of item) (all_entries crates)
-  pub names_are_reached : (limits : CompilationConfig) (id : ℕ)
+  pub names_are_reached : (trust : Trust) (limits : CompilationConfig) (id : ℕ)
       → IsIn id names
-      → IsReachedFrom limits crates main others id
-  pub gone_are_reached : (limits : CompilationConfig) (id : ℕ)
+      → IsReachedFrom trust limits crates main others id
+  pub gone_are_reached : (trust : Trust) (limits : CompilationConfig) (id : ℕ)
       → IsIn id (ids_of (all_entries crates))
       → is_gone waiting id ≡ true
-      → IsReachedFrom limits crates main others id
+      → IsReachedFrom trust limits crates main others id
   pub roots_come_up : (id : ℕ)
       → IsIn id (all_roots crates main others)
       → IsIn id names ⊎ (is_gone waiting id ≡ true)

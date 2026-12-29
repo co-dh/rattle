@@ -4,10 +4,11 @@
 -- Every thread blocks the signals that the process has subscribed to.
 
 from Prim.Native.Nat use ℕ, ◌-◌
-from Rattle.linux.specs.Executable use Subscription, hear, subscription_at
+from Rattle.linux.specs.Executable use Subscription, after_act, hear, hear_signals, subscription_at
 from Rattle.linux.specs.Lemmas.Follows.Group use Blocks, KeepsHeld, is_held, may_hold
 from Rattle.linux.specs.Lemmas.Follows.Signals.Held use is_blockable
-from Rattle.linux.specs.Observe use LinuxEvent
+from Rattle.linux.specs.Observe use LinuxEvent, Shown, open_files, show_event, shown_in
+from RattleLinux.SystemCalls use Trust
 from RattleX86Words.Proofs.Bits use bit-and, bit-or
 from X86.Init use ◌#◌, ◌|||◌, ◌∈◌
 from X86.Proofs.Basics use by_cases
@@ -24,6 +25,7 @@ from X86User.Proofs.Basics use all_of_forall
 from X86User.Proofs.Unfold use all as x86_user-specs-Proofs-Unfold-all
 from std.Bool use Bool, cond, false, true, true≢false, ◌&&◌
 from std.List use List, [], foldl, foldl-append, ◌++◌, ◌∷◌
+from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub heard : (first : Subscription) → List LinuxEvent → Subscription
@@ -41,6 +43,7 @@ Covers tasks task_count it =
 pub record IsSubscribed (first : Subscription) (events : List LinuxEvent) (tasks : List KernelTask)
     (task_count : ℕ) : Type 0 where
   pub covers : Covers tasks task_count (heard first events)
+  pub opens : (heard first events).opened ≡ (shown_in events).opened
 
 lacks_the_rest :
     List.any
@@ -50,11 +53,11 @@ lacks_the_rest :
 unfolding x86_user-specs-Proofs-Unfold-all
 lacks_the_rest = refl
 
-pub subscribed_at_first : (launch : Launch) (main : KernelTask)
+pub subscribed_at_first : (trust : Trust) (launch : Launch) (main : KernelTask)
     → main.blocked ≡ blockable launch.blocked
-    → IsSubscribed (subscription_at launch) [] [ main ] 1
+    → IsSubscribed (subscription_at trust launch) [] [ main ] 1
 unfolding sigismember
-subscribed_at_first launch main same = record {
+subscribed_at_first _ launch main same = record {
   covers =
       (λ signo member.
           let both =
@@ -64,7 +67,26 @@ subscribed_at_first launch main same = record {
             ap (λ mask. sigismember mask signo) same
               ∙ is_blockable launch.blocked signo (grind_qf only may, grind_qf only may)),
         λ _. refl);
+  opens = refl;
 }
+
+pub hears_trust : (it : Subscription) (event : LinuxEvent) → (hear it event).trust ≡ it.trust
+hears_trust it (Interface.notice _ (Notice.sigprocmask _ _)) =
+    by_cases it.has_threads (λ on. rw on refl) λ off. rw off refl
+hears_trust _ (Interface.reply _ Request.threadId (OrError.ok _)) = refl
+hears_trust _ (Interface.notice _ (Notice.started _ _)) = refl
+hears_trust _ (Interface.act (WorldAction.signal _ _)) = refl
+hears_trust _ _ = refl
+
+pub keeps_trust :
+    (first : Subscription) (events : List LinuxEvent) → (heard first events).trust ≡ first.trust
+keeps_trust _ [] = refl
+keeps_trust first (event ∷ rest) = keeps_trust (hear first event) rest ∙ hears_trust first event
+
+pub hears_alone : (it : Subscription) (action : WorldAction)
+    → hear it (Interface.act action) ≡ after_act it (some action)
+hears_alone _ (WorldAction.signal _ _) = refl
+hears_alone _ _ = refl
 
 mod _ {first : Subscription} {events : List LinuxEvent} {tasks : List KernelTask} {task_count : ℕ}
     (old : IsSubscribed first events tasks task_count) where
@@ -75,6 +97,7 @@ mod _ {first : Subscription} {events : List LinuxEvent} {tasks : List KernelTask
   still_subscribed kept same = record {
     covers = (λ signo member. kept signo (old.covers.0 signo member),
         λ alone. sym same ∙ old.covers.1 alone);
+    opens = old.opens;
   }
 
   hears : (last : LinuxEvent) (count : ℕ)
@@ -82,10 +105,14 @@ mod _ {first : Subscription} {events : List LinuxEvent} {tasks : List KernelTask
       → IsSubscribed first (events ++ [ last ]) tasks count
   hears last count it = record {
     covers = subst (Covers tasks count) (sym (heard_after first events last)) it;
+    opens =
+        ap (λ (it : Subscription). it.opened) (heard_after first events last)
+        ∙ ap (λ opened. open_files opened last) old.opens
+        ∙ ap (λ (it : Shown). it.opened) (sym (foldl-append show_event _ events [ last ]));
   }
 
   pub hears_nothing : {last : LinuxEvent}
-      → hear (heard first events) last ≡ heard first events
+      → hear_signals (heard first events) last ≡ heard first events
       → IsSubscribed first (events ++ [ last ]) tasks task_count
   hears_nothing {last} same =
       hears last task_count (subst (Covers tasks task_count) (sym same) old.covers)

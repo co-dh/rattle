@@ -8,26 +8,27 @@ from Rattle.codegen.specs.Crate use Crate
 from Rattle.codegen.specs.Program use code_of, program_of
 from Rattle.pruned.specs.Pruned use HaveDistinctIds, pruned_crate
 from RattleLanguage.Limits use CompilationConfig
+from RattleLinux.SystemCalls use Trust
 from RattlePruning.Reaching use Reaches
 from RattleTables.Table use IsIn
 from std.Bool use Bool, true
 from std.List use List, map, ◌∷◌
 from std.Path use ◌≡◌
 
-pub record IsReachedFrom (limits : CompilationConfig) (crates : List Crate) (main : ℕ)
-    (others : List ℕ) (id : ℕ) : Type 0 where
+pub record IsReachedFrom (trust : Trust) (limits : CompilationConfig) (crates : List Crate)
+    (main : ℕ) (others : List ℕ) (id : ℕ) : Type 0 where
   pub first : ℕ
   pub is_first : IsIn first (main ∷ others)
-  pub reaches : Reaches (program_of limits (map code_of crates)) first id
+  pub reaches : Reaches (program_of trust limits (map code_of crates)) first id
 
 pub record PrunesFrom (old : List Crate) (main : ℕ) (others : List ℕ) (new : List Crate)
     : Type 0 where
   pub distinct : HaveDistinctIds old
   pub keeps : ℕ → Bool
-  pub all_reached : (limits : CompilationConfig) (id : ℕ)
-      → IsReachedFrom limits old main others id
+  pub all_reached : (trust : Trust) (limits : CompilationConfig) (id : ℕ)
+      → IsReachedFrom trust limits old main others id
       → keeps id ≡ true
-  pub only_reached : (limits : CompilationConfig) (id : ℕ)
+  pub only_reached : (trust : Trust) (limits : CompilationConfig) (id : ℕ)
       → keeps id ≡ true
-      → IsReachedFrom limits old main others id
+      → IsReachedFrom trust limits old main others id
   pub is_filtered : new ≡ map (pruned_crate keeps) old

@@ -22,6 +22,7 @@ from RattleLanguage.Syntax use Constant, Constants, Static, StaticId, Term, Ty, 
 from RattleLanguage.Target use max_type_size
 from RattleLanguage.Types use scalar
 from RattleLanguage.Value use Callee
+from RattleLinux.SystemCalls use Trust
 from RattleMachine.Statics use Placement, position_of, value_of_constant, values_of_constants
 from RattleMirOptimizer.Foreign use Foreign, IsTame
 from RattleMirOptimizer.Proofs.BlockIds.Linux use linux_ignores_ids
@@ -125,23 +126,25 @@ mod _ {source : Program} {used : ℕ → Bool} where
         same_generics (type_item _) = refl
         same_generics _ = refl
 
-mod _ (foreign : Foreign) (limits : CompilationConfig) {old new : List Crate} {main : ℕ}
-    {others : List ℕ} (it : Vacates limits old main others new) where
+mod _ (trust : Trust) (foreign : Foreign) (limits : CompilationConfig) {old new : List Crate}
+    {main : ℕ} {others : List ℕ} (it : Vacates limits old main others new) where
   abbrev source : Program
-  source = program_beside foreign limits (map code_of old)
+  source = program_beside trust foreign limits (map code_of old)
 
   pub same_rest :
-      program_beside foreign limits (map code_of new) ≡ with_statics source (whole new).statics
+      program_beside trust foreign limits (map code_of new)
+      ≡ with_statics source (whole new).statics
   same_rest = λ i.
       let code = it.same_rest i in
-      record (program_beside foreign limits (map code_of new)) {
+      record (program_beside trust foreign limits (map code_of new)) {
         functions = with_id code.functions;
         declarations.types = with_id code.types;
         declarations.impls = with_id code.impls;
         declarations.thread_locals = with_id code.thread_locals;
       }
 
-  pub stays_closed : IsClosed source → IsClosed (program_beside foreign limits (map code_of new))
+  pub stays_closed :
+      IsClosed source → IsClosed (program_beside trust foreign limits (map code_of new))
   stays_closed closed = subst IsClosed (sym same_rest) (closed_with it.vacates closed)
 
   -- Each instance that may be declared is one of the others.
@@ -151,22 +154,22 @@ mod _ (foreign : Foreign) (limits : CompilationConfig) {old new : List Crate} {m
       → IsVacated source instance main (whole new).statics
   is_vacated _ are_others is_tame = record {
     is_tame = is_tame;
-    ignore_ids = linux_ignores_ids;
+    ignore_ids = linux_ignores_ids trust;
     used = it.used;
     shows = record {
-      has_main = it.shows.has_main;
-      has_inputs = it.shows.has_inputs;
-      of_selection = it.shows.of_selection;
+      has_main = (it.shows trust).has_main;
+      has_inputs = (it.shows trust).has_inputs;
+      of_selection = (it.shows trust).of_selection;
       of_instance = λ callee id _ declared. it.has_others id (are_others callee id declared);
-      of_static = it.shows.of_static;
-      of_pointer = it.shows.of_pointer;
-      of_function = it.shows.of_function;
-      of_call = it.shows.of_call;
-      of_type = it.shows.of_type;
-      of_impl = it.shows.of_impl;
-      of_method = it.shows.of_method;
-      of_constant = it.shows.of_constant;
-      of_thread_local = it.shows.of_thread_local;
+      of_static = (it.shows trust).of_static;
+      of_pointer = (it.shows trust).of_pointer;
+      of_function = (it.shows trust).of_function;
+      of_call = (it.shows trust).of_call;
+      of_type = (it.shows trust).of_type;
+      of_impl = (it.shows trust).of_impl;
+      of_method = (it.shows trust).of_method;
+      of_constant = (it.shows trust).of_constant;
+      of_thread_local = (it.shows trust).of_thread_local;
     };
     vacates = it.vacates;
     first = it.first;
@@ -176,22 +179,22 @@ mod _ (foreign : Foreign) (limits : CompilationConfig) {old new : List Crate} {m
 
 pub vacating_builds : VacatingBuilds
 vacating_builds _ limits config old new main others bytes it built = record {
-  each = λ foreign holds is_tame. record {
+  each = λ foreign holds is_tame trust. record {
     if_closed = λ closed.
         let vacated =
-          is_vacated foreign limits it no_instances (λ _ id never. absurd (none-ne-some id never.1))
-            is_tame in
+          is_vacated trust foreign limits it no_instances
+            (λ _ id never. absurd (none-ne-some id never.1)) is_tame in
         let status = scalar (Ty.int u8) in
         let given =
-          subst (λ (p : Program). IsCompiledFrom config p main (file_of bytes))
-            (same_rest foreign limits it)
-            ((built.each foreign holds is_tame).if_closed
-              (stays_closed foreign limits it closed)) in
+          subst (λ (p : Program). IsCompiledFrom trust config p main (file_of bytes))
+            (same_rest trust foreign limits it)
+            ((built.each foreign holds is_tame trust).if_closed
+              (stays_closed trust foreign limits it closed)) in
         record {
           is_for_linux = (refl, refl);
           has_signature = given.has_signature;
           is_executable =
-              replaced_executable _ _ (file_of bytes) refl
+              replaced_executable trust _ _ (file_of bytes) refl
                 (λ _ _. vacating_composes _ _ main _ status vacated)
                 (λ _ _. vacating_needs_no_more _ _ main _ status vacated) (λ _ needed. needed)
                 given.is_executable;

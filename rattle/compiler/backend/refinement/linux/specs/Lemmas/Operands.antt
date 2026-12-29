@@ -19,8 +19,9 @@ from RattleLinux.Proofs use
     Indirect, Row, as_computed, call_of, call_table, indirect_call, indirect_calls, indirect_row,
     kinds_of, last_calls, open_, rows
 from RattleLinux.SystemCalls use
-    address_at, command_of, exit_group, has_command, has_no_address, is_joined, lacks_address,
-    linux_calls, may_start, may_take, name_for, padded, passes_test, map_file, report, same_name, starts_with
+    Trust, address_at, command_of, exit_group, has_command, has_no_address, is_joined,
+    lacks_address, linux_calls_trusting, map_file, may_start, may_take, name_for, padded,
+    passes_test, report, same_name, starts_with
 from RattleLinux.Translation use
     Form, Kind, any_bytes, ends_at_first_zero, has_forms, keeps_apart, may_be_null, may_lend,
     size_of
@@ -479,7 +480,7 @@ pub data IsListed (among : List Row) : String → SystemCall → Type 0 where
   is_indirect : (it : Indirect) → IsListed among (indirect_row it).name (indirect_call it)
   is_the_exit : IsListed among "exit_group" exit_group
   is_the_report : IsListed among "report" report
-  is_the_mapping : IsListed among "mmap" map_file
+  is_the_mapping : (trust : Trust) → IsListed among "mmap" (map_file trust)
 
 one_later : {rest : List Row} {name : String} {call : SystemCall} (first : Row)
     → IsListed rest name call
@@ -488,7 +489,7 @@ one_later _ (is_a_row member) = is_a_row (◌∈◌.tail member)
 one_later _ (is_indirect it) = is_indirect it
 one_later _ is_the_exit = is_the_exit
 one_later _ is_the_report = is_the_report
-one_later _ is_the_mapping = is_the_mapping
+one_later _ (is_the_mapping trust) = is_the_mapping trust
 
 mod _ (name : String) (call : SystemCall) where
   is_named : (own : String) → same_name own name ≡ true → own ≡ name
@@ -528,8 +529,9 @@ mod _ (name : String) (call : SystemCall) where
       first_or_later first.name (call_of first) (is_a_row ◌∈◌.head) (calls_of rest)
         λ is_later. one_later first (search rest is_later)
 
-  pub which_row : linux_calls name ≡ some call → IsListed rows name call
-  which_row found =
-      first_or_later _ _ is_the_report (("mmap", map_file) ∷ calls_of rows)
-        (first_or_later _ _ is_the_mapping (calls_of rows) (search rows))
-        (as_computed name ∙ found)
+  pub which_row :
+      (trust : Trust) → linux_calls_trusting trust name ≡ some call → IsListed rows name call
+  which_row trust found =
+      first_or_later _ _ is_the_report (("mmap", map_file trust) ∷ calls_of rows)
+        (first_or_later _ _ (is_the_mapping trust) (calls_of rows) (search rows))
+        (as_computed trust name ∙ found)

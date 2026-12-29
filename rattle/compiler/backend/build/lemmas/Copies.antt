@@ -23,6 +23,7 @@ from RattleLanguage.Syntax use Function, function, known
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Declarations, lookup
 from RattleLanguage.Value use Callee
+from RattleLinux.SystemCalls use trusts_nothing
 from RattleMirOptimizer.Renaming use known_callee
 from RattleTables.Table use IsIn
 from native.List use get_elem?
@@ -71,7 +72,8 @@ mod _ {limits : CompilationConfig} {original new : List Crate} {main : ℕ}
       → CanDeclare it instances
   can_declare _ are_listed callee id is_copy =
       let (own, listed, has_id, calls) = are_listed callee id (is_in _ is_copy.0 is_copy.1) in
-      let (_, _, _, written) = is_described nothing it.are_rewrites it.applies own listed in
+      let (_, _, _, written) =
+        is_described trusts_nothing nothing it.are_rewrites it.applies own listed in
       record {
         own = own;
         is_exposed = listed;
@@ -84,7 +86,8 @@ mod _ {limits : CompilationConfig} {original new : List Crate} {main : ℕ}
 
   pub stands_with : StandsWith limits original main it.rewrites new
   stands_with = record {
-    builds = λ rest config bytes built.
-        declaring_build it rest config _ (can_declare built.instances built.are_listed) bytes
+    builds = λ rest config bytes built trust.
+        let built = built trust in
+        declaring_build it trust rest config _ (can_declare built.instances built.are_listed) bytes
           built.if_closed;
   }
