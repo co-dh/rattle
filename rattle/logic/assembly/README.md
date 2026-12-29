@@ -37,7 +37,7 @@ asm fn add_scaled(to: &mut [u32], from: &[u32], scale: u32)
 | A label | `From` that label. For a loop, that is a lemma which calls itself on a smaller number |
 | `ret` | That the saved registers, the result and each `&mut` are right |
 
-Areas count from 0: each reference in order, then the frame, then the arguments on the stack. These rules need an access to cover whole elements. `Proofs/Lanes` takes vectors apart, `Proofs/Bits` and `Proofs/Masks` do so for masks, and `Proofs/Filling` serves a loop that writes an array in order. `begin` gives an `IsEntry`, whose `passes` has a fact for each word or float.
+Areas count from 0: each reference in order, then the frame, then the arguments on the stack. These rules need an access to cover whole elements. `Proofs/Lanes` takes vectors apart, `Proofs/Bits` and `Proofs/Masks` do so for masks, `Proofs/Gathering` serves a gather, which needs a place in an area only for the lanes that its mask asks for, and `Proofs/Filling` serves a loop that writes an array in order. `begin` gives an `IsEntry`, whose `passes` has a fact for each word or float.
 
 The code may compute with NaNs. To answer with one, the contract has to fix its bits, and the reference can't get those from arithmetic. A NaN's bits can still reach an integer or a branch, at any width. A proof that uses them rests on the x86 model's choice of NaN, which for AMD's processors is an assumption (its notes N28 and N30). `Proofs/Floats` relates a lane to IEEE 754's result, and `RattleSep.Proofs.Ieee` shows that this is valid. [`fma`](../../tests/programs/assembly/fma) is an example.
 

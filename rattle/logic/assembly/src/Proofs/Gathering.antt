@@ -1,0 +1,58 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A gather's loads. Only the lanes that the mask asks for need a place in an area.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from RattleAssembly.Calls use Area, address_of, area_at
+from RattleAssembly.Proofs.Running use Contents, IsAt, Needs, loaded, within
+from RattleAssembly.State use
+    Registers, Size, Step, bytes, load, size16, size32, size64, size8
+from RattleAssembly.Wide use load_lanes
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+bytes-self : (size : Size) → bytes size / bytes size ≡ 1
+bytes-self size8 = refl
+bytes-self size16 = refl
+bytes-self size32 = refl
+bytes-self size64 = refl
+
+mod _ {areas : List Area} {size : Size} {asked : ℕ → Bool} {address old : ℕ → ℕ} {c : Contents}
+    {Then : Registers → Contents → Type 0}
+    (area : ℕ) (index : ℕ → ℕ) (same : (area_at areas area).size ≡ size) where
+  abbrev IsPlaced : ℕ → Type 0
+  IsPlaced k =
+      (address k ≡ address_of (area_at areas area) (index k)) × index k < (area_at areas area).count
+
+  abbrev AreGathered : (count : ℕ) (lanes : ℕ → ℕ) → Type 0
+  AreGathered count lanes =
+      (k : ℕ) → lanes k ≡ cond (ltb k count && asked k) (c area (index k)) (old k)
+
+  -- As `within` for one load: the area, and the element that each lane starts at.
+  pub gathered : (count : ℕ) (rest : (ℕ → ℕ) → Step)
+      → ((k : ℕ) → k < count → asked k ≡ true → IsPlaced k)
+      → ((lanes : ℕ → ℕ) → AreGathered count lanes → Needs areas (rest lanes) c Then)
+      → Needs areas (load_lanes size asked address old count rest) c Then
+  gathered zero _ _ met = met old (λ _. grind_qf)
+  gathered (suc count) rest are_at met =
+      gathered count _ (λ k is_in. are_at k omega) λ lanes are_lanes.
+        by_mask lanes are_lanes (asked count) refl
+    where
+      one : bytes size / bytes (area_at areas area).size ≡ 1
+      one = rw same (bytes-self size)
+      by_mask : (lanes : ℕ → ℕ)
+          → AreGathered count lanes
+          → (is_asked : Bool)
+          → asked count ≡ is_asked
+          → Needs areas
+              (cond is_asked
+                (load (address count) (bytes size) λ n. rest λ k. cond (eqb k count) n (lanes k))
+                (rest lanes)) c Then
+      by_mask lanes are_lanes true is_asked =
+          let place = are_at count omega is_asked in
+          within area (index count) (place.0, rw one omega, rw (one, same) omega)
+            (met _ λ k. grind (are_lanes k, is_asked, one))
+      by_mask lanes are_lanes false is_asked = met lanes λ k. grind (are_lanes k, is_asked)
