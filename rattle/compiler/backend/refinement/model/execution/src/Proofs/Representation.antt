@@ -126,16 +126,16 @@ mod _ {view : View} {meaning : Meaning view.isa} where
     same_writes = ap λ it. executes.overwrites.is_written (without_memory it);
     never_more = λ _. omega;
     same_end = λ next same ran. ap (meaning next) same ∙ ran;
-    out = λ env is_enabled core pc next saved regs memory after _ is_saved represents can_fault
+    out =
+        λ env is_enabled core pc next saved regs memory after _ is_saved represents can_fault
             may_leave can_be_saved succeeds is_low.
-        SavingWp_of_Wp_keeping (λ last. Represents view env core pc last memory)
-          (λ change last is_harmless holds.
-            let kept = can_be_saved.keeps change core last is_harmless refl holds in
-            (can_be_saved.may_save core (change last) refl kept, kept))
-          is_saved
-          (λ _ _ _ is_paging holds. (is_paging, (core, refl, holds)))
-          (Wp_weaken
-            (executes.out env is_enabled core next regs memory after represents can_fault may_leave
-              succeeds is_low)
-            λ _ _ _ holds _ _. inl holds);
+          SavingWp_of_Wp_keeping (λ last. Represents view env core pc last memory)
+            (λ change last is_harmless holds.
+              let kept = can_be_saved.keeps change core last is_harmless refl holds in
+              (can_be_saved.may_save core (change last) refl kept, kept))
+            is_saved (λ _ _ _ is_paging holds. (is_paging, (core, refl, holds)))
+            (Wp_weaken
+              (executes.out env is_enabled core next regs memory after represents can_fault
+                may_leave succeeds is_low)
+              λ _ _ _ holds _ _. inl holds);
   }

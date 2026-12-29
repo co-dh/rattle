@@ -28,8 +28,7 @@ from RattleX86Execution.Proofs.Representation use
     Represents-set_mem, Represents-with_flags, Represents-with_raised, Represents_is_user,
     Restartably_in_parts
 from RattleX86Execution.Representation use
-    EndsInPart, ExecutesInParts, ExecutesRestartably, IsLeft, Represents, View,
-    without_memory
+    EndsInPart, ExecutesInParts, ExecutesRestartably, IsLeft, Represents, View, without_memory
 from RattleX86Execution.User use IsEnabled, fixed_part
 from RattleX86Instructions.Atomicity use at_most_once
 from RattleX86Instructions.Cycle use IsAt, IsCode
@@ -137,8 +136,9 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
           }
 
       -- What an environment says of faults and of saving doesn't show in the registers.
-      pub in_other : {OtherAgain : Contents → Type 0} {OtherSpoils : (Regs → Regs) → Type 0}
-          {r : Regs} {contents : Contents}
+      pub in_other :
+          {OtherAgain : Contents → Type 0} {OtherSpoils : (Regs → Regs) → Type 0} {r : Regs}
+          {contents : Contents}
           → Represents view (environment attempt Again Spoils) core pc r contents
           → Represents view (environment attempt OtherAgain OtherSpoils) core pc r contents
       in_other related = record {
@@ -193,10 +193,8 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
     IsHarmless change =
         (left : Core view.isa) (r : Regs)
         → row.MayLeave core left
-        → let holds =
-            Represents view (environment attempt (λ _. Unit {0}) λ _. ⊥) left pc in
-          holds r attempt.contents
-          → holds (change r) attempt.contents
+        → let holds = Represents view (environment attempt (λ _. Unit {0}) λ _. ⊥) left pc in
+          holds r attempt.contents → holds (change r) attempt.contents
 
     abbrev own_environment : Environment
     own_environment = environment attempt KeepsOthers IsHarmless
@@ -237,7 +235,8 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
               })
               (record {
                 may_save = λ _ r _ related. keeps_control r related.same_fixed;
-                keeps = λ _ left r harmless may related. in_other _ _ (harmless left r may (in_other _ _ related));
+                keeps = λ _ left r harmless may related.
+                    in_other _ _ (harmless left r may (in_other _ _ related));
               })
               (at_start _ _ shown.rip code) ran low))
 
@@ -254,10 +253,9 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
         on_track_is_allowed attempt IsHarmless Faulted Retired
           (λ fault _ contents faulted. (is_paging fault contents faulted.0).0)
           (λ r _ _ ends.
-            keeps_control r (
-              elim ends [ inl related ↦ related.same_fixed | inr (_, _, left) ↦ left.same_fixed ]))
-          now.rest now.saved now.contents
-          on_track.1
+            keeps_control r
+              (elim ends [ inl related ↦ related.same_fixed | inr (_, _, left) ↦ left.same_fixed ]))
+          now.rest now.saved now.contents on_track.1
 
     can_restart : (fault : Exception) (saved : Regs) (contents : Contents)
         → Faulted fault saved contents
@@ -288,16 +286,15 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
                       ap (λ it. can_write (it address)) (sym has_rights)
                       ∙ row.overwrites.writable next core after ran address overwritten))))
               λ other. other in
-        let in_memory : HasBytes own_environment left.bytes contents =
-          record {
-            out = λ address may.
-                by_test (grants_write rights address)
-                  (λ writable. sym (cond_of_true _ _ _ writable))
-                  λ may_not.
-                    old address may (is_other address may_not)
-                    ∙ sym (cond_of_false _ _ _ may_not ∙ shown.bytes address);
-          } in
-        (new, may, shows_what_is_left _ _ (Represents-set_mem related in_memory)
+        let in_memory : HasBytes own_environment left.bytes contents = record {
+          out = λ address may.
+              by_test (grants_write rights address) (λ writable. sym (cond_of_true _ _ _ writable))
+                λ may_not.
+                  old address may (is_other address may_not)
+                  ∙ sym (cond_of_false _ _ _ may_not ∙ shown.bytes address);
+        } in
+        (new, may,
+          shows_what_is_left _ _ (Represents-set_mem related in_memory)
             λ address may_not. sym (cond_of_false _ _ _ may_not),
           λ address other.
             by_test (grants_write rights address)
@@ -327,12 +324,10 @@ mod _ {view : View} {encoding : Encoding} {f : ℕ → Core view.isa → Option 
     again : {before left : Core view.isa}
         → Came before
         → row.MayLeave before left
-        → (mem : ℕ → ℕ)
-        → Came (set_mem left mem)
+        → (mem : ℕ → ℕ) → Came (set_mem left mem)
 
   -- From `left` the instruction still gives what it gave from `core`.
-  pub record IsUnfinished (next : ℕ) (after : State view.isa) (left : Core view.isa)
-      : Type 0 where
+  pub record IsUnfinished (next : ℕ) (after : State view.isa) (left : Core view.isa) : Type 0 where
     pub came : Came left
     pub flags : left.flags ≡ core.flags
     pub perm : left.perm ≡ core.perm
@@ -357,6 +352,16 @@ mod _ {view : View} {encoding : Encoding} {f : ℕ → Core view.isa → Option 
       same_end = ran;
     }
 
+    pub keeps_unwritable : {left : Core view.isa} (due : IsUnfinished next after left)
+        → f next core ≡ some after
+        → (address : ℕ) → can_write (core.perm address) ≡ false
+        → left.mem address ≡ core.mem address
+    keeps_unwritable due ran address cannot = due.same_mem address (
+        by_test (row.overwrites.is_written (without_memory core) address)
+          (λ overwritten. absurd (false≢true
+              (sym cannot ∙ row.overwrites.writable next core after ran address overwritten)))
+          λ other. other)
+
     stays_unfinished :
         {left new : Core view.isa} (due : IsUnfinished next after left)
         (may : row.MayLeave left new) (mem : ℕ → ℕ)
@@ -375,15 +380,11 @@ mod _ {view : View} {encoding : Encoding} {f : ℕ → Core view.isa → Option 
           same_mem = λ address outside.
               other address (ap (λ it. it address) due.same_writes ∙ outside)
               ∙ due.same_mem address outside;
-          no_more =
-              let step = row.never_more may in
-              let before = due.no_more in
-              omega;
+          no_more = let step = row.never_more may in let before = due.no_more in omega;
           same_end =
-              row.overwrites.ignores next new mem
-                (λ address outside.
-                  other address (sym (ap (λ it. it address) writes) ∙ outside)
-                  ∙ sym (ap (λ it. it address) kept.mem))
+              row.overwrites.ignores next new mem (λ address outside.
+                other address (sym (ap (λ it. it address) writes) ∙ outside)
+                ∙ sym (ap (λ it. it address) kept.mem))
               ∙ row.same_end next may due.same_end;
         }
 
@@ -426,9 +427,7 @@ mod _ {host : Host} {image : Image} (rights : Rights) {view : View} {encoding : 
   pub part_may_run :
       enters_kernel instruction ≡ false
       → IsInSubset host.uses_avx512 instruction
-      → ((left : Core view.isa)
-          → Came row core left
-          → KeepsAtomicity host image rights pc left.gpr)
+      → ((left : Core view.isa) → Came row core left → KeepsAtomicity host image rights pc left.gpr)
       → MayRun host image rights cpu
   unfolding MayRun
   part_may_run stays is_in is_atomic =
@@ -451,33 +450,28 @@ mod _ {host : Host} {image : Image} (rights : Rights) {view : View} {encoding : 
       → (new : Cpu Registers) → Step host image rights cpu new
       → Shows host view after.core after.pc new
         ⊎ ((left : Core view.isa) × IsUnfinished row core next after left
-          × (row.to_do (without_memory left) < row.to_do (without_memory core))
-          × Shows host view left pc new)
+            × (row.to_do (without_memory left) < row.to_do (without_memory core))
+            × Shows host view left pc new)
   part_steps unwritten _ (retires attempt now r earlier gets retired) =
       let due = stays_due _ earlier in
       let ended = subst (λ rest. GetsTo attempt (record now { rest = rest })) retired gets in
       elim ((retry_is_on_track due attempt _ ended).1) [
-        | inl related ↦
-          inl (shows_what_is_left attempt _ _ related λ address may_not.
-            let cannot : can_write (core.perm address) ≡ false =
-              ap (λ it. can_write (it address)) has_rights
-              ∙ can_is_granted attempt AccessKind.write address
-              ∙ may_not in
-            due.1.bytes address
-            ∙ due.2.same_mem address (
-                by_test (row.overwrites.is_written (without_memory core) address)
-                  (λ overwritten. absurd (false≢true
-                      (sym cannot
-                        ∙ row.overwrites.writable next core after ran address overwritten)))
-                  λ other. other)
-            ∙ sym (unwritten address cannot))
+        | inl related ↦ inl (
+            shows_what_is_left attempt _ _ related λ address may_not.
+              let cannot : can_write (core.perm address) ≡ false =
+                ap (λ it. can_write (it address)) has_rights
+                ∙ can_is_granted attempt AccessKind.write address
+                ∙ may_not in
+              due.1.bytes address
+              ∙ keeps_unwritable row core due.2 ran address cannot
+              ∙ sym (unwritten address cannot))
         | inr (left, (may, less), related) ↦
-          let same = λ (address : ℕ). ap (λ it. it address) (row.leaves may).mem in
-          let before = due.2.no_more in
-          inr (left, stays_unfinished row core due.2 may left.mem (λ address _. same address),
-            omega,
-            shows_what_is_left attempt _ _ related λ address _.
-              due.1.bytes address ∙ sym (same address))
+            let same = λ (address : ℕ). ap (λ it. it address) (row.leaves may).mem in
+            let before = due.2.no_more in
+            inr (left, stays_unfinished row core due.2 may left.mem λ address _. same address,
+              omega,
+              shows_what_is_left attempt _ _ related
+                λ address _. due.1.bytes address ∙ sym (same address))
       ]
 
 -- ## Instructions that stop nowhere
@@ -518,10 +512,10 @@ mod _ {host : Host} {image : Image} (rights : Rights) {view : View} {encoding : 
   unfolding Restartably_in_parts
   row_steps unwritten new step =
       elim (part_steps rights (Restartably_in_parts row) unit enabled code shown has_rights dulled
-          ran low unwritten new step) [
-        | inl shows ↦ shows
-        | inr (_, _, never, _) ↦ absurd (omega never)
-      ]
+        ran low unwritten new step) [
+          | inl shows ↦ shows
+          | inr (_, _, never, _) ↦ absurd (omega never)
+        ]
 
 -- ## Instructions that make at most one access
 

@@ -37,7 +37,7 @@ from RattleX86Arithmetic.Proofs.Counting use toNat-gatherBits
 from RattleX86Arithmetic.Proofs.Wide use sle-eq-not-slt, ule-eq-leb, ult-eq-ltb
 from RattleX86Execution.Environment use Environment, Wp
 from RattleX86Execution.Proofs.Representation use
-    Executes_restartably, Represents_of_some, Represents_of_state
+    Executes_restartably, Represents_of_some, Represents_of_state, Restartably_in_parts
 from RattleX86Execution.Proofs.Rules use Wp-bind, Wp-pure, Wp_weaken
 from RattleX86Execution.Representation use Represents
 from RattleX86Execution.User use IsEnabled
@@ -269,10 +269,10 @@ pub by_registers :
     → Wide (λ s. done (ours s)) it
 by_registers {theirs} _ does ends = record {
   run = λ next c. some (Core-at next (theirs c));
-  row = Executes_restartably (record {
+  row = Restartably_in_parts (Executes_restartably (record {
     out = λ E on c pc r m _ related _ ran _.
         Wp_weaken (does E c pc r m related on) λ _ _ _. Represents_of_state ran;
-  });
+  }));
   matches = ends;
 }
 

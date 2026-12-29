@@ -36,7 +36,7 @@ from RattleLists.Cases use same_some
 from RattleX86Arithmetic.Proofs.Packed use Agrees-Sign-extend_signed, Agrees-Sign-extend_unsigned
 from RattleX86Arithmetic.Proofs.Wide use toNat-laneAt, toNat_set_upper_half
 from RattleX86Execution.Proofs.Places use allowed_within
-from RattleX86Execution.Proofs.Representation use Represents_of_state
+from RattleX86Execution.Proofs.Representation use Represents_of_state, Restartably_in_parts
 from RattleX86Execution.Proofs.Rules use Wp-bind
 from RattleX86Instructions.Proofs.Addresses use Represents-IsAddress
 from RattleX86Instructions.Proofs.Vectors.Memory use
@@ -143,7 +143,7 @@ put_all a from is_valid =
     let row = move (Source.whole from 64) (Destination.to_mem place 64) λ n. n in
     record {
       run = vector_meaning Encoding.evex row;
-      row = record {
+      row = Restartably_in_parts (record {
         overwrites = record {
           is_written = λ c z. leb (address c.gpr place) z && ltb z (address c.gpr place + 64);
           writable = λ _ c _ ends z inside. by_bind (perform row c) _ ends λ _ stored _.
@@ -173,7 +173,7 @@ put_all a from is_valid =
                         (λ _. addr_is_64_bit (to_mem a)) refl omega (inr refl)
                         (λ _ above below. grind_qf only (above, below)) u same writes
                         λ _. Represents_of_state last)));
-      };
+      });
       matches = λ c v f next ok may.
           rw (address-eq c v f a has_address, may.0, all-eq c v f next ok from has_from)
             (stores ok);

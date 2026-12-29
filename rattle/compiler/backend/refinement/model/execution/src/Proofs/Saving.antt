@@ -134,8 +134,7 @@ mod _ {env : Environment} {Faults : Exception → Regs → Contents → Type 0} 
         saving_wp-TreeWp Invariant is_kept {Faults = Faults}
           {Then = λ result left. Then result.0 left result.1} first
           (TreeWp_weaken_both holds.out
-            (λ fault last is_paging left. on_fault fault last left is_paging)
-            λ _ _ rest. rest);
+            (λ fault last is_paging left. on_fault fault last left is_paging) λ _ _ rest. rest);
   }
 
   pub SavingWp_of_Wp : {action : Sem A}

@@ -96,8 +96,7 @@ mod _ (host : Host) (image : Image) (start : ℕ) (code : List Instruction) wher
       (readable writable : ℕ → Bool) → Cpu Real → List Instruction → Registers → Memory → Type 0
   LeadsTo readable writable cpu rest s m =
       Leads (x86_chip host) image (plain readable writable)
-        (λ after. Before rest s after.registers × (after.bytes ≡ m))
-        cpu
+        (λ after. Before rest s after.registers × (after.bytes ≡ m)) cpu
 
   pub record Follows (readable writable : ℕ → Bool) (cpu : Cpu Real) (rest : List Instruction)
       (s : Registers) : Type 1 where

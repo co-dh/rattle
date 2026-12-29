@@ -34,7 +34,8 @@ from RattleLemmas.Proofs.Instructions.Running use reading2_ran
 from RattleLists.Cases use same_some
 from RattleX86Arithmetic.Proofs.Wide use toNat-lowBits
 from RattleX86Decoding.Decoding use Decodes
-from RattleX86Execution.Proofs.Representation use Executes_restartably
+from RattleX86Execution.Proofs.Representation use
+    Executes_restartably, Restartably_in_parts
 from RattleX86Execution.Proofs.Rules use Wp-bind, Wp-gpr
 from RattleX86Instructions.Proofs.Operands use Wp-read
 from RattleX86Instructions.Proofs.Registers use
@@ -137,13 +138,13 @@ pub bzhi_performs : (w : Width) (to : Register) (from : Operand) (count : Regist
 unfolding perform
 bzhi_performs width32 to from count is_valid = record {
   run = vector_meaning Encoding.legacy (row width32 to from count);
-  row = Executes_restartably (Executes_of_PerformsVector _ (does width32 to from count is_valid));
+  row = Restartably_in_parts (Executes_restartably (Executes_of_PerformsVector _ (does width32 to from count is_valid)));
   matches = λ c v f next ok. reading c v f next ok size32 from _ _ is_valid λ raw reads _.
       rw reads (sets c v f next ok to unknown_flags (kept-eq 32 raw _) agrees_unknown);
 }
 bzhi_performs width64 to from count is_valid = record {
   run = vector_meaning Encoding.legacy (row width64 to from count);
-  row = Executes_restartably (Executes_of_PerformsVector _ (does width64 to from count is_valid));
+  row = Restartably_in_parts (Executes_restartably (Executes_of_PerformsVector _ (does width64 to from count is_valid)));
   matches = λ c v f next ok. reading c v f next ok size64 from _ _ is_valid λ raw reads small.
       rw reads (
         sets c v f next ok to unknown_flags (kept-eq 64 raw _ ∙ rw (mod-eq_of_lt small))

@@ -3,7 +3,9 @@
 
 -- The processor's rule, for an operation that is proved of the model itself.
 
-from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Follows use Leads, goes_on, stops_here
+from Rattle.assembler_theory.specs.Chip use x86_chip
 from Rattle.assembly_theory.specs.Direct use bzhi, vector_instr, wide_instr
 from Rattle.assembly_theory.specs.Follows use HasBytes, IsVersion3
 from Rattle.assembly_theory.specs.Lemmas.Direct.All use vector_performs, wide_performs
@@ -14,10 +16,11 @@ from Rattle.assembly_theory.specs.Translation use is_lacking
 from Rattle.x64.specs.Operand use byte
 from Rattle.x64.specs.State use Core, State
 from Rattle.x64_performs.specs.Lemmas.Performs use Known-dull, dull, dull_twice, view
-from Rattle.x86_processor.specs.Instruction use Host, MayRun, Registers, Step
+from Rattle.x86_processor.specs.Instruction use Host, Registers
 from Rattle.x86_processor.specs.Lemmas.Attempt use permissions
 from Rattle.x86_processor.specs.Lemmas.Execute use byte_at, same_length
-from Rattle.x86_processor.specs.Lemmas.Rows use Enables, Shows, row_may_run, row_steps
+from Rattle.x86_processor.specs.Lemmas.Rows use
+    Enables, Shows, keeps_unwritable, part_may_run, part_steps
 from Rattle.x86_processor.specs.Lemmas.Text use HasInstruction, enters_kernel
 from Rattle.x86_processor.specs.Subset use
     IsInSubset, is_ordinary_family, is_ordinary_unit, is_plain_avx512
@@ -34,6 +37,7 @@ from RattleFunction.Processor use Cpu, Image, plain
 from RattleLemmas.Memory use can_write
 from RattleLemmas.Processor use set_flags
 from RattleX86Decoding.Decoding use Decodes
+from RattleX86Execution.Representation use ExecutesInParts, without_memory
 from RattleX86Instructions.Vectors use enables_unit
 from RattleX86Words.Proofs.Words use toNat-ofNat_of_lt
 from X86.Base.Bits use toNat
@@ -48,8 +52,8 @@ from native.List use length
 from std.Bool use Bool, false, true
 from std.List use map
 from std.Logic use inl, inr
-from std.Option use some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Option use Option, some
+from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 pub record IsDirect (host : Host) (it : Operation) : Type 1 where
   pub instr : Instr
@@ -174,9 +178,50 @@ mod _ {host : Host} (is_recent : IsVersion3 host) where
     is_allowed = inl (refl, refl);
   }
 
+-- Each attempt that stops part way leaves less to do, so there are only so many.
+mod _ {host : Host} {image : Image} {encoding : Encoding} {f : ℕ → Core → Option State}
+    {instruction : Instr} {Goal : Cpu Registers → Type 0} (readable writable : ℕ → Bool)
+    (row : ExecutesInParts view encoding f instruction)
+    (unit : enables_unit encoding (Instr-unit instruction) ≡ true) (enabled : Enables host encoding)
+    {pc next : ℕ} {after : State} (code : HasInstruction host image pc instruction next)
+    (low : after.pc < 2 ^ 47) (stays : enters_kernel instruction ≡ false)
+    (is_in : IsInSubset host.uses_avx512 instruction)
+    (ends : (new : Cpu Registers) → Shows host view after.core after.pc new → Goal new) where
+  every_attempt : (most : ℕ) (left : Core)
+      → row.to_do (without_memory left) < most
+      → {cpu : Cpu Registers} → Shows host view left pc cpu
+      → left.perm ≡ permissions image (plain readable writable)
+      → view.forget row.is_lost left.flags ≡ left.flags
+      → f next left ≡ some after
+      → ((address : ℕ)
+          → can_write (left.perm address) ≡ false
+          → after.core.mem address ≡ left.mem address)
+      → Leads (x86_chip host) image (plain readable writable) Goal cpu
+  every_attempt zero _ never _ _ _ _ _ = absurd (omega never)
+  every_attempt (suc most) left few {cpu} shown has_rights dulled ran unwritten =
+      let rights = plain readable writable in
+      (part_may_run rights row unit enabled code shown has_rights dulled ran low stays is_in
+          λ _ _ _ never. absurd (cc only never),
+        λ new step.
+          elim (part_steps rights row unit enabled code shown has_rights dulled ran low unwritten
+            new step) [
+              | inl shows ↦ stops_here (ends new shows)
+              | inr (now, due, fewer, shows) ↦
+                  let again =
+                    every_attempt most now (omega only (few, fewer)) shows (due.perm ∙ has_rights)
+                      (subst⁻¹ (λ flags. view.forget row.is_lost flags ≡ flags) due.flags dulled)
+                      due.same_end
+                      λ address cannot.
+                        let same = ap (λ it. can_write (it address)) (sym due.perm) ∙ cannot in
+                        unwritten address same
+                        ∙ sym (keeps_unwritable row left due ran address same) in
+                  goes_on again.0 again.1
+            ])
+
 pub executes_directly :
     {host : Host} {image : Image} {pc : ℕ} {it : Operation} {core : Core} {after : State}
-    {cpu : Cpu Registers} (readable writable : ℕ → Bool) (direct : IsDirect host it)
+    {cpu : Cpu Registers} {Goal : Cpu Registers → Type 0} (readable writable : ℕ → Bool)
+    (direct : IsDirect host it)
     → let next = pc + length (bytes_of (form_of it)) in
       HasBytes image pc (bytes_of (form_of it))
       → Shows host view core pc cpu
@@ -186,12 +231,10 @@ pub executes_directly :
       → ((address : ℕ)
           → can_write (core.perm address) ≡ false
           → after.core.mem address ≡ core.mem address)
-      → MayRun host image (plain readable writable) cpu
-        × ((new : Cpu Registers)
-            → Step host image (plain readable writable) cpu new
-            → Shows host view after.core after.pc new)
+      → ((new : Cpu Registers) → Shows host view after.core after.pc new → Goal new)
+      → Leads (x86_chip host) image (plain readable writable) Goal cpu
 executes_directly {host} {image} {pc} {it} {core} {cpu} readable writable direct has shown
-      has_rights ran is_next unwritten =
+      has_rights ran is_next unwritten ends =
     let own = bytes_of (form_of it) in
     let row = direct.performs.row in
     let code : HasInstruction host image pc direct.instr (pc + length own) = record {
@@ -204,7 +247,8 @@ executes_directly {host} {image} {pc} {it} {core} {cpu} readable writable direct
       ends = ap (pc +◌) (same_length own);
     } in
     -- A page fault may spoil the flags that the instruction overwrites.
-    let is_shown : Shows host view (set_flags core (dull row.is_lost core.flags)) pc cpu = record {
+    let start = set_flags core (dull row.is_lost core.flags) in
+    let is_shown : Shows host view start pc cpu = record {
       rip = shown.rip;
       gpr = shown.gpr;
       flags = Known-dull row.is_lost shown.flags;
@@ -212,10 +256,7 @@ executes_directly {host} {image} {pc} {it} {core} {cpu} readable writable direct
       mask = shown.mask;
       bytes = shown.bytes;
     } in
-    let runs = row.ignores_lost _ core ∙ ran in
-    (row_may_run (plain readable writable) row direct.has_unit direct.is_enabled code is_shown
-        has_rights (dull_twice row.is_lost core.flags) runs (omega only (is_next, has.is_low))
-        direct.stays direct.is_allowed λ _ never. absurd (cc only never),
-      row_steps (plain readable writable) row direct.has_unit direct.is_enabled code is_shown
-        has_rights (dull_twice row.is_lost core.flags) runs (omega only (is_next, has.is_low))
-        unwritten)
+    every_attempt readable writable row direct.has_unit direct.is_enabled code
+      (omega only (is_next, has.is_low)) direct.stays direct.is_allowed ends
+      (suc (row.to_do (without_memory start))) start omega is_shown has_rights
+      (dull_twice row.is_lost core.flags) (row.ignores_lost _ core ∙ ran) unwritten

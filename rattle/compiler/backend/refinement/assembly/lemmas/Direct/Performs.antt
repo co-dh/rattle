@@ -26,8 +26,8 @@ from RattleLemmas.Instructions use Destination, MicroOp, Source, gives, perform,
 from RattleLemmas.Processor use get_whole
 from RattleX86Arithmetic.Proofs.Lanes use toNat-ofLanes_joined
 from RattleX86Arithmetic.Proofs.Tabulation use Tabulates-map, Tabulates-range
-from RattleX86Execution.Proofs.Representation use Executes_restartably
-from RattleX86Execution.Representation use ExecutesRestartably
+from RattleX86Execution.Proofs.Representation use Executes_restartably, Restartably_in_parts
+from RattleX86Execution.Representation use ExecutesInParts
 from RattleX86Instructions.Operands use IsAddress
 from RattleX86Instructions.Proofs.Vectors.Operations use
     Executes_of_PerformsVector, PerformsVector_of_eq
@@ -52,7 +52,7 @@ from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
 pub record Performs (step : Registers → Step) (encoding : Encoding) (it : Instr) : Type 1 where
   pub run : (next : ℕ) → Backend.Core → Option Backend.State
-  pub row : ExecutesRestartably view encoding run it
+  pub row : ExecutesInParts view encoding run it
   pub matches : (c : Backend.Core) (v : ℕ → ℕ) (f : Flags) (next : ℕ)
       → IsSound c v f
       → Matches c.perm next (run next c) (step (seen c v f)) c.mem
@@ -71,7 +71,7 @@ pub by_row : {step : Registers → Step} {it : Instr} (row : MicroOp isa)
     → Wide step it
 by_row {it} row does matches = record {
   run = vector_meaning Encoding.evex row;
-  row = Executes_restartably (Executes_of_PerformsVector it does);
+  row = Restartably_in_parts (Executes_restartably (Executes_of_PerformsVector it does));
   matches = matches;
 }
 

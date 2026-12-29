@@ -69,7 +69,7 @@ pub record Chip : Type 1 where
 mod _ (chip : Chip) (image : Image) (rights : Rights) (Goal : Cpu chip.Registers → Type 0) where
   -- Every way that the code can go gets here, after finitely many steps within these rights.
   pub data Arrives : Cpu chip.Registers → Type 0 where
-    is_there : {cpu : Cpu chip.Registers} → Goal cpu → Arrives cpu
+    stops_here : {cpu : Cpu chip.Registers} → Goal cpu → Arrives cpu
     goes_on : {cpu : Cpu chip.Registers}
         → chip.MayRun image rights cpu
         → ((after : Cpu chip.Registers) → chip.Step image rights cpu after → Arrives after)

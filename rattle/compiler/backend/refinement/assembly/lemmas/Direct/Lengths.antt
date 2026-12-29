@@ -25,7 +25,8 @@ from RattleLemmas.Instructions use Destination, Source, gives, reading3
 use RattleLemmas.Processor as Core
 from RattleLists.Cases use same_some
 from RattleX86Execution.Environment use CanFault, Environment, Wp
-from RattleX86Execution.Proofs.Representation use Executes_restartably
+from RattleX86Execution.Proofs.Representation use
+    Executes_restartably, Restartably_in_parts
 from RattleX86Execution.Representation use Represents
 from RattleX86Execution.User use IsEnabled
 from RattleX86Instructions.Proofs.Vectors.AnyLength use Wp-readSource_any, widest
@@ -247,7 +248,7 @@ mod _ (length : V.Length) (n : ℕ) where
           } in
           record {
             run = vector_meaning (encoding_of length) row;
-            row = Executes_restartably (Executes_of_PerformsVector it does);
+            row = Restartably_in_parts (Executes_restartably (Executes_of_PerformsVector it does));
             matches = λ c v f next ok. fetching _ _ from ok has_from λ b reads.
                 let x = value (v first) (v second) b in
                 rw (reads, all-eq c v f next ok first (grind_qf only is_valid),

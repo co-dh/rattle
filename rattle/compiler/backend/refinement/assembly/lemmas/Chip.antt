@@ -4,10 +4,11 @@
 -- x86-64 does what the small machine says.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Follows use stops_here
 from Rattle.assembler_theory.specs.Lemmas.Encodes use by_cases
 from Rattle.assembler_theory.specs.Lemmas.Executes use is_below
 from Rattle.assembly_theory.specs.Follows use
-    Before, Follows, HasBytes, HasCode, IfKnown, IsAt, IsVersion3, Leads, Shows, Within, enabled
+    Before, Follows, HasBytes, HasCode, IfKnown, IsAt, IsVersion3, LeadsTo, Shows, Within, enabled
 from Rattle.assembly_theory.specs.Lemmas.Direct.Rule use
     IsDirect, bzhi_is_direct, executes_directly, vector_is_direct, wide_is_direct
 from Rattle.assembly_theory.specs.Lemmas.Encodes use bytes_of-eq, four_bytes, is_encodable, is_fit
@@ -321,13 +322,13 @@ mod _ (host : Host) {image : Image} {start : ℕ} {code : List Instruction}
         → Shows host old pc cpu.registers
         → IsAt start code rest to
         → Gives to (exec i next (core_for old)) s m
-        → Leads host image start code readable writable cpu rest s m
+        → LeadsTo host image start code readable writable cpu rest s m
     leads i {next} {to} {rest} {old} {s} {m} is_there shows arrives = by_result _ refl
       where
         by_result : (found : Option Backend.State)
             → exec i next (core_for old) ≡ found
             → Gives to found s m
-            → Leads host image start code readable writable cpu rest s m
+            → LeadsTo host image start code readable writable cpu rest s m
         by_result none _ never = absurd never
         by_result (some _) ran ends =
             let (may_run, steps) =
@@ -335,7 +336,7 @@ mod _ (host : Host) {image : Image} {start : ℕ} {code : List Instruction}
             (may_run,
               λ after step.
                 let it = shows_after host image (steps after step) ends in
-                ((to, arrives, it.0), it.1))
+                stops_here ((to, arrives, it.0), it.1))
 
     stays : {s : Registers} {pc : ℕ}
         → Shows host s pc cpu.registers
@@ -388,7 +389,7 @@ mod _ (host : Host) {image : Image} {start : ℕ} {code : List Instruction}
 
       runs_jump : (n : ℕ)
           → Here (jump n)
-          → Leads host image start code readable writable cpu (after_label n code) s cpu.bytes
+          → LeadsTo host image start code readable writable cpu (after_label n code) s cpu.bytes
       unfolding exec lay_head
       runs_jump n (pc, here, shows) =
           let (has, has_bytes) = has_instruction has_code here in
@@ -402,7 +403,7 @@ mod _ (host : Host) {image : Image} {start : ℕ} {code : List Instruction}
       runs_branch : (c : S.Condition) (n : ℕ) (is_taken : Bool)
           → Here (jump_if c n)
           → S.test c s.flags ≡ some is_taken
-          → Leads host image start code readable writable cpu
+          → LeadsTo host image start code readable writable cpu
               (cond is_taken (after_label n code) rest)
               s cpu.bytes
       unfolding exec
@@ -418,7 +419,7 @@ mod _ (host : Host) {image : Image} {start : ℕ} {code : List Instruction}
 
           by_way : (way : Bool)
               → holds (to_cond c) given.flags ≡ some way
-              → Leads host image start code readable writable cpu
+              → LeadsTo host image start code readable writable cpu
                   (cond way (after_label n code) rest)
                   s cpu.bytes
           by_way true goes =
@@ -457,7 +458,7 @@ mod _ (host : Host) {image : Image} {start : ℕ} {code : List Instruction}
               subst (λ own. Matches given.perm next result (step_of it own) cpu.bytes) same matches)
 
         by_translation :
-            is_translated it ≡ true → Leads host image start code readable writable cpu rest s' m'
+            is_translated it ≡ true → LeadsTo host image start code readable writable cpu rest s' m'
         by_translation is_valid =
             leads (to_inst it)
               (has_inst host image (to_inst it) (has_instruction has_code here).1
@@ -476,34 +477,32 @@ mod _ (host : Host) {image : Image} {start : ℕ} {code : List Instruction}
             matches (wide _) = λ never. absurd (cc only never)
             matches clear_high_halves = λ _. clears given s.vector s.flags next ok
 
-        directly : IsDirect host it → Leads host image start code readable writable cpu rest s' m'
+        directly : IsDirect host it → LeadsTo host image start code readable writable cpu rest s' m'
         directly direct =
             by_result _ refl (gives _ (direct.performs.matches given s.vector s.flags next ok))
           where
             by_result : (found : Option Backend.State)
                 → direct.performs.run next given ≡ found
                 → Gives next found s' m'
-                → Leads host image start code readable writable cpu rest s' m'
+                → LeadsTo host image start code readable writable cpu rest s' m'
             by_result none _ never = absurd never
             by_result (some _) ran ends =
-                let (may_run, steps) =
-                  executes_directly readable writable direct (has_instruction has_code here).1
-                    (is_shown shows) refl ran ends.is_next
-                    λ address may_not.
-                      (λ j. ends.has_memory j address)
-                      ∙ keeps_others rights _ _ s' m' takes address
-                          λ may. grind_qf only (may_not, (may_write image within address may).0) in
-                (may_run,
-                  λ after step.
-                    let left = shows_after host image (steps after step) ends in
-                    ((next, at_next here, left.0), left.1))
+                executes_directly readable writable direct (has_instruction has_code here).1
+                  (is_shown shows) refl ran ends.is_next
+                  (λ address may_not.
+                    (λ j. ends.has_memory j address)
+                    ∙ keeps_others rights _ _ s' m' takes address
+                        λ may. grind_qf only (may_not, (may_write image within address may).0))
+                  λ _ shows_it.
+                    let left = shows_after host image shows_it ends in
+                    ((next, at_next here, left.0), left.1)
 
       runs_operation : (it : Operation) (rights : Rights) (s' : Registers) (m' : Memory)
           → Here (perform it)
           → ((address : ℕ) → cpu.bytes address < 256)
           → Within rights readable writable
           → Takes rights (step_of it s) cpu.bytes s' m'
-          → Leads host image start code readable writable cpu rest s' m'
+          → LeadsTo host image start code readable writable cpu rest s' m'
       runs_operation (wide it) _ s' m' (_, here, shows) are_bytes within takes =
           let can = split_and {a = exists (wide it)} (has_instruction has_code here).0 in
           directly (wide it) s' m' here shows are_bytes within takes

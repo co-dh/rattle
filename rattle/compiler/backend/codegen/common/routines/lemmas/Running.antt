@@ -7,7 +7,8 @@ from Prim use cc, grind_qf, omega, rw
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.assembler.specs.Assembler use Placement
 use Rattle.assembler.specs.Encoding
-from Rattle.assembler.specs.Follows use AllPass, Chip, Follows, Shows, core_of
+from Rattle.assembler.specs.Follows use
+    AllPass, Arrives, Chip, Follows, Shows, core_of, goes_on, stops_here
 from Rattle.assembler.specs.Lemmas.Running use after_a_step, after_an_instruction
 from Rattle.assembler.specs.Loaded use Linked
 use Rattle.assembler.specs.Machine
@@ -25,7 +26,7 @@ from Rattle.x64_routines.specs.Lemmas.Places use
 from Rattle.x64_routines.specs.Lemmas.Results use has_result
 from Rattle.x64_routines.specs.Lemmas.Steps use
     OnlyWrites, both_writes, rights_in, takes_alike, when_some
-from Rattle.x64_routines.specs.Obeys use AreBytes, HasReturn, Leads, Obeys, ours
+from Rattle.x64_routines.specs.Obeys use AreBytes, HasReturn, LeadsTo, Obeys, ours
 use RattleAssembly.Calls
 from RattleAssembly.Calls use
     Area, Entry, areas_of, frame, low, on_stack, registers_at, saved, word_at
@@ -189,12 +190,13 @@ runs_ret : (chip : Chip) (image : Image) (readable writable : ℕ → Bool) (cpu
     → let rsp = chip.register cpu.registers Rsp in
       Machine.load 8 rsp cpu.bytes < 2 ^ 47
       → AllPass readable (range rsp 8)
-      → Leads chip image readable writable cpu
-          (λ real.
-            Shows chip real
-              (Machine.load 8 rsp cpu.bytes)
-              (Machine.set_register Rsp (rsp + 8) (core_of chip cpu)))
-          cpu.bytes
+      → chip.MayRun image (plain readable writable) cpu
+        × ((after : Cpu chip.Registers)
+            → chip.Step image (plain readable writable) cpu after
+            → Shows chip after.registers
+                (Machine.load 8 rsp cpu.bytes)
+                (Machine.set_register Rsp (rsp + 8) (core_of chip cpu))
+              × (after.bytes ≡ cpu.bytes))
 unfolding Encoding.encode Encoding.head Encoding.rex_prefix Encoding.opcode_bytes
 runs_ret chip image readable writable cpu follows has_ret are_bytes has_bytes can_return reads =
     let pc = chip.program_counter cpu.registers in
@@ -623,7 +625,7 @@ mod _ {linked : Linked} {host : Host linked} (this : Called host) (code : List I
     }
 
     run_instruction : (cpu : Cpu host.chip.Registers) (next : Running) (bytes : ℕ → ℕ)
-        → Leads host.chip host.setting.image
+        → LeadsTo host.chip host.setting.image
             (readable this ready)
             (writable this ready)
             cpu
@@ -631,24 +633,37 @@ mod _ {linked : Linked} {host : Host linked} (this : Called host) (code : List I
             bytes
         → Same next.memory bytes × OnlyWrites (the_areas this ready) this.start.cpu.bytes bytes
         → GoesTo (goal_from origin) cpu (after_round (inl next))
-    run_instruction _ next _ leads tracks = record {
+    run_instruction first next bytes leads tracks = record {
       reaches = λ steps instructions counts. by_instruction leads.0 λ after went.
-          let (before, has_bytes) = leads.1 after went in
-          let still =
-            subst⁻¹
-              (λ bytes.
-                Same next.memory bytes
-                × OnlyWrites (the_areas this ready) this.start.cpu.bytes bytes)
-              has_bytes tracks in
-          (next_round (after_an_instruction (goal_from origin)) after next (record {
-            reaches = λ more_steps more_instructions moved. arrives (
-                inr (omega only moved,
-                  inl (
-                    at_round ready next after more_steps more_instructions
-                      (before, still.0, still.1))));
-          })).reaches
-            steps (suc instructions) (omega only counts);
+          (runs_on after (leads.1 after went)).reaches steps (suc instructions) (omega only counts);
     }
+      where
+        runs_on : (cpu : Cpu host.chip.Registers)
+            → Arrives host.chip host.setting.image
+                (plain (readable this ready) (writable this ready))
+                (λ after.
+                  obeys.Before next.rest next.registers after.registers × (after.bytes ≡ bytes))
+                cpu
+            → GoesTo (after_an_instruction (goal_from origin)) cpu (after_round (inl next))
+        runs_on cpu (stops_here (before, has_bytes)) =
+            let still =
+              subst⁻¹
+                (λ bytes.
+                  Same next.memory bytes
+                  × OnlyWrites (the_areas this ready) this.start.cpu.bytes bytes)
+                has_bytes tracks in
+            next_round (after_an_instruction (goal_from origin)) cpu next (record {
+              reaches = λ more_steps more_instructions moved. arrives (
+                  inr (omega only moved,
+                    inl (
+                      at_round ready next cpu more_steps more_instructions
+                        (before, still.0, still.1))));
+            })
+        runs_on cpu (goes_on may_run steps_on) = record {
+          reaches = λ steps instructions counts. by_instruction may_run λ after went.
+              (runs_on after (steps_on after went)).reaches steps (suc instructions)
+                (omega only counts);
+        }
 
     by_advance : (cpu : Cpu host.chip.Registers) (now : Running)
         → ((outcome : Running ⊎ (Registers × Asm.Memory))
