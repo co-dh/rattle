@@ -28,7 +28,8 @@ from RattleX86Execution.Proofs.Representation use
     Represents-set_mem, Represents-with_flags, Represents-with_raised, Represents_is_user
 from RattleX86Execution.Proofs.Saving use saving_wp-TreeWp
 from RattleX86Execution.Proofs.Trees use TreeWp_weaken_both
-from RattleX86Execution.Representation use ExecutesRestartably, Represents, View, without_memory
+from RattleX86Execution.Representation use
+    ExecutesInParts, ExecutesRestartably, KeepsRest, Represents, View, without_memory
 from RattleX86Execution.User use IsEnabled, fixed_part
 from RattleX86Instructions.Atomicity use at_most_once
 from RattleX86Instructions.Cycle use IsAt, IsCode
@@ -49,6 +50,7 @@ use X86.Std.List as L
 from X86.Syntax.Instr use Instr
 from X86.Syntax.Operand use Encoding
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.Logic use ◌⊎◌
 from std.Option use Option, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
@@ -368,6 +370,59 @@ mod _ {host : Host} {image : Image} (rights : Rights) {view : View} {encoding : 
                   (sym cannot ∙ row.overwrites.writable next core after ran address overwritten)))
               λ other. other)
         ∙ sym (unwritten address cannot)
+
+-- ## Instructions that may stop part way
+
+-- What earlier attempts can have made of `core`. Each may have left some registers and bytes.
+pub data Came {view : View} {encoding : Encoding} {f : ℕ → Core view.isa → Option (State view.isa)}
+    {instruction : Instr} (row : ExecutesInParts view encoding f instruction) (core : Core view.isa)
+    : Core view.isa → Type 0 where
+  not_yet : Came row core core
+  again : {before left : Core view.isa}
+      → Came row core before
+      → row.MayLeave before left
+      → (mem : ℕ → ℕ)
+      → Came row core (set_mem left mem)
+
+mod _ {host : Host} {image : Image} (rights : Rights) {view : View} {encoding : Encoding}
+    {f : ℕ → Core view.isa → Option (State view.isa)} {instruction : Instr}
+    (row : ExecutesInParts view encoding f instruction)
+    (unit : enables_unit encoding (Instr-unit instruction) ≡ true) (enabled : Enables host encoding)
+    {core : Core view.isa} {pc next : ℕ} {after : State view.isa} {cpu : Cpu Registers}
+    (code : HasInstruction host image pc instruction next) (shown : Shows host view core pc cpu)
+    (has_rights : core.perm ≡ permissions image rights)
+    (dulled : view.forget row.is_lost core.flags ≡ core.flags) (ran : f next core ≡ some after)
+    (low : after.pc < 2 ^ 47) where
+  -- From here the instruction still gives what it gave from `core`.
+  pub record IsUnfinished (left : Core view.isa) : Type 0 where
+    pub came : Came row core left
+    pub rest : KeepsRest core (set_mem left core.mem)
+    pub same_writes :
+        row.overwrites.is_written (without_memory left)
+        ≡ row.overwrites.is_written (without_memory core)
+    pub same_mem : (address : ℕ)
+        → row.overwrites.is_written (without_memory core) address ≡ false
+        → left.mem address ≡ core.mem address
+    pub same_end : f next left ≡ some after
+
+  pub part_may_run :
+      enters_kernel instruction ≡ false
+      → IsInSubset host.uses_avx512 instruction
+      → ((left : Core view.isa) → Came row core left → KeepsAtomicity host image rights pc left.gpr)
+      → MayRun host image rights cpu
+  part_may_run stays is_in is_atomic = ?part_may_run
+
+  -- One attempt that ends has done all of it, or some of it.
+  pub part_steps :
+      ((address : ℕ)
+        → can_write (core.perm address) ≡ false
+        → after.core.mem address ≡ core.mem address)
+      → (new : Cpu Registers) → Step host image rights cpu new
+      → Shows host view after.core after.pc new
+        ⊎ ((left : Core view.isa) × IsUnfinished left
+          × (row.to_do (without_memory left) < row.to_do (without_memory core))
+          × Shows host view left pc new)
+  part_steps unwritten new step = ?part_steps
 
 -- ## Instructions that make at most one access
 

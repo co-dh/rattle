@@ -4,8 +4,10 @@
 -- What it means for x86-64 to run assembled code as the small machine does.
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Follows use Leads
+from Rattle.assembler_theory.specs.Chip use x86_chip
 from Rattle.assembly_theory.specs.Features use FEATURES
-from Rattle.x86_processor.specs.Instruction use Host, MayRun, Registers as Real, Step
+from Rattle.x86_processor.specs.Instruction use Host, Registers as Real
 from RattleAssembly.Encoding use assemble, size_of
 from RattleAssembly.Machine use
     Instruction, Memory, Rights, Takes, after_label, jump, jump_if, label, perform
@@ -88,28 +90,28 @@ mod _ (host : Host) (image : Image) (start : ℕ) (code : List Instruction) wher
   abbrev pub Before : List Instruction → Registers → Real → Type 0
   Before rest s real = (pc : ℕ) × IsAt start code rest pc × Shows host s pc real
 
-  -- The next instruction keeps to its rights, and leaves the processor before `rest`.
-  abbrev pub Leads :
+  -- The next instruction keeps to its rights, and leaves the processor before `rest`. It may stop
+  -- part way and run again, some number of times.
+  abbrev pub LeadsTo :
       (readable writable : ℕ → Bool) → Cpu Real → List Instruction → Registers → Memory → Type 0
-  Leads readable writable cpu rest s m =
-      MayRun host image (plain readable writable) cpu
-      × ((after : Cpu Real)
-          → Step host image (plain readable writable) cpu after
-          → Before rest s after.registers × (after.bytes ≡ m))
+  LeadsTo readable writable cpu rest s m =
+      Leads (x86_chip host) image (plain readable writable)
+        (λ after. Before rest s after.registers × (after.bytes ≡ m))
+        cpu
 
   pub record Follows (readable writable : ℕ → Bool) (cpu : Cpu Real) (rest : List Instruction)
       (s : Registers) : Type 1 where
     pub passes : (n : ℕ) → Before (label n ∷ rest) s cpu.registers → Before rest s cpu.registers
     pub jumps : (n : ℕ)
         → Before (jump n ∷ rest) s cpu.registers
-        → Leads readable writable cpu (after_label n code) s cpu.bytes
+        → LeadsTo readable writable cpu (after_label n code) s cpu.bytes
     pub branches : (c : Condition) (n : ℕ) (is_taken : Bool)
         → Before (jump_if c n ∷ rest) s cpu.registers
         → test c s.flags ≡ some is_taken
-        → Leads readable writable cpu (cond is_taken (after_label n code) rest) s cpu.bytes
+        → LeadsTo readable writable cpu (cond is_taken (after_label n code) rest) s cpu.bytes
     pub performs : (it : Operation) (rights : Rights) (s' : Registers) (m' : Memory)
         → Before (perform it ∷ rest) s cpu.registers
         → ((address : ℕ) → cpu.bytes address < 256)
         → Within rights readable writable
         → Takes rights (step_of it s) cpu.bytes s' m'
-        → Leads readable writable cpu rest s' m'
+        → LeadsTo readable writable cpu rest s' m'

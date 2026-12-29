@@ -4,10 +4,11 @@
 -- What it means for the model's state to stand for a backend's `Core`, and for an instruction to
 -- do what a function on cores does.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleLemmas.Memory use can_write, unmapped
 from RattleLemmas.Processor use Architecture, Core, State, set_flags, set_mem
-from RattleX86Execution.Environment use CanFault, CanFaultAfterStores, Environment, HasBytes, Wp
+from RattleX86Execution.Environment use
+    CanFault, CanFaultAfterStores, Environment, HasBytes, IsPaging, SavingWp, Wp
 from RattleX86Execution.User use IsEnabled, fixed_part, with_flags
 from X86.Base.Address use Contents
 from X86.Base.Bits use ofNat, toNat
@@ -19,6 +20,7 @@ from X86.State.Control use Flag, Flags
 from X86.State.Regs use Gpr-ofNumber, Regs
 from X86.Syntax.Instr use Instr
 from X86.Syntax.Operand use Encoding
+from std.Logic use ◌⊎◌
 
 -- How a backend sees the flags. It may know only some of them.
 pub record View : Type 1 where
@@ -85,6 +87,36 @@ pub record Overwrites {I : Architecture} (meaning : Meaning I) : Type 0 where
           → bytes address ≡ core.mem address)
       → meaning next (set_mem core bytes) ≡ meaning next core
 
+-- ## Stopping part way
+
+-- An instruction that stops part way changes only registers that hold values.
+pub record KeepsRest {I : Architecture} (core left : Core I) : Type 0 where
+  pub flags : left.flags ≡ core.flags
+  pub mem : left.mem ≡ core.mem
+  pub perm : left.perm ≡ core.perm
+
+-- These registers and this memory stand for some core that may be left, still at the instruction.
+abbrev pub IsLeft : (view : View)
+    → Environment
+    → (MayLeave : Core view.isa → Type 0) (pc : ℕ) → Regs
+    → Contents
+    → Type 0
+IsLeft view env MayLeave pc regs memory =
+    (left : Core view.isa) × MayLeave left × Represents view env left pc regs memory
+
+-- The registers of these states may be saved for the next attempt, and harmless changes keep them.
+pub record CanBeSaved (view : View) (env : Environment) (MayLeave : Core view.isa → Type 0) (pc : ℕ)
+    (memory : Contents) : Type 0 where
+  pub may_save : (left : Core view.isa) (saved : Regs)
+      → MayLeave left
+      → Represents view env left pc saved memory
+      → env.space.MayBeSaved saved
+  pub keeps : (change : Regs → Regs) (left : Core view.isa) (saved : Regs)
+      → env.space.IsHarmless change
+      → MayLeave left
+      → Represents view env left pc saved memory
+      → Represents view env left pc (change saved) memory
+
 -- ## Instructions
 
 mod _ (view : View) (encoding : Encoding) where
@@ -127,3 +159,48 @@ mod _ (view : View) (encoding : Encoding) where
         → meaning next core ≡ some after
         → after.pc < 2 ^ 47
         → Wp env (Instr.exec instruction) regs memory λ _. Represents view env after.core after.pc
+
+  -- This one may also end or fault part way, with its progress in the registers, and is then run
+  -- again. Progress shows in `to_do`, so that it can't stop for ever.
+  pub record ExecutesInParts (meaning : Meaning view.isa) (instruction : Instr) : Type 1 where
+    pub overwrites : Overwrites meaning
+    pub is_lost : Flag → Bool
+    pub ignores_lost : (next : ℕ) (core : Core view.isa)
+        → meaning next (set_flags core (view.forget is_lost core.flags)) ≡ meaning next core
+    pub MayLeave : (core left : Core view.isa) → Type 0
+    pub may_stay : (core : Core view.isa) → MayLeave core core
+    pub to_do : Core view.isa → ℕ
+    pub leaves : {core left : Core view.isa} → MayLeave core left → KeepsRest core left
+    pub same_writes : {core left : Core view.isa}
+        → MayLeave core left
+        → overwrites.is_written (without_memory left) ≡ overwrites.is_written (without_memory core)
+    pub never_more : {core left : Core view.isa}
+        → MayLeave core left
+        → to_do (without_memory left) ≤ to_do (without_memory core)
+    pub same_end : (next : ℕ) {core left : Core view.isa} {after : State view.isa}
+        → MayLeave core left
+        → meaning next core ≡ some after
+        → meaning next left ≡ some after
+    pub out : (env : Environment)
+        → IsEnabled env.start encoding
+        → (core : Core view.isa) (pc next : ℕ) (saved regs : Regs) (memory : Contents)
+          (after : State view.isa)
+        → toNat env.start.rip ≡ pc
+        → Represents view env core pc saved memory
+        → Represents view env core next regs memory
+        → CanFaultAfterStores env (overwrites.is_written (without_memory core)) memory
+        → MayLeaveFlags view env (view.forget is_lost core.flags)
+        → CanBeSaved view env (MayLeave core) pc memory
+        → meaning next core ≡ some after
+        → after.pc < 2 ^ 47
+        → SavingWp env
+            (λ fault last contents.
+              IsPaging env contents fault × IsLeft view env (MayLeave core) pc last memory)
+            (Instr.exec instruction)
+            saved regs memory
+            λ _ _ last contents.
+              Represents view env after.core after.pc last contents
+              ⊎ IsLeft view env
+                  (λ left.
+                    MayLeave core left × to_do (without_memory left) < to_do (without_memory core))
+                  pc last contents
