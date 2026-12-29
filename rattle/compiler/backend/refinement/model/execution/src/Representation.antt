@@ -204,3 +204,20 @@ mod _ (view : View) (encoding : Encoding) where
                   (λ left.
                     MayLeave core left × to_do (without_memory left) < to_do (without_memory core))
                   pc last contents
+
+-- A step of such an instruction ends after it, or at it with less to do.
+abbrev pub EndsInPart : (view : View)
+    → Environment
+    → {encoding : Encoding} {meaning : Meaning view.isa} {instruction : Instr}
+      (executes : ExecutesInParts view encoding meaning instruction) (core : Core view.isa)
+      (after : State view.isa) (pc : ℕ)
+    → Regs
+    → Contents
+    → Type 0
+EndsInPart view env executes core after pc last contents =
+    Represents view env after.core after.pc last contents
+    ⊎ IsLeft view env
+        (λ left.
+          executes.MayLeave core left
+          × executes.to_do (without_memory left) < executes.to_do (without_memory core))
+        pc last contents

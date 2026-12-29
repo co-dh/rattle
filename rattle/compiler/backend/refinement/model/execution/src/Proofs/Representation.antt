@@ -7,10 +7,12 @@ from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from RattleLemmas.Processor use Core, State, at, set_flags, set_mem
 from RattleLists.Cases use same_some
 from RattleX86Execution.Environment use Environment, HasBytes
-from RattleX86Execution.Proofs.Rules use CanFault_of_stores
+from RattleX86Execution.Proofs.Rules use CanFault_of_stores, Wp_weaken
+from RattleX86Execution.Proofs.Saving use SavingWp_of_Wp_keeping
 from RattleX86Execution.Proofs.User use IsUserState_of_fixed
 from RattleX86Execution.Representation use
-    Executes, ExecutesRestartably, Meaning, Overwrites, Represents, View
+    Executes, ExecutesInParts, ExecutesRestartably, Meaning, Overwrites, Represents, View,
+    without_memory
 from RattleX86Execution.User use IsUserState, fixed_part, with_flags, with_raised, with_rip
 from X86.Base.Address use Contents
 from X86.Base.Bits use Bits, toNat
@@ -22,6 +24,7 @@ from X86.Std.BitVec use toNat_lt
 from X86.Syntax.Instr use Instr
 from X86.Syntax.Operand use Encoding
 from std.Bool use false≢true
+from std.Logic use inl
 from std.Path use ap, fun_ext, refl, ◌∙◌, ◌≡◌
 
 mod _ {view : View} {env : Environment} {core : Core view.isa} {pc : ℕ} {regs : Regs}
@@ -102,4 +105,37 @@ mod _ {view : View} {meaning : Meaning view.isa} where
     out = λ env is_enabled core next regs memory after represents can_fault _.
         executes.out env is_enabled core next regs memory after represents
           (CanFault_of_stores can_fault);
+  }
+
+  -- An instruction that stops nowhere leaves only what it began with.
+  unfoldable pub Restartably_in_parts : {encoding : Encoding} {instruction : Instr}
+      → ExecutesRestartably view encoding meaning instruction
+      → ExecutesInParts view encoding meaning instruction
+  Restartably_in_parts executes = record {
+    overwrites = executes.overwrites;
+    is_lost = executes.is_lost;
+    ignores_lost = executes.ignores_lost;
+    MayLeave = λ core left. left ≡ core;
+    may_stay = λ _. refl;
+    to_do = λ _. 0;
+    leaves = λ same. record {
+      flags = ap (λ (it : Core view.isa). it.flags) same;
+      mem = ap (λ (it : Core view.isa). it.mem) same;
+      perm = ap (λ (it : Core view.isa). it.perm) same;
+    };
+    same_writes = ap λ it. executes.overwrites.is_written (without_memory it);
+    never_more = λ _. omega;
+    same_end = λ next same ran. ap (meaning next) same ∙ ran;
+    out = λ env is_enabled core pc next saved regs memory after _ is_saved represents can_fault
+            may_leave can_be_saved succeeds is_low.
+        SavingWp_of_Wp_keeping (λ last. Represents view env core pc last memory)
+          (λ change last is_harmless holds.
+            let kept = can_be_saved.keeps change core last is_harmless refl holds in
+            (can_be_saved.may_save core (change last) refl kept, kept))
+          is_saved
+          (λ _ _ _ is_paging holds. (is_paging, (core, refl, holds)))
+          (Wp_weaken
+            (executes.out env is_enabled core next regs memory after represents can_fault may_leave
+              succeeds is_low)
+            λ _ _ _ holds _ _. inl holds);
   }

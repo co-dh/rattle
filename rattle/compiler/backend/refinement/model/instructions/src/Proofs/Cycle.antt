@@ -10,11 +10,13 @@ from RattleX86Execution.Environment use
 from RattleX86Execution.Proofs.Representation use Represents_is_user
 from RattleX86Execution.Proofs.Rules use
     CanFault_of_stores, Wp-Yields, Wp-bind, Wp_of_same_tree, Wp_weaken
-from RattleX86Execution.Proofs.Saving use saving_wp-bind
+from RattleX86Execution.Proofs.Saving use
+    SavingWp-bind, SavingWp_of_Wp_keeping, SavingWp_of_same_tree, SavingWp_weaken, saving_wp-bind
 from RattleX86Execution.Proofs.Trees use
     TreeWp-ask, TreeWp-bind, TreeWp-raise, TreeWp-ret, TreeWp_weaken
 from RattleX86Execution.Representation use
-    ExecutesRestartably, MayLeaveFlags, Meaning, Represents, View, without_memory
+    CanBeSaved, EndsInPart, ExecutesInParts, IsLeft, MayLeaveFlags, Meaning, Represents, View,
+    without_memory
 from RattleX86Execution.Trees use TreeWp, saving_wp
 from RattleX86Execution.User use IsEnabled, IsUserState
 from RattleX86Instructions.Cycle use
@@ -36,6 +38,7 @@ from X86.State.Interrupt use Exception
 from X86.State.Regs use Regs
 from X86.Syntax.Instr use Instr
 from X86.Syntax.Operand use Encoding
+from std.Logic use inl, inr
 from std.Path use ◌∙◌
 
 -- ## Skipping the fetch
@@ -55,14 +58,17 @@ mod _ {env : Environment} {memory : Contents} (can_page : CanPage env memory) {A
       TreeWp-ask allowed λ _ same. rw (← same) (TreeWp-TreeLeadsTo later holds)
 
   mod _ (Faults : Exception → Regs → Contents → Type 0) (saved : Regs)
-      (only_pages : OnlyPages env Faults saved) (Then : A → Regs → Contents → Type 0)
+      (on_fault : (fault : Exception) (last : Contents)
+        → IsPaging env last fault
+        → Faults fault saved last)
+      (Then : A → Regs → Contents → Type 0)
       (holds : saving_wp env.space Faults Then rest saved memory) where
     saving_wp-TreeLeadsTo : {tree : Prog A}
         → TreeLeadsTo env memory rest tree
         → saving_wp env.space Faults Then tree saved memory
     saving_wp-TreeLeadsTo (arrives same) = rw same holds
     saving_wp-TreeLeadsTo (pages permitted may_page) =
-        only_pages.1 _ memory (IsPaging.paged_out permitted (can_page.out may_page))
+        on_fault _ memory (IsPaging.paged_out permitted (can_page.out may_page))
     saving_wp-TreeLeadsTo (translates allowed later) =
         (allowed, λ found fits. saving_wp-TreeLeadsTo (later found fits))
     saving_wp-TreeLeadsTo (fetches allowed later) =
@@ -71,44 +77,43 @@ mod _ {env : Environment} {memory : Contents} (can_page : CanPage env memory) {A
 -- ## Cycles
 
 mod _ {env : Environment} {regs : Regs} {memory : Contents} {instruction : Instr} {end : ℕ} where
-  pub Wp-instructionCycle :
-      {view : View} {encoding : Encoding} {meaning : Meaning view.isa} {core : Core view.isa}
-      {pc : ℕ} {after : State view.isa}
-      (executes : ExecutesRestartably view encoding meaning instruction)
-      → enables_unit encoding (Instr-unit instruction) ≡ true
-      → IsEnabled env.start encoding
-      → Represents view env core pc regs memory
-      → CanFaultAfterStores env (executes.overwrites.is_written (without_memory core)) memory
-      → MayLeaveFlags view env (view.forget executes.is_lost core.flags)
-      → IsAt env regs memory instruction end
-      → meaning end core ≡ some after
-      → after.pc < 2 ^ 47
-      → Wp env instructionCycle regs memory λ _. Represents view env after.core after.pc
-  unfolding dispatch
-  Wp-instructionCycle {view} {encoding} {core} {after} executes has_unit is_enabled represents
-        can_fault may_leave is_at succeeds is_low =
-      let is_user = Represents_is_user represents in
-      let (next, is_end, leads) = LeadsTo-instructionCycle is_user is_at in
-      let fetched : Represents view env core end (after_fetch regs next) memory =
-        assumption (fixed_part-after_fetch is_user next ∙ represents.same_fixed) in
-      let runs : Wp env (run instruction) (after_fetch regs next) memory
-          (λ _. Represents view env after.core after.pc) =
-        Wp_of_same_tree {other = dispatch instruction}
-          (run_untracked {context = context_of env} env.is_user instruction (after_fetch regs next))
-          (Wp-bind (
-            CanEnter_of_enabled encoding _ has_unit fetched is_enabled _ (
-              executes.out env is_enabled core end _ memory after fetched can_fault may_leave
-                succeeds is_low))) in
-      let retires : Wp env (do run instruction; singleStep instruction regs) (after_fetch regs next)
-          memory (λ _. Represents view env after.core after.pc) =
-        Wp-bind (
-          Wp_weaken runs λ _ _ _ last.
-            Wp-Yields
-              (Yields-singleStep instruction is_user (Represents_is_user last).no_single_step)
-              last) in
-      record {
-        out = TreeWp-TreeLeadsTo (CanFault_of_stores can_fault).can_page leads.out retires.out;
-      }
+  mod _ {Faults : Exception → Regs → Contents → Type 0} {saved : Regs} where
+    -- A fault while the instruction is fetched comes before it has changed anything.
+    pub SavingWp-cycle : {Then : Unit → Regs → Regs → Contents → Type 0}
+        → IsUserState regs
+        → CanPage env memory
+        → IsAt env regs memory instruction end
+        → ((fault : Exception) (last : Contents)
+            → IsPaging env last fault
+            → Faults fault saved last)
+        → ((next : Bits 64)
+            → toNat next ≡ end
+            → SavingWp env Faults
+                (run instruction)
+                saved
+                (after_fetch regs next)
+                memory
+                λ _ left after last. (after.systemFlags.tf ≡ false) × Then tt left after last)
+        → SavingWp env Faults instructionCycle saved regs memory Then
+    unfolding ◌>>=◌
+    SavingWp-cycle {Then} is_user can_page is_at on_fault runs =
+        let (next, is_end, leads) = LeadsTo-instructionCycle is_user is_at in
+        let Retired = λ (it : Unit {0} × Regs) (left : Regs). Then tt left it.1 in
+        let retires =
+          saving_wp-bind env.space Faults
+            (λ (it : Unit {0} × Regs) left last.
+              (it.1.systemFlags.tf ≡ false) × Retired it left last)
+            Retired (λ it. singleStep instruction regs (context_of env) it.1)
+            (λ it _ _ ran.
+              rw
+                (Yields-singleStep {context = context_of env} {regs = it.1} instruction is_user
+                  ran.0).out
+                ran.1)
+            (run instruction (context_of env) (after_fetch regs next)) saved memory
+            (runs next is_end).out in
+        record {
+          out = saving_wp-TreeLeadsTo can_page Faults saved on_fault Retired retires leads.out;
+        }
 
   pub SavingWp-instructionCycle :
       {Faults : Exception → Regs → Contents → Type 0} {saved : Regs}
@@ -126,24 +131,59 @@ mod _ {env : Environment} {regs : Regs} {memory : Contents} {instruction : Instr
               memory
               λ _ left after last. (after.systemFlags.tf ≡ false) × Then tt left after last)
       → SavingWp env Faults instructionCycle saved regs memory Then
-  unfolding ◌>>=◌
-  SavingWp-instructionCycle {Faults} {saved} {Then} is_user can_page is_at only_pages runs =
-      let (next, is_end, leads) = LeadsTo-instructionCycle is_user is_at in
-      let Retired = λ (it : Unit {0} × Regs) (left : Regs). Then tt left it.1 in
-      let retires =
-        saving_wp-bind env.space Faults
-          (λ (it : Unit {0} × Regs) left last. (it.1.systemFlags.tf ≡ false) × Retired it left last)
-          Retired (λ it. singleStep instruction regs (context_of env) it.1)
-          (λ it _ _ ran.
-            rw
-              (Yields-singleStep {context = context_of env} {regs = it.1} instruction is_user
-                ran.0).out
-              ran.1)
-          (run instruction (context_of env) (after_fetch regs next)) saved memory
-          (runs next is_end).out in
-      record {
-        out = saving_wp-TreeLeadsTo can_page Faults saved only_pages Retired retires leads.out;
-      }
+  SavingWp-instructionCycle is_user can_page is_at only_pages =
+      SavingWp-cycle is_user can_page is_at only_pages.1
+
+  pub Parts-instructionCycle :
+      {view : View} {encoding : Encoding} {meaning : Meaning view.isa} {core : Core view.isa}
+      {pc : ℕ} {after : State view.isa} {saved : Regs}
+      (executes : ExecutesInParts view encoding meaning instruction)
+      → enables_unit encoding (Instr-unit instruction) ≡ true
+      → IsEnabled env.start encoding
+      → toNat env.start.rip ≡ pc
+      → Represents view env core pc saved memory
+      → Represents view env core pc regs memory
+      → CanFaultAfterStores env (executes.overwrites.is_written (without_memory core)) memory
+      → MayLeaveFlags view env (view.forget executes.is_lost core.flags)
+      → CanBeSaved view env (executes.MayLeave core) pc memory
+      → IsAt env regs memory instruction end
+      → meaning end core ≡ some after
+      → after.pc < 2 ^ 47
+      → SavingWp env
+          (λ fault last contents.
+            IsPaging env contents fault × IsLeft view env (executes.MayLeave core) pc last memory)
+          instructionCycle saved regs memory
+          λ _ _ last contents. EndsInPart view env executes core after pc last contents
+  unfolding dispatch
+  Parts-instructionCycle {view} {encoding} {core} {pc} {after} {saved} executes has_unit is_enabled
+        is_start is_saved represents can_fault may_leave can_be_saved is_at succeeds is_low =
+      let is_user = Represents_is_user represents in
+      let stays = executes.may_stay core in
+      SavingWp-cycle is_user (CanFault_of_stores can_fault).can_page is_at
+        (λ _ _ is_paging. (is_paging, (core, stays, is_saved)))
+        λ next is_end.
+          let fetched : Represents view env core end (after_fetch regs next) memory =
+            assumption (fixed_part-after_fetch is_user next ∙ represents.same_fixed) in
+          SavingWp_of_same_tree {other = dispatch instruction}
+            (run_untracked {context = context_of env} env.is_user instruction
+              (after_fetch regs next))
+            (SavingWp-bind (
+              SavingWp_of_Wp_keeping (λ last. Represents view env core pc last memory)
+                (λ change last is_harmless holds.
+                  let kept = can_be_saved.keeps change core last is_harmless stays holds in
+                  (can_be_saved.may_save core (change last) stays kept, kept))
+                is_saved (λ _ _ left is_paging holds. (is_paging, (core, stays, holds)))
+                (CanEnter_of_enabled encoding _ has_unit fetched is_enabled _ λ left holds.
+                  SavingWp_weaken
+                    (executes.out env is_enabled core pc end left _ memory after is_start holds
+                      fetched can_fault may_leave can_be_saved succeeds is_low)
+                    λ _ _ _ _ ends. (no_single_step ends, ends))))
+    where
+      no_single_step : {last : Regs} {contents : Contents}
+          → EndsInPart view env executes core after pc last contents
+          → last.systemFlags.tf ≡ false
+      no_single_step (inl ends) = (Represents_is_user ends).no_single_step
+      no_single_step (inr (_, _, left)) = (Represents_is_user left).no_single_step
 
 -- ## The tree that the machine runs
 

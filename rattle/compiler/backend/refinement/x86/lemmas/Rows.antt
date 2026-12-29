@@ -4,7 +4,7 @@
 -- From a row, which says what one instruction does to a simple core,
 -- to `Step`.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.x86_processor.specs.Instruction use
     Answers, Attempt, GetsTo, Host, IsAccess, IsAllowed, IsAtSubset, IsAtomic, KeepsControl, MayRun,
     Progress, Registers, Retries, Step, after_fault, at_first, beginning, begins, continues, fences,
@@ -25,15 +25,15 @@ from RattleLemmas.Proofs.Tests use cond_of_false, cond_of_true
 from RattleLists.Cases use by_test
 from RattleX86Execution.Environment use Environment, HasBytes, IsPaging, to_physical
 from RattleX86Execution.Proofs.Representation use
-    Represents-set_mem, Represents-with_flags, Represents-with_raised, Represents_is_user
-from RattleX86Execution.Proofs.Saving use saving_wp-TreeWp
-from RattleX86Execution.Proofs.Trees use TreeWp_weaken_both
+    Represents-set_mem, Represents-with_flags, Represents-with_raised, Represents_is_user,
+    Restartably_in_parts
 from RattleX86Execution.Representation use
-    ExecutesInParts, ExecutesRestartably, KeepsRest, Represents, View, without_memory
+    EndsInPart, ExecutesInParts, ExecutesRestartably, IsLeft, Represents, View,
+    without_memory
 from RattleX86Execution.User use IsEnabled, fixed_part
 from RattleX86Instructions.Atomicity use at_most_once
 from RattleX86Instructions.Cycle use IsAt, IsCode
-from RattleX86Instructions.Proofs.Cycle use TreeWp-run, Wp-instructionCycle
+from RattleX86Instructions.Proofs.Cycle use Parts-instructionCycle, saving_wp-run
 from RattleX86Instructions.Vectors use enables_unit
 from X86.Base.Address use Contents
 from X86.Base.Bits use toNat
@@ -50,7 +50,7 @@ use X86.Std.List as L
 from X86.Syntax.Instr use Instr
 from X86.Syntax.Operand use Encoding
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
-from std.Logic use ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, some
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
@@ -136,6 +136,23 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
             vec_fits = λ n small. (own.vec n small).1;
           }
 
+      -- What an environment says of faults and of saving doesn't show in the registers.
+      pub in_other : {OtherAgain : Contents → Type 0} {OtherSpoils : (Regs → Regs) → Type 0}
+          {r : Regs} {contents : Contents}
+          → Represents view (environment attempt Again Spoils) core pc r contents
+          → Represents view (environment attempt OtherAgain OtherSpoils) core pc r contents
+      in_other related = record {
+        same_fixed = related.same_fixed;
+        rip = related.rip;
+        gpr = related.gpr;
+        flags = related.flags;
+        vec = related.vec;
+        mask = related.mask;
+        perm = related.perm;
+        mem = record { out = related.mem.out };
+        vec_fits = related.vec_fits;
+      }
+
       pub shows_what_is_left : {r : Regs} {contents : Contents}
           → Represents view (environment attempt Again Spoils) core pc r contents
           → ((address : ℕ)
@@ -159,7 +176,7 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
 
   -- One attempt. If it faults, it has changed only the bytes that the instruction overwrites.
   mod _ {view : View} {encoding : Encoding} {f : ℕ → Core view.isa → Option (State view.isa)}
-      {instruction : Instr} (row : ExecutesRestartably view encoding f instruction)
+      {instruction : Instr} (row : ExecutesInParts view encoding f instruction)
       {core : Core view.isa} {pc next : ℕ} {after : State view.isa}
       (shown : Shows host view core pc cpu) (has_rights : core.perm ≡ permissions image rights)
       (ran : f next core ≡ some after) where
@@ -172,21 +189,25 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
             ≡ Table.get attempt.contents (to_physical attempt.frame_of address))
         × (attempt.may_page ≡ true)
 
-    abbrev IsRestartable : Regs → Type 0
-    IsRestartable r =
-        Represents view (environment attempt (λ _. Unit {0}) λ _. ⊥) core pc r attempt.contents
-
     abbrev IsHarmless : (Regs → Regs) → Type 0
-    IsHarmless change = (r : Regs) → IsRestartable r → IsRestartable (change r)
+    IsHarmless change =
+        (left : Core view.isa) (r : Regs)
+        → row.MayLeave core left
+        → let holds =
+            Represents view (environment attempt (λ _. Unit {0}) λ _. ⊥) left pc in
+          holds r attempt.contents
+          → holds (change r) attempt.contents
 
     abbrev own_environment : Environment
     own_environment = environment attempt KeepsOthers IsHarmless
 
     abbrev Faulted : Exception → Regs → Contents → Type 0
-    Faulted fault saved contents = IsPaging own_environment contents fault × IsRestartable saved
+    Faulted fault saved contents =
+        IsPaging own_environment contents fault
+        × IsLeft view own_environment (row.MayLeave core) pc saved attempt.contents
 
     abbrev Retired : Regs → Regs → Contents → Type 0
-    Retired r _ contents = Represents view own_environment after.core after.pc r contents
+    Retired r _ contents = EndsInPart view own_environment row core after pc r contents
 
     row_is_on_track :
         enables_unit encoding (Instr-unit instruction) ≡ true
@@ -197,30 +218,28 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
         → (now : Progress) → GetsTo attempt now
         → IsOnTrack attempt IsHarmless Faulted Retired now
     row_is_on_track unit enabled code dulled low =
+        let first = related_at_start KeepsOthers IsHarmless shown has_rights in
         stays_on_track attempt IsHarmless Faulted Retired (refl,
-          saving_wp-TreeWp {space = space_of attempt IsHarmless} IsRestartable
-            (λ change r harmless related.
-              (keeps_control _ (harmless r related).same_fixed, harmless r related))
-            {Faults = Faulted} {Then = Retired} (related_at_start _ _ shown has_rights)
-            (TreeWp_weaken_both
-              (TreeWp-run (
-                Wp-instructionCycle {env = own_environment} row unit (is_on encoding enabled)
-                  (related_at_start _ _ shown has_rights)
-                  (record {
-                    out = λ contents outside. record {
-                      can_page = record { out = λ paging. (outside.out, paging) };
-                      can_raise = λ flags r related. Represents-with_raised related (flags r);
-                    };
-                  })
-                  (record {
-                    out = λ flags forward is_known r related.
-                        Represents-with_flags related
-                          (forward ∙ sym (Represents_is_user related).copies_forward)
-                          (rw dulled at is_known);
-                  })
-                  (at_start _ _ shown.rip code) ran low))
-              (λ fault contents raised _ related. (raised, related))
-              λ r contents related _ _. related))
+          saving_wp-run {env = own_environment} {Faults = Faulted} {Then = Retired} (
+            Parts-instructionCycle {env = own_environment} row unit (is_on encoding enabled)
+              first.rip first first
+              (record {
+                out = λ contents outside. record {
+                  can_page = record { out = λ paging. (outside.out, paging) };
+                  can_raise = λ flags _ r _ related. Represents-with_raised related (flags r);
+                };
+              })
+              (record {
+                out = λ flags forward is_known _ r may related.
+                    Represents-with_flags related
+                      (forward ∙ sym (Represents_is_user related).copies_forward)
+                      (subst⁻¹ (view.Known flags) (row.leaves may).flags (rw dulled at is_known));
+              })
+              (record {
+                may_save = λ _ r _ related. keeps_control r related.same_fixed;
+                keeps = λ _ left r harmless may related. in_other _ _ (harmless left r may (in_other _ _ related));
+              })
+              (at_start _ _ shown.rip code) ran low))
 
     is_paging : (fault : Exception) (contents : Contents)
         → IsPaging own_environment contents fault
@@ -234,24 +253,30 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
     row_is_allowed now on_track =
         on_track_is_allowed attempt IsHarmless Faulted Retired
           (λ fault _ contents faulted. (is_paging fault contents faulted.0).0)
-          (λ _ _ _ related. keeps_control _ related.same_fixed) now.rest now.saved now.contents
+          (λ r _ _ ends.
+            keeps_control r (
+              elim ends [ inl related ↦ related.same_fixed | inr (_, _, left) ↦ left.same_fixed ]))
+          now.rest now.saved now.contents
           on_track.1
 
     can_restart : (fault : Exception) (saved : Regs) (contents : Contents)
         → Faulted fault saved contents
         → let left = left_by attempt saved contents in
-          Shows host view (set_mem core left.bytes) pc left
+          (new : Core view.isa) × row.MayLeave core new
+          × Shows host view (set_mem new left.bytes) pc left
           × ((address : ℕ)
               → row.overwrites.is_written (without_memory core) address ≡ false
               → left.bytes address ≡ core.mem address)
     unfolding to_physical
-    can_restart fault saved contents (raised, related) =
+    can_restart fault saved contents (raised, (new, may, related)) =
+        let same_mem = λ (address : ℕ). ap (λ it. it address) (row.leaves may).mem in
         let left = left_by attempt saved contents in
         let old =
           λ (address : ℕ) (may : can_read (permissions image rights address) ≡ true)
               (other : row.overwrites.is_written (without_memory core) address ≡ false).
             ap toNat ((is_paging fault contents raised).1.0 address may other)
-            ∙ related.mem.out address may in
+            ∙ related.mem.out address may
+            ∙ same_mem address in
         let is_other : (address : ℕ)
             → grants_write rights address ≡ false
             → row.overwrites.is_written (without_memory core) address ≡ false =
@@ -263,7 +288,7 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
                       ap (λ it. can_write (it address)) (sym has_rights)
                       ∙ row.overwrites.writable next core after ran address overwritten))))
               λ other. other in
-        let in_memory : HasBytes (environment attempt (λ _. Unit {0}) λ _. ⊥) left.bytes contents =
+        let in_memory : HasBytes own_environment left.bytes contents =
           record {
             out = λ address may.
                 by_test (grants_write rights address)
@@ -272,7 +297,7 @@ mod _ {host : Host} {image : Image} {rights : Rights} {cpu : Cpu Registers}
                     old address may (is_other address may_not)
                     ∙ sym (cond_of_false _ _ _ may_not ∙ shown.bytes address);
           } in
-        (shows_what_is_left _ _ (Represents-set_mem related in_memory)
+        (new, may, shows_what_is_left _ _ (Represents-set_mem related in_memory)
             λ address may_not. sym (cond_of_false _ _ _ may_not),
           λ address other.
             by_test (grants_write rights address)
@@ -291,98 +316,76 @@ KeepsAtomicity host image rights pc gpr =
     → (attempt : Attempt host image rights cpu) (now : Progress) → GetsTo attempt now
     → IsAtomic attempt access now.has_accessed now.rest
 
-mod _ {host : Host} {image : Image} (rights : Rights) {view : View} {encoding : Encoding}
-    {f : ℕ → Core view.isa → Option (State view.isa)} {instruction : Instr}
-    (row : ExecutesRestartably view encoding f instruction)
-    (unit : enables_unit encoding (Instr-unit instruction) ≡ true) (enabled : Enables host encoding)
-    {core : Core view.isa} {pc next : ℕ} {after : State view.isa} {cpu : Cpu Registers}
-    (code : HasInstruction host image pc instruction next) (shown : Shows host view core pc cpu)
-    (has_rights : core.perm ≡ permissions image rights)
-    (dulled : view.forget row.is_lost core.flags ≡ core.flags) (ran : f next core ≡ some after)
-    (low : after.pc < 2 ^ 47) where
-  abbrev IsStillDue : Cpu Registers → Type 0
-  IsStillDue last =
-      (mem : ℕ → ℕ) × Shows host view (set_mem core mem) pc last
-      × ((address : ℕ)
-          → row.overwrites.is_written (without_memory core) address ≡ false
-          → mem address ≡ core.mem address)
+-- ## Any number of attempts
 
-  runs_again :
-      {last : Cpu Registers} (due : IsStillDue last) → f next (set_mem core due.0) ≡ some after
-  runs_again due = row.overwrites.ignores next core due.0 due.2 ∙ ran
+mod _ {view : View} {encoding : Encoding} {f : ℕ → Core view.isa → Option (State view.isa)}
+    {instruction : Instr} (row : ExecutesInParts view encoding f instruction)
+    (core : Core view.isa) where
+  -- What earlier attempts can have made of `core`. Each may have left some registers and bytes.
+  pub data Came : Core view.isa → Type 0 where
+    not_yet : Came core
+    again : {before left : Core view.isa}
+        → Came before
+        → row.MayLeave before left
+        → (mem : ℕ → ℕ)
+        → Came (set_mem left mem)
 
-  retry_is_on_track :
-      {last : Cpu Registers} (due : IsStillDue last) (attempt : Attempt host image rights last)
-      (now : Progress)
-      → GetsTo attempt now
-      → IsOnTrack attempt
-          (IsHarmless attempt row due.1 has_rights (runs_again due))
-          (Faulted attempt row due.1 has_rights (runs_again due))
-          (Retired attempt row due.1 has_rights (runs_again due))
-          now
-  retry_is_on_track due attempt =
-      row_is_on_track attempt row due.1 has_rights (runs_again due) unit enabled code dulled low
+  -- From `left` the instruction still gives what it gave from `core`.
+  pub record IsUnfinished (next : ℕ) (after : State view.isa) (left : Core view.isa)
+      : Type 0 where
+    pub came : Came left
+    pub flags : left.flags ≡ core.flags
+    pub perm : left.perm ≡ core.perm
+    pub same_writes :
+        row.overwrites.is_written (without_memory left)
+        ≡ row.overwrites.is_written (without_memory core)
+    pub same_mem : (address : ℕ)
+        → row.overwrites.is_written (without_memory core) address ≡ false
+        → left.mem address ≡ core.mem address
+    pub no_more : row.to_do (without_memory left) ≤ row.to_do (without_memory core)
+    pub same_end : f next left ≡ some after
 
-  stays_due : (last : Cpu Registers) → Retries host image rights cpu last → IsStillDue last
-  stays_due _ at_first = (core.mem, shown, λ _ _. refl)
-  stays_due _ (after_fault {fault} attempt now earlier gets faulted) =
-      let due = stays_due _ earlier in
-      let ended = subst (λ rest. GetsTo attempt (record now { rest = rest })) faulted gets in
-      let again =
-        can_restart attempt row due.1 has_rights (runs_again due) fault now.saved now.contents
-          (retry_is_on_track due attempt _ ended).1 in
-      (_, again.0, λ address other. again.1 address other ∙ due.2 address other)
+  mod _ {next : ℕ} {after : State view.isa} where
+    is_unfinished : f next core ≡ some after → IsUnfinished next after core
+    is_unfinished ran = record {
+      came = not_yet;
+      flags = refl;
+      perm = refl;
+      same_writes = refl;
+      same_mem = λ _ _. refl;
+      no_more = omega;
+      same_end = ran;
+    }
 
-  pub row_may_run :
-      enters_kernel instruction ≡ false
-      → IsInSubset host.uses_avx512 instruction
-      → KeepsAtomicity host image rights pc core.gpr
-      → MayRun host image rights cpu
-  unfolding MayRun
-  row_may_run stays is_in is_atomic =
-      (ap (is_kernel_entry image) shown.rip ∙ is_no_entry code stays,
-        λ last attempt now earlier gets.
-          let due = stays_due last earlier in
-          let on_track = retry_is_on_track due attempt now gets in
-          (on_track.0, row_is_allowed attempt row due.1 has_rights (runs_again due) now on_track,
-            λ access same. is_atomic access same last due.1.rip due.1.gpr attempt now gets),
-        λ last earlier.
-          subst⁻¹ (IsAtSubset host image) (stays_due last earlier).1.rip (is_at_subset code is_in))
-
-  pub row_steps :
-      ((address : ℕ)
-        → can_write (core.perm address) ≡ false
-        → after.core.mem address ≡ core.mem address)
-      → (new : Cpu Registers) → Step host image rights cpu new
-      → Shows host view after.core after.pc new
-  row_steps unwritten _ (retires attempt now r earlier gets retired) =
-      let due = stays_due _ earlier in
-      let ended = subst (λ rest. GetsTo attempt (record now { rest = rest })) retired gets in
-      shows_what_is_left attempt _ _ (retry_is_on_track due attempt _ ended).1 λ address may_not.
-        let cannot : can_write (core.perm address) ≡ false =
-          ap (λ it. can_write (it address)) has_rights
-          ∙ can_is_granted attempt AccessKind.write address
-          ∙ may_not in
-        due.1.bytes address
-        ∙ due.2 address (
-            by_test (row.overwrites.is_written (without_memory core) address)
-              (λ overwritten. absurd (false≢true
-                  (sym cannot ∙ row.overwrites.writable next core after ran address overwritten)))
-              λ other. other)
-        ∙ sym (unwritten address cannot)
-
--- ## Instructions that may stop part way
-
--- What earlier attempts can have made of `core`. Each may have left some registers and bytes.
-pub data Came {view : View} {encoding : Encoding} {f : ℕ → Core view.isa → Option (State view.isa)}
-    {instruction : Instr} (row : ExecutesInParts view encoding f instruction) (core : Core view.isa)
-    : Core view.isa → Type 0 where
-  not_yet : Came row core core
-  again : {before left : Core view.isa}
-      → Came row core before
-      → row.MayLeave before left
-      → (mem : ℕ → ℕ)
-      → Came row core (set_mem left mem)
+    stays_unfinished :
+        {left new : Core view.isa} (due : IsUnfinished next after left)
+        (may : row.MayLeave left new) (mem : ℕ → ℕ)
+        → ((address : ℕ)
+            → row.overwrites.is_written (without_memory left) address ≡ false
+            → mem address ≡ left.mem address)
+        → IsUnfinished next after (set_mem new mem)
+    stays_unfinished {left} {new} due may mem other =
+        let kept = row.leaves may in
+        let writes = row.same_writes may in
+        record {
+          came = again due.came may mem;
+          flags = kept.flags ∙ due.flags;
+          perm = kept.perm ∙ due.perm;
+          same_writes = writes ∙ due.same_writes;
+          same_mem = λ address outside.
+              other address (ap (λ it. it address) due.same_writes ∙ outside)
+              ∙ due.same_mem address outside;
+          no_more =
+              let step = row.never_more may in
+              let before = due.no_more in
+              omega;
+          same_end =
+              row.overwrites.ignores next new mem
+                (λ address outside.
+                  other address (sym (ap (λ it. it address) writes) ∙ outside)
+                  ∙ sym (ap (λ it. it address) kept.mem))
+              ∙ row.same_end next may due.same_end;
+        }
 
 mod _ {host : Host} {image : Image} (rights : Rights) {view : View} {encoding : Encoding}
     {f : ℕ → Core view.isa → Option (State view.isa)} {instruction : Instr}
@@ -393,24 +396,52 @@ mod _ {host : Host} {image : Image} (rights : Rights) {view : View} {encoding : 
     (has_rights : core.perm ≡ permissions image rights)
     (dulled : view.forget row.is_lost core.flags ≡ core.flags) (ran : f next core ≡ some after)
     (low : after.pc < 2 ^ 47) where
-  -- From here the instruction still gives what it gave from `core`.
-  pub record IsUnfinished (left : Core view.isa) : Type 0 where
-    pub came : Came row core left
-    pub rest : KeepsRest core (set_mem left core.mem)
-    pub same_writes :
-        row.overwrites.is_written (without_memory left)
-        ≡ row.overwrites.is_written (without_memory core)
-    pub same_mem : (address : ℕ)
-        → row.overwrites.is_written (without_memory core) address ≡ false
-        → left.mem address ≡ core.mem address
-    pub same_end : f next left ≡ some after
+  abbrev IsStillDue : Cpu Registers → Type 0
+  IsStillDue last =
+      (left : Core view.isa) × Shows host view left pc last × IsUnfinished row core next after left
+
+  retry_is_on_track :
+      {last : Cpu Registers} (due : IsStillDue last) (attempt : Attempt host image rights last)
+      (now : Progress)
+      → GetsTo attempt now
+      → IsOnTrack attempt
+          (IsHarmless attempt row due.1 (due.2.perm ∙ has_rights) due.2.same_end)
+          (Faulted attempt row due.1 (due.2.perm ∙ has_rights) due.2.same_end)
+          (Retired attempt row due.1 (due.2.perm ∙ has_rights) due.2.same_end)
+          now
+  retry_is_on_track due attempt =
+      row_is_on_track attempt row due.1 (due.2.perm ∙ has_rights) due.2.same_end unit enabled code
+        (rw due.2.flags dulled) low
+
+  stays_due : (last : Cpu Registers) → Retries host image rights cpu last → IsStillDue last
+  stays_due _ at_first = (core, shown, is_unfinished row core ran)
+  stays_due _ (after_fault {fault} attempt now earlier gets faulted) =
+      let due = stays_due _ earlier in
+      let ended = subst (λ rest. GetsTo attempt (record now { rest = rest })) faulted gets in
+      let (new, may, shows, other) =
+        can_restart attempt row due.1 (due.2.perm ∙ has_rights) due.2.same_end fault now.saved
+          now.contents (retry_is_on_track due attempt _ ended).1 in
+      (_, shows, stays_unfinished row core due.2 may _ other)
 
   pub part_may_run :
       enters_kernel instruction ≡ false
       → IsInSubset host.uses_avx512 instruction
-      → ((left : Core view.isa) → Came row core left → KeepsAtomicity host image rights pc left.gpr)
+      → ((left : Core view.isa)
+          → Came row core left
+          → KeepsAtomicity host image rights pc left.gpr)
       → MayRun host image rights cpu
-  part_may_run stays is_in is_atomic = ?part_may_run
+  unfolding MayRun
+  part_may_run stays is_in is_atomic =
+      (ap (is_kernel_entry image) shown.rip ∙ is_no_entry code stays,
+        λ last attempt now earlier gets.
+          let due = stays_due last earlier in
+          let on_track = retry_is_on_track due attempt now gets in
+          (on_track.0,
+            row_is_allowed attempt row due.1 (due.2.perm ∙ has_rights) due.2.same_end now on_track,
+            λ access same.
+              is_atomic due.0 due.2.came access same last due.1.rip due.1.gpr attempt now gets),
+        λ last earlier.
+          subst⁻¹ (IsAtSubset host image) (stays_due last earlier).1.rip (is_at_subset code is_in))
 
   -- One attempt that ends has done all of it, or some of it.
   pub part_steps :
@@ -419,10 +450,78 @@ mod _ {host : Host} {image : Image} (rights : Rights) {view : View} {encoding : 
         → after.core.mem address ≡ core.mem address)
       → (new : Cpu Registers) → Step host image rights cpu new
       → Shows host view after.core after.pc new
-        ⊎ ((left : Core view.isa) × IsUnfinished left
+        ⊎ ((left : Core view.isa) × IsUnfinished row core next after left
           × (row.to_do (without_memory left) < row.to_do (without_memory core))
           × Shows host view left pc new)
-  part_steps unwritten new step = ?part_steps
+  part_steps unwritten _ (retires attempt now r earlier gets retired) =
+      let due = stays_due _ earlier in
+      let ended = subst (λ rest. GetsTo attempt (record now { rest = rest })) retired gets in
+      elim ((retry_is_on_track due attempt _ ended).1) [
+        | inl related ↦
+          inl (shows_what_is_left attempt _ _ related λ address may_not.
+            let cannot : can_write (core.perm address) ≡ false =
+              ap (λ it. can_write (it address)) has_rights
+              ∙ can_is_granted attempt AccessKind.write address
+              ∙ may_not in
+            due.1.bytes address
+            ∙ due.2.same_mem address (
+                by_test (row.overwrites.is_written (without_memory core) address)
+                  (λ overwritten. absurd (false≢true
+                      (sym cannot
+                        ∙ row.overwrites.writable next core after ran address overwritten)))
+                  λ other. other)
+            ∙ sym (unwritten address cannot))
+        | inr (left, (may, less), related) ↦
+          let same = λ (address : ℕ). ap (λ it. it address) (row.leaves may).mem in
+          let before = due.2.no_more in
+          inr (left, stays_unfinished row core due.2 may left.mem (λ address _. same address),
+            omega,
+            shows_what_is_left attempt _ _ related λ address _.
+              due.1.bytes address ∙ sym (same address))
+      ]
+
+-- ## Instructions that stop nowhere
+
+mod _ {host : Host} {image : Image} (rights : Rights) {view : View} {encoding : Encoding}
+    {f : ℕ → Core view.isa → Option (State view.isa)} {instruction : Instr}
+    (row : ExecutesRestartably view encoding f instruction)
+    (unit : enables_unit encoding (Instr-unit instruction) ≡ true) (enabled : Enables host encoding)
+    {core : Core view.isa} {pc next : ℕ} {after : State view.isa} {cpu : Cpu Registers}
+    (code : HasInstruction host image pc instruction next) (shown : Shows host view core pc cpu)
+    (has_rights : core.perm ≡ permissions image rights)
+    (dulled : view.forget row.is_lost core.flags ≡ core.flags) (ran : f next core ≡ some after)
+    (low : after.pc < 2 ^ 47) where
+  same_registers :
+      {left : Core view.isa} → Came (Restartably_in_parts row) core left → left.gpr ≡ core.gpr
+  unfolding Restartably_in_parts
+  same_registers not_yet = refl
+  same_registers (again before same _) =
+      ap (λ (it : Core view.isa). it.gpr) same ∙ same_registers before
+
+  pub row_may_run :
+      enters_kernel instruction ≡ false
+      → IsInSubset host.uses_avx512 instruction
+      → KeepsAtomicity host image rights pc core.gpr
+      → MayRun host image rights cpu
+  unfolding Restartably_in_parts
+  row_may_run stays is_in is_atomic =
+      part_may_run rights (Restartably_in_parts row) unit enabled code shown has_rights dulled ran
+        low stays is_in
+        λ _ came. subst⁻¹ (KeepsAtomicity host image rights pc) (same_registers came) is_atomic
+
+  pub row_steps :
+      ((address : ℕ)
+        → can_write (core.perm address) ≡ false
+        → after.core.mem address ≡ core.mem address)
+      → (new : Cpu Registers) → Step host image rights cpu new
+      → Shows host view after.core after.pc new
+  unfolding Restartably_in_parts
+  row_steps unwritten new step =
+      elim (part_steps rights (Restartably_in_parts row) unit enabled code shown has_rights dulled
+          ran low unwritten new step) [
+        | inl shows ↦ shows
+        | inr (_, _, never, _) ↦ absurd (omega never)
+      ]
 
 -- ## Instructions that make at most one access
 

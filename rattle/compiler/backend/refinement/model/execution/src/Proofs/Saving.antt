@@ -3,7 +3,8 @@
 
 -- The rules for an action that saves registers on purpose, and how the other rules carry over.
 
-from RattleX86Execution.Environment use Environment, OnlyPages, SavingWp, Wp, context_of
+from RattleX86Execution.Environment use Environment, IsPaging, OnlyPages, SavingWp, Wp, context_of
+from RattleX86Execution.Proofs.Rules use Wp_weaken
 from RattleX86Execution.Proofs.Trees use IsRaising_weaken, TreeWp_answer, TreeWp_weaken_both
 from RattleX86Execution.Trees use
     Allows, AllowsSaving, Space, TreeWp, memory_after, saved_after, saving_wp
@@ -64,6 +65,21 @@ mod _ {A B : Type 0} (space : Space) (Faults : Exception → Regs → Contents �
         saving_wp-bind (next answer) (saved_after request saved) (memory_after request memory)
           (holds.1 answer fits))
 
+mod _ {space : Space} {A : Type 0} {Faults : Exception → Regs → Contents → Type 0}
+    {Old Then : A → Regs → Contents → Type 0}
+    (implies : (result : A) (saved : Regs) (memory : Contents)
+      → Old result saved memory
+      → Then result saved memory) where
+  pub saving_wp_weaken : (tree : Prog A) (saved : Regs) (memory : Contents)
+      → saving_wp space Faults Old tree saved memory
+      → saving_wp space Faults Then tree saved memory
+  saving_wp_weaken (Prog.ret result) saved memory holds = implies result saved memory holds
+  saving_wp_weaken (Prog.exit _) _ _ holds = holds
+  saving_wp_weaken (Prog.ask request next) saved memory holds = (holds.0,
+      λ answer fits.
+        saving_wp_weaken (next answer) (saved_after request saved) (memory_after request memory)
+          (holds.1 answer fits))
+
 mod _ {env : Environment} {Faults : Exception → Regs → Contents → Type 0} {saved regs : Regs}
     {memory : Contents} {A : Type 0} {Then : A → Regs → Regs → Contents → Type 0} where
   pub SavingWp-bind : {B : Type 0} {first : Sem B} {second : B → Sem A}
@@ -79,15 +95,55 @@ mod _ {env : Environment} {Faults : Exception → Regs → Contents → Type 0} 
           (λ _ _ _ rest. rest.out) (first (context_of env) regs) saved memory holds.out;
   }
 
+  pub SavingWp_weaken : {action : Sem A} {Old : A → Regs → Regs → Contents → Type 0}
+      → SavingWp env Faults action saved regs memory Old
+      → ((result : A) (left after : Regs) (last : Contents)
+          → Old result left after last
+          → Then result left after last)
+      → SavingWp env Faults action saved regs memory Then
+  SavingWp_weaken {action} {Old} holds implies = record {
+    out =
+        saving_wp_weaken {space = env.space} {Faults = Faults} {Old = λ it left. Old it.0 left it.1}
+          {Then = λ it left. Then it.0 left it.1} (λ it left. implies it.0 left it.1)
+          (action (context_of env) regs) saved memory holds.out;
+  }
+
+  pub SavingWp_of_same_tree : {action other : Sem A}
+      → action (context_of env) regs ≡ other (context_of env) regs
+      → SavingWp env Faults other saved regs memory Then
+      → SavingWp env Faults action saved regs memory Then
+  SavingWp_of_same_tree same holds = record { out = rw same holds.out }
+
+  -- Harmless changes may come first, so what follows holds for any saved registers of this kind.
+  pub SavingWp_of_Wp_keeping : (Invariant : Regs → Type 0)
+      → ((change : Regs → Regs) (left : Regs)
+          → env.space.IsHarmless change
+          → Invariant left
+          → env.space.MayBeSaved (change left) × Invariant (change left))
+      → Invariant saved
+      → ((fault : Exception) (last : Contents) (left : Regs)
+          → IsPaging env last fault
+          → Invariant left
+          → Faults fault left last)
+      → {action : Sem A}
+      → Wp env action regs memory
+          (λ result after last. (left : Regs) → Invariant left → Then result left after last)
+      → SavingWp env Faults action saved regs memory Then
+  SavingWp_of_Wp_keeping Invariant is_kept first on_fault holds = record {
+    out =
+        saving_wp-TreeWp Invariant is_kept {Faults = Faults}
+          {Then = λ result left. Then result.0 left result.1} first
+          (TreeWp_weaken_both holds.out
+            (λ fault last is_paging left. on_fault fault last left is_paging)
+            λ _ _ rest. rest);
+  }
+
   pub SavingWp_of_Wp : {action : Sem A}
       → OnlyPages env Faults saved
       → Wp env action regs memory (λ result. Then result saved)
       → SavingWp env Faults action saved regs memory Then
-  SavingWp_of_Wp (no_changes, on_fault) holds = record {
-    out =
-        saving_wp-TreeWp (◌≡ saved) (λ change _ is_harmless. absurd (no_changes change is_harmless))
-          {Faults = Faults} {Then = λ result left. Then result.0 left result.1} refl
-          (TreeWp_weaken_both holds.out
-            (λ fault last is_paging _ same. rw same (on_fault fault last is_paging))
-            λ _ _ rest _ same. rw same rest);
-  }
+  SavingWp_of_Wp (no_changes, on_fault) holds =
+      SavingWp_of_Wp_keeping (◌≡ saved)
+        (λ change _ is_harmless. absurd (no_changes change is_harmless)) refl
+        (λ fault last _ is_paging same. rw same (on_fault fault last is_paging))
+        (Wp_weaken holds λ _ _ _ rest _ same. rw same rest)
