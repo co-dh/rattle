@@ -1,0 +1,274 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Loading each lane from its own place.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler_theory.specs.Lemmas.Encodes use by_cases
+from Rattle.assembly_theory.specs.Direct use each_place, lane_of, wide_instr, writemask, zmm
+from Rattle.assembly_theory.specs.Lemmas.Direct.Masks use bit-eq, names_writemask, sets_mask
+from Rattle.assembly_theory.specs.Lemmas.Direct.Performs use
+    IsRight, all-eq, all-lt, names_address, names_vector, toNat-lane, toNat-ofLanes
+from Rattle.assembly_theory.specs.Lemmas.Numbers use
+    bits-eq, extend-eq, is_less, number-lt, of_z-to_z, to_w
+from Rattle.assembly_theory.specs.Lemmas.States use Ends, IsSound, Matches, load_le-lt, seen
+from Rattle.assembly_theory.specs.Lemmas.Vectors use sets_whole
+from Rattle.assembly_theory.specs.Translation use to_reg, to_scale, to_size
+use Rattle.x64.specs.Operand as O
+use Rattle.x64.specs.State as Backend
+from RattleAssembly.Forms use is_far, wide_exists
+from RattleAssembly.Machine use Memory
+from RattleAssembly.Operands use Places, Width, sign_extended, size_of, width32, width64, wrap
+from RattleAssembly.Proofs.Lanes use joined-cong, joined-lt, lane-lt
+from RattleAssembly.State use
+    Flags, Register, Registers, Size, Step, bits, bytes, done, joined, lane, number, set_mask, set_vector, size16, size32,
+    size64, size8
+use RattleAssembly.Wide as W
+from RattleAssembly.Wide use has_bit, load_lanes, place_of_lane
+from RattleLemmas.Memory use Permission, allowed, can_read, load_bytes
+from RattleLemmas.Processor use at, get_whole, set_mask as Core-set_mask
+from RattleLemmas.Widths use to_ℤ, w32, w64
+from RattleX86Instructions.Gathers use
+    Gather, IsGather, can_gather, final_lane, first_byte, gather_meaning, is_asked, lane_address,
+    lane_count, may_read, whole_word
+from RattleX86Instructions.Operands use offset_of
+from RattleX86Instructions.Proofs.Vectors.Gathering use Gather_in_parts
+from RattleX86Words.Proofs.Widths use toNat-sext_at_width
+from RattleX86Words.Proofs.Words use
+    toNat-add, toNat-ofNat_of_lt, toNat-shl, toNat-zero, zext_self
+use X86.Base.Bits
+use X86.Base.Size as Z
+from X86.Base.Size use bits as Size-bits, bytes as Size-bytes, Size32Up-size
+from X86.Base.Bits use Bits, ofLanes, ofNat, sext, toNat
+use X86.Base.Table
+from X86.Init use ◌<<<◌
+use X86.Insn.Instr as Model
+from X86.Insn.Simd.MaskedMove use LaneMask, gatherLanes
+use X86.Insn.Simd.SimdMove
+from X86.Insn.ReadWrite use AddrOrigin-value
+from X86.State.Regs use Gpr-ofNumber, Regs
+from X86.Std.BitVec use toNat_ofNat
+from X86.Std.List use all, range'
+from X86.Syntax.Operand use Encoding, Length, Scale-shift
+from X86.Syntax.VecShape use Shape-whole, Writemask-reg
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Option use Option, none
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- ## The place of a lane
+
+shifted-eq : (unit : Size) (x : Bits 64)
+    → toNat (x <<< Scale-shift (O.scale (to_scale unit))) ≡ toNat x * bytes unit % 2 ^ 64
+unfolding Scale-shift
+shifted-eq size8 x = rw toNat-shl omega
+shifted-eq size16 x = rw toNat-shl omega
+shifted-eq size32 x = rw toNat-shl omega
+shifted-eq size64 x = rw toNat-shl omega
+
+abbrev model_size : Width → Z.Size
+model_size w = Size32Up-size (O.sl (to_size w))
+
+abbrev place : Places → Size → (gpr : ℕ → ℕ) → Bits 512 → (k : ℕ) → ℕ
+place p size gpr indices k =
+    let index = sign_extended size size64 (lane size k (toNat indices)) in
+    wrap size64 (gpr (number p.base) + index * bytes p.unit + p.offset)
+
+abbrev gather_of : Width → (to mask : ℕ) → Places → Gather
+gather_of w to mask p = record {
+  lane_size = model_size w;
+  to = to;
+  indices = p.indices;
+  mask = mask;
+  place = place p (size_of w);
+}
+
+index-eq : (w : Width) (indices : Bits 512) (k : ℕ)
+    → toNat (sext 64 (Bits.lane indices (Size-bits (model_size w)) k))
+      ≡ sign_extended (size_of w) size64 (lane (size_of w) k (toNat indices))
+index-eq width32 indices k =
+    toNat-sext_at_width w32 w64 refl refl omega _
+    ∙ rw (toNat-lane size32 indices k) (extend-eq size32 size64 _ omega (lane-lt size32 k _))
+index-eq width64 indices k =
+    toNat-sext_at_width w64 w64 refl refl omega _
+    ∙ rw (toNat-lane size64 indices k) (extend-eq size64 size64 _ omega (lane-lt size64 k _))
+
+place-eq : (w : Width) (to mask : ℕ) (p : Places)
+    → p.offset < 2 ^ 64
+    → (regs : Regs) (gpr : ℕ → ℕ)
+    → ((n : ℕ) → n < 16 → toNat (Table.get regs.gpr (Gpr-ofNumber n)) ≡ gpr n)
+    → (indices : Bits 512) (k : ℕ)
+    → toNat (offset_of (lane_address (each_place p) (model_size w) indices k) regs)
+      ≡ place p (size_of w) gpr indices k
+unfolding offset_of AddrOrigin-value
+place-eq w to mask p small regs gpr same indices k =
+    rw (zext_self, zext_self, toNat-add, toNat-add, toNat-add, same _ (number-lt p.base),
+        toNat-zero, shifted-eq p.unit _, index-eq w indices k, toNat_ofNat, of_z-to_z p.offset small)
+      omega
+
+is_gather : (w : Width) (to mask : ℕ) (p : Places)
+    → wide_exists (W.gather w to mask p) ≡ true
+    → IsGather (gather_of w to mask p) (zmm to) (each_place p) (Writemask-reg (writemask mask))
+unfolding O.segment O.addr
+is_gather w to mask p is_valid = record {
+  is_target = names_vector to (grind_qf only is_valid);
+  is_index = names_vector p.indices (grind_qf only is_valid);
+  is_mask = names_writemask mask (grind_qf only is_valid) (grind_qf only is_valid);
+  apart = grind_qf only is_valid;
+  is_flat = (names_address (record { base = p.base; index = none; offset = 0 }) refl).is_flat;
+  is_place = λ regs gpr same indices k _.
+    place-eq w to mask p (grind_qf only is_valid) regs gpr same indices k;
+}
+
+-- ## The loads
+
+all_in_range : (test : ℕ → Bool) (count first : ℕ)
+    → ((k : ℕ) → k < first + count → test k ≡ true)
+    → all (range' first count) test ≡ true
+all_in_range _ zero _ _ = refl
+all_in_range test (suc count) first each =
+    rw (each first omega) (all_in_range test count (suc first) λ k is_in. each k omega)
+
+last_is : {k count : ℕ} → eqb k count ≡ true → k ≡ count
+last_is last = grind_qf only last
+
+mod _ {perm : ℕ → Permission} {next : ℕ} {result : Option Backend.State} {memory : Memory}
+    (size : Size) (asked : ℕ → Bool) (address old : ℕ → ℕ) where
+  loads : (count : ℕ) (rest : (ℕ → ℕ) → Step)
+      → ((lanes : ℕ → ℕ)
+          → ((k : ℕ)
+              → lanes k
+                ≡ cond (ltb k count && asked k) (load_bytes memory (bytes size) (address k)) (old k))
+          → ((k : ℕ) → k < count → asked k ≡ true
+              → allowed can_read perm (bytes size) (address k) ≡ true)
+          → Matches perm next result (rest lanes) memory)
+      → Matches perm next result (load_lanes size asked address old count rest) memory
+  loads zero rest holds = holds old (λ _. grind_qf) λ k never. absurd (omega only never)
+  loads (suc count) rest holds =
+      loads count _ λ lanes same may.
+        by_cases (asked count)
+          (λ is_set. rw is_set λ now.
+            holds _
+              (λ k. by_cases (eqb k count)
+                (λ last. rw (last, last_is last, is_set) grind_qf)
+                λ before. rw (before, same k) grind_qf)
+              λ k is_in is_asked. by_cases (eqb k count)
+                (λ last. rw (last_is last) now.0)
+                λ before. may k (grind_qf only (is_in, before)) is_asked)
+          λ is_clear. rw is_clear (
+            holds lanes
+              (λ k. by_cases (eqb k count)
+                (λ last. rw (same k, last_is last, is_clear) grind_qf)
+                λ before. rw (same k) grind_qf)
+              λ k is_in is_asked. by_cases (eqb k count)
+                (λ last. absurd (cc (ap asked (last_is last), is_clear, is_asked)))
+                λ before. may k (grind_qf only (is_in, before)) is_asked)
+
+-- ## The instruction
+
+joins : (w : Width) (theirs : ℕ → Bits (Size-bits (model_size w))) (ours : ℕ → ℕ)
+    → ((k : ℕ) → k < 512 / bits (size_of w)
+        → toNat (theirs k) ≡ ours k % 2 ^ bits (size_of w))
+    → toNat (ofLanes 512 (Size-bits (model_size w)) theirs)
+      ≡ joined (size_of w) (512 / bits (size_of w)) ours
+joins width32 = toNat-ofLanes 512 size32
+joins width64 = toNat-ofLanes 512 size64
+
+final-eq : (w : Width) (is_asked : Bool) (memory : Memory) (first : ℕ) (old : Bits 512) (k : ℕ)
+    → toNat (
+        cond is_asked
+          (ofNat (Size-bits (model_size w)) (load_bytes memory (Size-bytes (model_size w)) first))
+          (Bits.lane old (Size-bits (model_size w)) k))
+      ≡ cond is_asked (load_bytes memory (bytes (size_of w)) first) (lane (size_of w) k (toNat old))
+        % 2 ^ bits (size_of w)
+unfolding Size-bytes
+final-eq width32 true memory first _ _ = toNat_ofNat 32 _
+final-eq width64 true memory first _ _ = toNat_ofNat 64 _
+final-eq width32 false _ _ old k = toNat-lane size32 old k ∙ omega (lane-lt size32 k (toNat old))
+final-eq width64 false _ _ old k = toNat-lane size64 old k ∙ omega (lane-lt size64 k (toNat old))
+
+runs : (w : Width) (to mask : ℕ) (p : Places)
+    → Model.exec (wide_instr (W.gather w to mask p))
+      ≡ gatherLanes (Shape-whole Encoding.evex Length.v512 (model_size w)) (model_size w) (zmm to)
+          (each_place p) (LaneMask.opmask (Writemask-reg (writemask mask)))
+unfolding Model.exec SimdMove.run SimdMove.shape
+runs width32 _ _ _ = refl
+runs width64 _ _ _ = refl
+
+fills : (w : Width) → Size-bits (model_size w) * (512 / Size-bits (model_size w)) ≡ 512
+fills width32 = refl
+fills width64 = refl
+
+joined_lt_512 : (w : Width) (lanes : ℕ → ℕ)
+    → joined (size_of w) (512 / bits (size_of w)) lanes < 2 ^ 512
+joined_lt_512 width32 = joined-lt size32 16
+joined_lt_512 width64 = joined-lt size64 8
+
+-- `count` is the number of lanes.
+mod _ (w : Width) (to mask : ℕ) (p : Places) (is_valid : wide_exists (W.gather w to mask p) ≡ true)
+    (count : ℕ) (theirs_too : 512 / Size-bits (model_size w) ≡ count)
+    (is_count : 512 / bits (size_of w) ≡ count)
+    (same_bytes : Size-bytes (model_size w) ≡ bytes (size_of w)) (few : count ≤ 64)
+    (c : Backend.Core) (v : ℕ → ℕ) (f : Flags) (next : ℕ) (ok : IsSound c v f) where
+  abbrev it : Gather
+  it = gather_of w to mask p
+
+  word-eq : (n : ℕ) → is_far n ≡ true → toNat (whole_word it c n) ≡ v n
+  word-eq n is_real =
+      let same = all-eq c v f next ok n is_real in
+      toNat-ofNat_of_lt 512 _ (rw same (all-lt c v f next ok n is_real)) ∙ same
+
+  first-eq : (k : ℕ) → first_byte it c k ≡ place_of_lane (size_of w) p (seen c v f) k
+  first-eq k = rw (word-eq p.indices (grind_qf only is_valid))
+
+  asked-eq : (k : ℕ) → k < count → is_asked it c k ≡ has_bit (c.mask mask) k
+  asked-eq k is_in = bit-eq (c.mask mask) k omega
+
+  matched : Matches c.perm next (gather_meaning it next c)
+      (load_lanes (size_of w) (has_bit (c.mask mask)) (place_of_lane (size_of w) p (seen c v f))
+        (λ k. lane (size_of w) k (v to)) count
+        λ lanes. done (set_mask mask 0 (set_vector to (joined (size_of w) count lanes) (seen c v f))))
+      c.mem
+  matched = loads (size_of w) _ _ _ count _ λ lanes same may.
+      let can : can_gather it c ≡ true =
+        rw theirs_too (
+          all_in_range _ count 0 λ k is_in.
+            by_cases (has_bit (c.mask mask) k)
+              (λ is_set. rw (asked-eq k omega, is_set, first-eq k, same_bytes) (may k omega is_set))
+              λ is_clear. rw (asked-eq k omega, is_clear)) in
+      let whole : toNat (ofLanes 512 (Size-bits (model_size w)) (final_lane it c))
+          ≡ joined (size_of w) count lanes =
+        rw (← is_count) (
+          joins w _ lanes λ k is_in.
+            let inside : k < count = rw (← is_count) is_in in
+            final-eq w _ c.mem _ (whole_word it c to) k
+            ∙ rw (asked-eq k inside, first-eq k, word-eq to (grind_qf only is_valid), same k) grind_qf) in
+      let vector = sets_whole c v f next ok to whole
+        (rw (← is_count) (joined_lt_512 w lanes)) in
+      let clear : Ends next (at next (Core-set_mask c mask 0)) (set_mask mask 0 (seen c v f)) c.mem =
+        sets_mask ok mask refl in
+      rw can (
+        record {
+          is_next = refl;
+          has_general = λ _. refl;
+          has_vectors = vector.has_vectors;
+          has_masks = clear.has_masks;
+          agrees = ok.agrees;
+          has_memory = refl;
+        })
+
+pub gather : (w : Width) (to mask : ℕ) (p : Places) → IsRight (W.gather w to mask p)
+unfolding Size-bytes
+gather w to mask p is_valid = record {
+  run = gather_meaning (gather_of w to mask p);
+  row = Gather_in_parts _ (fills w) (is_gather w to mask p is_valid) _ (runs w to mask p);
+  matches = by_width w is_valid;
+}
+  where
+    by_width : (w : Width) → wide_exists (W.gather w to mask p) ≡ true
+        → (c : Backend.Core) (v : ℕ → ℕ) (f : Flags) (next : ℕ)
+        → IsSound c v f
+        → Matches c.perm next (gather_meaning (gather_of w to mask p) next c)
+            (W.wide_step (W.gather w to mask p) (seen c v f)) c.mem
+    by_width width32 is_real = matched width32 to mask p is_real 16 refl refl refl omega
+    by_width width64 is_real = matched width64 to mask p is_real 8 refl refl refl omega

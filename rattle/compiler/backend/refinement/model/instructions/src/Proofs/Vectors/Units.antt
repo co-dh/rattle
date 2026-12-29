@@ -19,7 +19,7 @@ from X86.Insn.ExecUnit use ExecUnit
 from X86.Insn.Simd.VecOperand use requireSimd
 from X86.State.Regs use Regs
 from X86.Syntax.Operand use Encoding
-from std.Bool use true
+from std.Bool use false, true
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use refl, subst⁻¹, ◌≡◌
 
@@ -73,4 +73,7 @@ mod _ {view : View} {env : Environment} {core : Core view.isa} {pc : ℕ} {regs 
   CanEnter_of_enabled encoding (ExecUnit.simd own) enables represents is_enabled =
       let same : own ≡ encoding = grind_qf only enables in
       λ _. Wp-requireSimd own represents (subst⁻¹ (IsEnabled env.start) same is_enabled)
+  CanEnter_of_enabled Encoding.evex (ExecUnit.simdDistinct Encoding.evex false) _ represents
+        is_enabled =
+      λ _. Wp-requireSimd Encoding.evex represents is_enabled
   CanEnter_of_enabled _ _ never _ _ = absurd (grind_qf only never)

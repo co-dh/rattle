@@ -6,13 +6,14 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌
 from Rattle.assembler.specs.Follows use Leads, goes_on, stops_here
 from Rattle.assembler_theory.specs.Chip use x86_chip
-from Rattle.assembly_theory.specs.Direct use bzhi, vector_instr, wide_instr
+from Rattle.assembly_theory.specs.Direct use bzhi, vector_instr, wide_instr, zmm
 from Rattle.assembly_theory.specs.Follows use HasBytes, IsVersion3
 from Rattle.assembly_theory.specs.Lemmas.Direct.All use vector_performs, wide_performs
 from Rattle.assembly_theory.specs.Lemmas.Direct.Decodes use vector_decodes, wide_decodes
 from Rattle.assembly_theory.specs.Lemmas.Direct.LowBits use bzhi_decodes, bzhi_performs
 from Rattle.assembly_theory.specs.Lemmas.Direct.Performs use Performs
-from Rattle.assembly_theory.specs.Translation use is_lacking
+from Rattle.assembly_theory.specs.Translation use is_lacking, to_reg
+use Rattle.x64.specs.Operand as O
 from Rattle.x64.specs.Operand use byte
 from Rattle.x64.specs.State use Core, State
 from Rattle.x64_performs.specs.Lemmas.Performs use Known-dull, dull, dull_twice, view
@@ -27,10 +28,10 @@ from Rattle.x86_processor.specs.Subset use
 from RattleAssembly.Bytes use bytes_of
 use RattleAssembly.Floats as F
 from RattleAssembly.Forms use form_of, is_place, vector_exists, wide_exists
-from RattleAssembly.Operands use Operand, Width, width32, width64
+from RattleAssembly.Operands use Operand, Places, Width, width32, width64
 from RattleAssembly.Operations use Operation, scalar, step_of, vector, wide
 use RattleAssembly.Scalar as S
-from RattleAssembly.State use Register, size8
+from RattleAssembly.State use Register, rax, size8
 use RattleAssembly.Vector as V
 use RattleAssembly.Wide as W
 from RattleFunction.Processor use Cpu, Image, plain
@@ -39,19 +40,23 @@ from RattleLemmas.Processor use set_flags
 from RattleX86Decoding.Decoding use Decodes
 from RattleX86Execution.Representation use ExecutesInParts, without_memory
 from RattleX86Instructions.Vectors use enables_unit
+from RattleX86Words.Proofs.Equality use beq_of_eq
 from RattleX86Words.Proofs.Words use toNat-ofNat_of_lt
 from X86.Base.Bits use toNat
-from X86.Init use Fin
+from X86.Decode.DecodeM use usualSeg
+from X86.Init use Fin, eqBits, ◌==◌
+from X86.Proofs.Basics use beq_false_of_ne
 use X86.Insn.ExecUnit
 from X86.Insn.ExecUnit use Instr-unit
 use X86.Insn.Simd.SimdMove
+from X86.State.Regs use eqSeg
 from X86.Syntax.Instr use Instr
 from X86.Syntax.Operand use Encoding
 use X86.Syntax.VecShape as Shape
 from native.List use length
 from std.Bool use Bool, false, true
 from std.List use map
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option, some
 from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
@@ -71,6 +76,29 @@ IsPlain it =
     (enables_unit Encoding.evex (Instr-unit it) ≡ true)
     × (enters_kernel it ≡ false)
     × (is_plain_avx512 it ≡ true)
+
+apart_registers : (to from : ℕ)
+    → to < 32
+    → from < 32
+    → from ≢ to
+    → (zmm to == zmm from) ≡ false
+apart_registers to from is_in from_in apart =
+    beq_false_of_ne _ _ λ same.
+      apart (omega (ap (toNat {n = 5}) same, toNat-ofNat_of_lt 5 to is_in, toNat-ofNat_of_lt 5 from from_in))
+
+is_apart : (w : Width) {mask : ℕ} (to : ℕ) (p : Places)
+    → wide_exists (W.gather w to mask p) ≡ true
+    → (zmm to == zmm p.indices) ≡ false
+is_apart _ to p is_valid =
+    apart_registers to p.indices (grind_qf only is_valid) (grind_qf only is_valid)
+      (grind_qf only is_valid)
+
+is_usual : (base : Register)
+    → let g = O.gpr (to_reg base) in (O.segment g == usualSeg (some g)) ≡ true
+unfolding O.segment X86.State.Regs.Gpr-ofNumber X86.State.Regs.Gpr-ofBits X86.Std.BitVec.toNat
+    X86.Std.BitVec.ofNat
+is_usual rax = refl
+is_usual _ = refl
 
 units : Unit {0}
 unfolding Instr-unit ExecUnit.OrMmx-unit ExecUnit.SimdMove-unit ExecUnit.SimdInt-unit
@@ -114,6 +142,8 @@ is_plain (W.of_floats _ width32 _ (V.vreg _)) _ = (refl, refl, refl)
 is_plain (W.of_floats _ width64 _ (V.vreg _)) _ = (refl, refl, refl)
 is_plain (W.compare_floats _ width32 _ _ (V.vreg _)) _ = (refl, refl, refl)
 is_plain (W.compare_floats _ width64 _ _ (V.vreg _)) _ = (refl, refl, refl)
+is_plain (W.gather width32 to _ p) is_valid = rw (is_apart width32 to p is_valid, is_usual p.base) (refl, refl, refl)
+is_plain (W.gather width64 to _ p) is_valid = rw (is_apart width64 to p is_valid, is_usual p.base) (refl, refl, refl)
 is_plain _ _ = (refl, refl, refl)
 
 abbrev IsVex : Instr → Type 0

@@ -8,6 +8,7 @@ use Rattle.assembly_theory.specs.Lemmas.Direct.Broadcasts
 use Rattle.assembly_theory.specs.Lemmas.Direct.Choosing
 use Rattle.assembly_theory.specs.Lemmas.Direct.Counting
 use Rattle.assembly_theory.specs.Lemmas.Direct.Floats
+use Rattle.assembly_theory.specs.Lemmas.Direct.Gather
 use Rattle.assembly_theory.specs.Lemmas.Direct.Integers
 use Rattle.assembly_theory.specs.Lemmas.Direct.Masks
 use Rattle.assembly_theory.specs.Lemmas.Direct.Moves
@@ -71,6 +72,7 @@ wide_performs (W.block to from index) = Blocks.block to from index
 wide_performs (W.insert_block to a from index) = Blocks.insert_block to a from index
 wide_performs (W.overlap size mask a b) = Selecting.overlap size mask a b
 wide_performs (W.compress size to mask from) = Selecting.compress size to mask from
+wide_performs (W.gather w to mask p) = Gather.gather w to mask p
 wide_performs (W.test_masks a b) = Selecting.test_masks a b
 wide_performs (W.floats o w to a b) = λ _given. Floats.floats o w V.bits512 to a b grind_qf grind_qf
 wide_performs (W.of_floats o w to from) =

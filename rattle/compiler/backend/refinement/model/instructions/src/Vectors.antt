@@ -33,7 +33,7 @@ from X86.Syntax.Operand use Address, Encoding, Length, VecSource
 from X86.Syntax.Simd use Conversion, SsePrecision, Widths
 from X86.Syntax.VecShape use Length-bits, Operands, Shape-whole
 from native.Bool use ltb
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], map, ◌∷◌
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use some
@@ -74,6 +74,7 @@ enables_unit _ ExecUnit.general = true
 enables_unit Encoding.legacy (ExecUnit.simd Encoding.legacy) = true
 enables_unit Encoding.vex (ExecUnit.simd Encoding.vex) = true
 enables_unit Encoding.evex (ExecUnit.simd Encoding.evex) = true
+enables_unit Encoding.evex (ExecUnit.simdDistinct Encoding.evex is_repeated) = not is_repeated
 enables_unit _ _ = false
 
 -- An access of 256 bits or more may be split in two, so its halves have to be whole bytes.
