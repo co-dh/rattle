@@ -7,7 +7,7 @@ from Prim.Native.Nat use ℕ
 from RattleAssembly.Floats use Test
 from RattleAssembly.Machine use Instruction, perform
 from RattleAssembly.Notation use Three
-from RattleAssembly.Operands use Address, Width, left, right, width32, width64
+from RattleAssembly.Operands use Address, Places, Width, left, right, width32, width64
 from RattleAssembly.Operations use Operation, vector
 use RattleAssembly.Scalar as S
 from RattleAssembly.State use Register, Size, size16, size32
@@ -166,3 +166,15 @@ kshiftr to from count = on_wide (W.shift_mask right to from count)
 
 abbrev pub kortest : (a b : ℕ) → Instruction
 kortest a b = on_wide (W.test_masks a b)
+
+abbrev pub on_each : (base : Register) (indices : ℕ) (unit : Size) (offset : ℕ) → Places
+on_each base indices unit offset = record {
+  base = base;
+  indices = indices;
+  unit = unit;
+  offset = offset;
+}
+
+-- The lanes and the indices have the same width. The mask is clear afterwards.
+abbrev pub vpgather : Width → (to mask : ℕ) → Places → Instruction
+vpgather w to mask places = on_wide (W.gather w to mask places)

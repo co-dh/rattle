@@ -6,11 +6,11 @@
 from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 use RattleAssembly.Floats as F
 from RattleAssembly.Operands use
-    Address, Shift, Width, effective, invert, is_negative, low_part, shifted, sign_extended,
+    Address, Places, Shift, Width, effective, invert, is_negative, low_part, shifted, sign_extended,
     size_of, width64, wrap
 from RattleAssembly.Scalar use Count, counted
 from RattleAssembly.State use
-    Register, Registers, Size, Step, bits, bytes, done, lane, load, set_flags, set_general,
+    Register, Registers, Size, Step, bits, bytes, done, joined, lane, load, set_flags, set_general,
     set_mask, set_vector, size32, size64, size8, unknown_flags
 use RattleAssembly.Vector as V
 from RattleAssembly.Vector use
@@ -60,6 +60,16 @@ selected _ zero _ _ _ = 0
 selected size (suc count) first mask vector =
     let rest = selected size count (suc first) mask vector in
     cond (has_bit mask first) (lane size first vector + 2 ^ bits size * rest) rest
+
+-- Lanes from memory where `is_asked`, and otherwise the old ones.
+abbrev pub load_lanes :
+    Size → (is_asked : ℕ → Bool) (address old : ℕ → ℕ) (count : ℕ) → ((ℕ → ℕ) → Step) → Step
+load_lanes _ _ _ old zero rest = rest old
+load_lanes size is_asked address old (suc count) rest =
+    load_lanes size is_asked address old count λ lanes.
+      cond (is_asked count)
+        (load (address count) (bytes size) λ n. rest λ k. cond (eqb k count) n (lanes k))
+        (rest lanes)
 
 pub data Order : Type 0 where
   same different before not_after not_before after : Order
@@ -127,6 +137,13 @@ pub data Wide : Type 0 where
   on_masks : V.OnIntegers → (to a b : ℕ) → Wide
   shift_mask : Shift → (to from count : ℕ) → Wide
   test_masks : (a b : ℕ) → Wide
+  -- It loads the lanes that the mask has, and clears the mask.
+  gather : Width → (to mask : ℕ) → Places → Wide
+
+abbrev pub place_of_lane : Size → Places → Registers → (index : ℕ) → ℕ
+place_of_lane size p s k =
+    let index = sign_extended size size64 (lane size k (s.vector p.indices)) in
+    wrap size64 (s.general p.base + index * bytes p.unit + p.offset)
 
 abbrev pub fill : (to : ℕ) → Registers → Size → (ℕ → ℕ) → Step
 fill to s size = give_lanes to s size (lane_count bits512 size)
@@ -140,8 +157,9 @@ wide_step (shift_lanes o size to from count) s =
     V.vector_step (V.shift_lanes o size bits512 to from count) s
 wide_step (floats o w to a from) s = V.vector_step (V.floats o w bits512 to a from) s
 wide_step (of_floats o w to from) s = V.vector_step (V.of_floats o w bits512 to from) s
-wide_step (to_doubles is_signed w to from) s = fetch (8 * bytes (size_of w)) from s λ n.
-    fill to s size64 λ k. F.of_integer is_signed (size_of w) width64 (lane (size_of w) k n)
+wide_step (to_doubles is_signed w to from) s =
+    fetch (8 * bytes (size_of w)) from s
+      λ n. fill to s size64 λ k. F.of_integer is_signed (size_of w) width64 (lane (size_of w) k n)
 wide_step (shuffle to from order) s = V.vector_step (V.shuffle bits512 to from order) s
 wide_step (multiply_halves to a from) s = fetch 64 from s λ b.
     let low = λ (k n : ℕ). sign_extended size32 size64 (wrap size32 (lane size64 k n)) in
@@ -166,8 +184,8 @@ wide_step (look_up_in_two size to indices from) s = fetch 64 from s λ high. fil
       high
 wide_step (look_up_in_place size to low from) s = fetch 64 from s λ high. fill to s size λ k.
     lane_of_two size (lane size k (s.vector to) % (2 * lane_count bits512 size)) (s.vector low) high
-wide_step (bytes_at to starts from) s = fetch 64 from s λ words. fill to s size8 λ k.
-    byte_at (lane size8 k (s.vector starts) % 64) (lane size64 (k / 8) words)
+wide_step (bytes_at to starts from) s = fetch 64 from s λ words.
+    fill to s size8 λ k. byte_at (lane size8 k (s.vector starts) % 64) (lane size64 (k / 8) words)
 wide_step (count_bits o w to from) s =
     fetch 64 from s
       λ n. fill to s (size_of w) λ k. counted o (bits (size_of w)) (lane (size_of w) k n)
@@ -224,3 +242,9 @@ wide_step (test_masks a b) s =
     done (
       set_flags
         (record unknown_flags { carry = some (eqb any (2 ^ 64 - 1)); zero = some (eqb any 0) }) s)
+wide_step (gather w to mask p) s =
+    let size = size_of w in
+    let count = lane_count bits512 size in
+    load_lanes size (has_bit (s.mask mask)) (place_of_lane size p s)
+      (λ k. lane size k (s.vector to)) count
+      λ lanes. done (set_mask mask 0 (set_vector to (joined size count lanes) s))

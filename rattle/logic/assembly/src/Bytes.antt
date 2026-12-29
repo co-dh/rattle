@@ -4,7 +4,7 @@
 -- The layout of an instruction: its prefixes, opcode, operands and constant.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
-from RattleAssembly.Operands use Address
+from RattleAssembly.Operands use Address, Places
 from RattleAssembly.State use Register, Size, number, size16, size32, size64, size8
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
@@ -27,6 +27,8 @@ bit it = cond it 1 0
 pub data Place : Type 0 where
   direct : (register : ℕ) → Place
   indirect : Address → Place
+  -- It is for a prefix of EVEX, whose `second` has the fifth bit of the vector's number.
+  indirect_each : Places → Place
 
 abbrev pub three_fields : ℕ → ℕ → ℕ → ℕ
 three_fields a b c = a * 64 + b % 8 * 8 + c % 8
@@ -51,9 +53,15 @@ address_bytes m r base (some index) =
 address_bytes m r base none =
     three_fields m r base ∷ cond (eqb (base % 8) 4) [ three_fields 0 4 base ] []
 
+abbrev pub each_bytes : (register : ℕ) → Places → List ℕ
+each_bytes r p =
+    [ three_fields 2 r 4, three_fields (scale_code p.unit) p.indices (number p.base) ]
+    ++ low_bytes 4 p.offset
+
 abbrev pub operand_bytes : (register : ℕ) → Place → List ℕ
 operand_bytes r (direct other) = [ three_fields 3 r other ]
 operand_bytes r (indirect a) = address_bytes (mode a) r (number a.base) a.index ++ offset_bytes a
+operand_bytes r (indirect_each p) = each_bytes r p
 
 -- EVEX scales an offset of one byte, so we use four.
 abbrev pub far_operand_bytes : (register : ℕ) → Place → List ℕ
@@ -61,6 +69,7 @@ far_operand_bytes r (direct other) = [ three_fields 3 r other ]
 far_operand_bytes r (indirect a) =
     let m = cond (eqb (mode a) 0) 0 2 in
     address_bytes m r (number a.base) a.index ++ low_bytes (m * m) a.offset
+far_operand_bytes r (indirect_each p) = each_bytes r p
 
 abbrev pub index_number : Option (Register × Size) → ℕ
 index_number (some index) = number index.0
@@ -70,6 +79,7 @@ index_number none = 0
 abbrev pub extensions : (register : ℕ) → Place → ℕ
 extensions r (direct other) = r / 8 * 4 + other / 8
 extensions r (indirect a) = r / 8 * 4 + index_number a.index / 8 * 2 + number a.base / 8
+extensions r (indirect_each p) = r / 8 * 4 + p.indices % 16 / 8 * 2 + number p.base / 8
 
 -- A vector's fifth bit takes the index's place.
 abbrev pub far_extensions : (register : ℕ) → Place → ℕ

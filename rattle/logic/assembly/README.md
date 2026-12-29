@@ -72,7 +72,7 @@ The code has to restore `rbx`, `rbp`, `rsp` and `r12` to `r15`. Its frame is the
 - The machine leaves some flags unknown that x86-64 defines, and code that tests one gets the goal `⊥`. Only `cmp` sets the signed conditions, such as `jg`'s, and it doesn't set the sign for `js`. No flag is known after `shr`, `imul`, `tzcnt` and their like, or after arithmetic that writes to memory.
 - In `mov`, `cmp`, `test` and scalar arithmetic, a constant that is wider than the other operand is cut, with no error. The proof sees the cut value.
 - An instruction may lack some forms, mostly on 8, 16 or 32 bits, such as `cmp al (imm 10)`, `test al al`, `mov al (at rdi 0)`, `movsx eax al` and `lea eax (at rdi 1)`. The error says which instruction has none.
-- AVX-512 works on 512 bits only. A mask can select lanes of a register, but not of memory.
+- AVX-512 works on 512 bits only. A mask can select lanes of a register, and of memory only in `vpgatherqq` and `vpgatherdd`, whose offsets take four bytes. No kernel gains from them on Zen 5, where eight single loads are faster.
 - `../reordering` assumes that every function has MIR, so its corollary doesn't apply to a verdict with an `asm fn`.
 - Nothing defines constant time yet.
 

@@ -10,6 +10,7 @@ use RattleAssembly.Operands as O
 from RattleAssembly.Operands use Address, Operand, Width, width32, width64
 from RattleAssembly.State use Register, Size, bits, size16, size32, size64, size8
 from RattleAssembly.Vector use Length, Source, bits128, bits256, bits512, byte_count, vaddress, vreg
+use RattleAssembly.WideNotation as W
 from RattleAssembly.WideNotation use wide
 from native.Bool use eqb
 from std.Bool use cond
@@ -21,6 +22,8 @@ pub data Place : Type 0 where
   mask : ℕ → Place
   imm : ℕ → Place
   memory : Option Size → Address → Place
+  -- An address for each lane.
+  scattered : O.Places → Place
   nowhere : Place
 
 abbrev pub at : (base : Place) (offset : ℕ) → Place
@@ -28,12 +31,16 @@ at (general size64 base) offset = memory none (N.at base offset)
 at _ _ = nowhere
 
 -- The scale is 1, 2, 4 or 8.
+abbrev in_units : (scale : ℕ) → (Size → Place) → Place
+in_units scale by = cond (eqb scale 1) (by size8) (
+    cond (eqb scale 2) (by size16)
+      (cond (eqb scale 4) (by size32) (cond (eqb scale 8) (by size64) nowhere)))
+
 abbrev pub indexed : (base index : Place) (scale offset : ℕ) → Place
 indexed (general size64 base) (general size64 index) scale offset =
-    let by = λ (size : Size). memory none (N.indexed base index size offset) in
-    cond (eqb scale 1) (by size8) (
-      cond (eqb scale 2) (by size16)
-        (cond (eqb scale 4) (by size32) (cond (eqb scale 8) (by size64) nowhere)))
+    in_units scale λ size. memory none (N.indexed base index size offset)
+indexed (general size64 base) (vector bits512 indices) scale offset =
+    in_units scale λ size. scattered (W.on_each base indices size offset)
 indexed _ _ _ _ = nowhere
 
 -- Memory needs its size where no register gives it.

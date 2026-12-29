@@ -5,7 +5,7 @@
 
 from Prim.Native.Nat use ℕ
 use Rattle.assembly_theory.specs.Names as X
-from RattleAssembly.Bytes use Place, direct, indirect
+from RattleAssembly.Bytes use Place, direct, indirect, indirect_each
 use RattleAssembly.Floats as F
 from RattleAssembly.Forms use exists, place_of
 from RattleAssembly.Operands use
@@ -58,6 +58,8 @@ to_mem a = with_index (to_reg a.base) a.index (to_ℤ w64 a.offset)
 abbrev pub to_rm : Place → X.Rm
 to_rm (direct r) = X.Rm.Reg (record { n = r })
 to_rm (indirect a) = X.Rm.Mem (to_mem a)
+-- That backend has no such operand, and no operation from here reads one through this.
+to_rm (indirect_each p) = X.Rm.Mem (X.Mem.Base (to_reg p.base) (to_ℤ w64 p.offset))
 
 abbrev pub to_xm : V.Source → X.Xm
 to_xm (V.vreg index) = X.Xm.Xmm (to_vreg index)

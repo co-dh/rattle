@@ -5,8 +5,8 @@
 
 from Prim.Native.Nat use min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
 from RattleAssembly.Bytes use
-    Form, Place, Prefix, bit, direct, evex, exactly, fits, indirect, legacy, load_constant,
-    low_bytes, no_prefix, prefix_66, prefix_f2, prefix_f3, rex_bytes, vex
+    Form, Place, Prefix, bit, direct, evex, exactly, fits, indirect, indirect_each, legacy,
+    load_constant, low_bytes, no_prefix, prefix_66, prefix_f2, prefix_f3, rex_bytes, vex
 use RattleAssembly.Floats as F
 from RattleAssembly.Operands use
     Address, Operand, Shift, Width, imm, left, mem, reg, right, right_signed, size_of, width32,
@@ -111,6 +111,7 @@ plain w = legacy no_prefix false (is_wide w)
 abbrev pub is_late_byte : Place → Bool
 is_late_byte (direct r) = leb 4 r
 is_late_byte (indirect _) = false
+is_late_byte (indirect_each _) = false
 
 abbrev pub on_byte : Width → (opcode register : ℕ) → Place → Form
 on_byte w opcode r place = legacy no_prefix (is_late_byte place) (is_wide w) opcode r place []
@@ -633,6 +634,9 @@ wide_form (W.on_masks o to a b) = vex no_prefix true true (mask_opcode o) to a (
 wide_form (W.shift_mask o to from count) =
     vex prefix_66 false true (mask_shift_opcode o) to 0 (direct from) [ count ]
 wide_form (W.test_masks a b) = vex no_prefix false true 0x198 a 0 (direct b) []
+wide_form (W.gather w to mask p) =
+    evex prefix_66 (is_wide w) (cond (is_wide w) 0x291 0x290) to (p.indices / 16 * 16) mask
+      (indirect_each p) []
 
 abbrev pub are_far : (to a : ℕ) → V.Source → Bool
 are_far to a b = is_far to && is_far a && is_far_source b
@@ -680,6 +684,14 @@ wide_exists (W.compress _ to mask from) = is_far to && ltb 0 mask && is_mask mas
 wide_exists (W.shift_mask o to from count) =
     ltb 0 (mask_shift_opcode o) && is_mask to && is_mask from && ltb count 64
 wide_exists (W.test_masks a b) = is_mask a && is_mask b
+wide_exists (W.gather _ to mask p) =
+    is_far to
+    && is_far p.indices
+    && not (eqb to p.indices)
+    && ltb 0 mask
+    && is_mask mask
+    && ltb p.offset (2 ^ 64)
+    && fits 32 64 p.offset
 wide_exists (W.to_mask mask _) = is_mask mask
 wide_exists (W.from_mask _ mask) = is_mask mask
 wide_exists (W.on_masks o to a b) = ltb 0 (mask_opcode o) && is_mask to && is_mask a && is_mask b

@@ -5,19 +5,21 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.assembly_theory.specs.Translation use
-    to_mem, to_reg, to_rm, to_shift, to_size, to_width, to_xm
+    to_mem, to_reg, to_rm, to_scale, to_shift, to_size, to_width, to_xm
 from Rattle.x64.specs.Floats use across, ints_to, to_ints, to_whole
-from Rattle.x64.specs.Operand use addr, byte, gpr, lanes, lz, rm, sl, sw, sz, xm
+from Rattle.x64.specs.Operand use
+    addr, byte, gpr, lanes, lz, rm, scale, segment, sl, sw, sz, word, xm
 from Rattle.x64.specs.Packed use lane_shift, sign
 use RattleAssembly.Floats as F
 from RattleAssembly.Forms use place_of
-from RattleAssembly.Operands use Operand, Shift, Width, left, size_of
+from RattleAssembly.Operands use Operand, Places, Shift, Width, left, size_of, width32, width64
 from RattleAssembly.Scalar use Count, of_ones
 from RattleAssembly.State use Register, Size, size16, size64, size8
 use RattleAssembly.Vector as V
 use RattleAssembly.Wide as W
 from RattleIeee.Arithmetic use Rounding, toward_negative, toward_positive, toward_zero
 from RattleIeee.Float use binary64
+from RattleLemmas.Widths use to_ℤ, w64
 from RattleX86Floats.Formats use ieee_precision, precision_of, sse_precision
 from X86.Base.Bits use ofNat
 use X86.Base.Size as Z
@@ -30,7 +32,7 @@ use X86.Syntax.Simd as S
 from native.List use get_or
 from std.Bool use Bool, cond, false, true
 from std.List use [], ◌∷◌
-from std.Option use none
+from std.Option use none, some
 
 -- ## Operands
 
@@ -177,6 +179,24 @@ of_floats (F.whole way) w it =
     Instr.simdMath
       (S.SimdMath.unaryPacked (to_whole (round_mode way)) (precision_of (F.format_of w)) it)
 of_floats o w it = Instr.simdConvert (S.SimdConvert.packed (conversion o w) it)
+
+-- ## Addresses for lanes
+
+abbrev pub lane_of : Width → S.Lane32Up
+lane_of width32 = S.Lane32Up.b32
+lane_of width64 = S.Lane32Up.b64
+
+abbrev pub each_place : Places → O.Vsib
+each_place p =
+    let base = gpr (to_reg p.base) in
+    record {
+      seg = segment base;
+      base = some base;
+      index = zmm p.indices;
+      scale = scale (to_scale p.unit);
+      disp = word (to_ℤ w64 p.offset);
+      addressSize = Z.b64;
+    }
 
 -- ## Instructions
 
@@ -354,3 +374,6 @@ wide_instr (W.on_masks o to a b) =
 wide_instr (W.shift_mask o to from count) =
     Instr.opmask (S.Opmask.kshift (direction o) Z.Size.b64 (kreg to) (kreg from) (byte count))
 wide_instr (W.test_masks a b) = Instr.opmask (S.Opmask.kortest Z.Size.b64 (kreg a) (kreg b))
+wide_instr (W.gather w to mask p) = Instr.simdMove (
+    S.SimdMove.vgather (lane_of w) (sl (to_size w)) O.Length.v512 (zmm to) (each_place p)
+      (writemask mask))

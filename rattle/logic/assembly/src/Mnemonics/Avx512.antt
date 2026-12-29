@@ -7,9 +7,9 @@ from Prim.Native.Nat use ℕ
 from RattleAssembly.Machine use Instruction
 from RattleAssembly.Mnemonics.Places use
     Place, Three, Two, all_of, as_general, as_mask, as_source, as_vector, between, if_same, mask,
-    memory, refused, to_mask, vector
+    memory, refused, scattered, to_mask, vector
 use RattleAssembly.Notation as N
-from RattleAssembly.Operands use width32, width64
+from RattleAssembly.Operands use Width, width32, width64
 from RattleAssembly.State use Size, size16, size32, size64, size8
 from RattleAssembly.Vector use Source, bits128, bits256, bits512
 use RattleAssembly.WideNotation as W
@@ -42,6 +42,17 @@ blend size to by a b =
 abbrev compress : Size → Three
 compress size to by from =
     as_mask by λ k. between bits512 bits512 (λ x. W.vpcompress size x k) to from
+
+abbrev gather : Width → Three
+gather w (vector bits512 to) by (scattered p) = as_mask by λ k. W.vpgather w to k p
+gather _ _ _ _ = refused
+
+-- The mask is the second operand, as for the others, and is clear afterwards.
+abbrev pub vpgatherqq : Three
+vpgatherqq = gather width64
+
+abbrev pub vpgatherdd : Three
+vpgatherdd = gather width32
 
 abbrev pub vbroadcasti32x4 : Two
 vbroadcasti32x4 (vector bits512 to) (memory none a) = W.vbroadcasti32x4 to a
@@ -153,8 +164,7 @@ vcvtuqq2pd = two (W.vcvt_to_pd false width64)
 
 -- It takes 256 bits.
 abbrev pub vcvtudq2pd : Two
-vcvtudq2pd to from =
-    as_vector bits512 to λ x. as_source bits256 from (W.vcvt_to_pd false width32 x)
+vcvtudq2pd to from = as_vector bits512 to λ x. as_source bits256 from (W.vcvt_to_pd false width32 x)
 
 abbrev pub vpermw : Three
 vpermw = all_of bits512 (W.vperm size16)

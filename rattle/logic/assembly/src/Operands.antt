@@ -54,6 +54,13 @@ pub record Address : Type 0 where
   pub index : Option (Register × Size)  -- it counts in units of that size
   pub offset : ℕ  -- a negative one is in two's complement
 
+-- One address for each lane of a vector, whose lanes are signed and count in units of `unit`.
+pub record Places : Type 0 where
+  pub base : Register
+  pub indices : ℕ
+  pub unit : Size
+  pub offset : ℕ
+
 abbrev pub scaled : Option (Register × Size) → Registers → ℕ
 scaled (some it) s = s.general it.0 * bytes it.1
 scaled none _ = 0

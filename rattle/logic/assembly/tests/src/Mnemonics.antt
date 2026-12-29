@@ -53,8 +53,7 @@ bytes_at_bits :
 bytes_at_bits = refl
 
 shifts_words_left :
-    assemble true [ M.vpsllvw M.zmm1 M.zmm2 M.zmm3 ]
-    ≡ some [ 0x62, 0xf2, 0xed, 0x48, 0x12, 0xcb ]
+    assemble true [ M.vpsllvw M.zmm1 M.zmm2 M.zmm3 ] ≡ some [ 0x62, 0xf2, 0xed, 0x48, 0x12, 0xcb ]
 shifts_words_left = refl
 
 shifts_words_right :
@@ -63,13 +62,11 @@ shifts_words_right :
 shifts_words_right = refl
 
 multiplies_halves :
-    assemble true [ M.vpmuldq M.zmm20 M.zmm9 M.zmm31 ]
-    ≡ some [ 0x62, 0x82, 0xb5, 0x48, 0x28, 0xe7 ]
+    assemble true [ M.vpmuldq M.zmm20 M.zmm9 M.zmm31 ] ≡ some [ 0x62, 0x82, 0xb5, 0x48, 0x28, 0xe7 ]
 multiplies_halves = refl
 
 signed_to_doubles :
-    assemble true [ M.vcvtqq2pd M.zmm17 M.zmm25 ]
-    ≡ some [ 0x62, 0x81, 0xfe, 0x48, 0xe6, 0xc9 ]
+    assemble true [ M.vcvtqq2pd M.zmm17 M.zmm25 ] ≡ some [ 0x62, 0x81, 0xfe, 0x48, 0xe6, 0xc9 ]
 signed_to_doubles = refl
 
 unsigned_to_doubles :
@@ -90,3 +87,32 @@ needs_a_mask = refl
 
 needs_avx512 : assemble false [ M.vminps M.zmm2 M.zmm0 M.zmm1 ] ≡ none
 needs_avx512 = refl
+
+-- The bytes are those of GNU as, told to use four bytes for each offset.
+gathers_by_a_high_index :
+    assemble true [ M.vpgatherqq M.zmm1 M.k1 (M.indexed M.rdi M.zmm17 8 0x40) ]
+    ≡ some [ 0x62, 0xf2, 0xfd, 0x41, 0x91, 0x8c, 0xcf, 0x40, 0x00, 0x00, 0x00 ]
+gathers_by_a_high_index = refl
+
+gathers_all_extensions :
+    assemble true [ M.vpgatherqq M.zmm25 M.k7 (M.indexed M.r13 M.zmm30 1 0) ]
+    ≡ some [ 0x62, 0x02, 0xfd, 0x47, 0x91, 0x8c, 0x35, 0x00, 0x00, 0x00, 0x00 ]
+gathers_all_extensions = refl
+
+gathers_below_the_base :
+    assemble true [ M.vpgatherdd M.zmm9 M.k3 (M.indexed M.rsp M.zmm2 4 0xfffffffffffffffc) ]
+    ≡ some [ 0x62, 0x72, 0x7d, 0x4b, 0x90, 0x8c, 0x94, 0xfc, 0xff, 0xff, 0xff ]
+gathers_below_the_base = refl
+
+gathers_from_a_high_base :
+    assemble true [ M.vpgatherdd M.zmm31 M.k2 (M.indexed M.r9 M.zmm12 2 0x100) ]
+    ≡ some [ 0x62, 0x02, 0x7d, 0x4a, 0x90, 0xbc, 0x61, 0x00, 0x01, 0x00, 0x00 ]
+gathers_from_a_high_base = refl
+
+-- The processor refuses these.
+gather_needs_a_mask : assemble true [ M.vpgatherqq M.zmm1 M.k0 (M.indexed M.rdi M.zmm2 8 0) ] ≡ none
+gather_needs_a_mask = refl
+
+gather_spares_its_indices :
+    assemble true [ M.vpgatherqq M.zmm1 M.k1 (M.indexed M.rdi M.zmm1 8 0) ] ≡ none
+gather_spares_its_indices = refl
