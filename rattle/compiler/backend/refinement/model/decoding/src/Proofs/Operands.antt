@@ -4,16 +4,17 @@
 -- Readers for ModRM, registers, addresses and immediates, on which the decoder would get stuck.
 
 from Prim.Native.Nat use min, ℕ, ◌%◌, ◌+◌, ◌/◌
+from RattleLists.Cases use by_test
 from RattleX86Decoding.Encoded use Encoded, IsReadable, NamesOperand, suits
 from RattleX86Decoding.Fields use
-    IsEncodedBy, Operand, has_modrm, in_memory, in_register, integer_parser
+    IsEncodedBy, Operand, has_modrm, in_lanes, in_memory, in_register, integer_parser
 from RattleX86Decoding.Heads use address_size
 from RattleX86Decoding.Proofs.Decoding use decoder_monad
 from RattleX86Decoding.Proofs.Readers use
     filter-unused_fields, less, read_bind, read_field, read_pure, using
 from RattleX86Decoding.Readers use
     FieldReader, Progress, Reader, Reads, RegisterReader, Stage, at_address, at_end, at_immediate,
-    at_modrm, state_at
+    at_modrm, state_at, unused_fields
 from RattleX86Words.Proofs.Words use zext_self
 use X86.Base.Bits
 from X86.Base.Bits use Bits, Byte, ofNat, zext
@@ -24,10 +25,11 @@ use X86.Decode.Field
 from X86.Decode.Line use When, When-holds
 from X86.Decode.Parser use Parser
 from X86.Init use
-    Bool, List, [], eqBool, eqNat, false, refl, some, true, ◌!=◌, ◌&&◌, ◌==◌, ◌||◌, ◌≡◌
+    Bool, List, [], eqBool, eqNat, false, none, refl, some, true, ◌!=◌, ◌&&◌, ◌==◌, ◌||◌, ◌≡◌
 from X86.Proofs.Encode.Feed use Parser-feed, Parser-feed_bind, field_eq
 from X86.State.Regs use Gpr-ofNumber, Seg
-from X86.Syntax.Operand use AddrOrigin, Address, GprMem, Reg
+from X86.Std.List use filter
+from X86.Syntax.Operand use AddrOrigin, Address, GprMem, Reg, Scale, Vsib
 from native.Bool use leb, ltb
 from std.Path use subst, ◌∙◌
 
@@ -58,6 +60,7 @@ always _ = true
 
 abbrev pub past_modrm : Stage → Operand → Stage
 past_modrm at_modrm (in_memory _ _) = at_address
+past_modrm at_modrm (in_lanes _ _) = at_address
 past_modrm at_modrm _ = at_immediate
 past_modrm stage _ = stage
 
@@ -278,6 +281,69 @@ read_address = read_field (record {
       gets_past_address it before valid.operand (grind_qf only can_read) (grind_qf only can_read);
 })
 
+-- ## Addresses for lanes
+
+abbrev is_before_lanes : Stage → Operand → Bool
+is_before_lanes at_modrm (in_lanes _ _) = true
+is_before_lanes at_address (in_lanes _ _) = true
+is_before_lanes _ _ = false
+
+abbrev lanes_in : Operand → Vsib
+lanes_in (in_lanes _ lanes) = lanes
+lanes_in _ = record {
+  seg = Seg.ds;
+  base = none;
+  index = ofNat 5 0;
+  scale = Scale.x1;
+  disp = ofNat 64 0;
+  addressSize = Size16Up.b64;
+}
+
+abbrev past_lanes : Progress → Progress
+past_lanes before = using PrefixField.v4 (record before { stage = at_immediate })
+
+pub gets_past_lanes : (it : Encoded) (before : Progress)
+    → NamesOperand it it.fields.operand
+    → suits it before.tuple ≡ true
+    → is_before_lanes before.stage it.fields.operand ≡ true
+    → Reads it DecodeM.vsib before (lanes_in it.fields.operand) (past_lanes before)
+unfolding decoder_monad DecodeM.vsib DecodeM.addressSize
+gets_past_lanes it before = by_cases it.fields.operand before.stage
+  where
+    prefixes :
+        filter (◌!= PrefixField.v4) (filter (◌!= PrefixField.x4) (unused_fields before.unused))
+        ≡ unused_fields (less PrefixField.v4 before.unused)
+    prefixes =
+        rw (filter-unused_fields PrefixField.x4 before.unused)
+          (filter-unused_fields PrefixField.v4 before.unused)
+
+    by_cases : (operand : Operand) (stage : Stage)
+        → NamesOperand it operand
+        → suits it before.tuple ≡ true
+        → is_before_lanes stage operand ≡ true
+        → Reads
+            (record it { fields.operand = operand })
+            DecodeM.vsib
+            (record before { stage = stage })
+            (lanes_in operand)
+            (past_lanes before)
+    by_cases (in_lanes _ _) at_modrm (_, has_lanes) is_suited _ =
+        let reads = has_lanes before.tuple (unused_fields before.unused) is_suited in
+        by_test it.fields.head.prefix67 (λ is_cut. rw is_cut (rw is_cut at reads ∙ rw prefixes))
+          λ is_whole. rw is_whole (rw is_whole at reads ∙ rw prefixes)
+    by_cases (in_lanes _ _) at_address (_, has_lanes) is_suited _ =
+        has_lanes _ _ is_suited ∙ rw prefixes
+    by_cases _ _ _ _ is_before = absurd (grind_qf only is_before)
+
+pub read_lanes : Reader DecodeM.vsib
+read_lanes = read_field (record {
+  can_read = λ it before. suits it before.tuple && is_before_lanes before.stage it.fields.operand;
+  value = λ it. lanes_in it.fields.operand;
+  advance = λ _ before. past_lanes before;
+  reads = λ it before valid can_read.
+      gets_past_lanes it before valid.operand (grind_qf only can_read) (grind_qf only can_read);
+})
+
 pub read_address_size : Reader DecodeM.addressSize
 unfolding decoder_monad DecodeM.addressSize
 read_address_size = read_field (record {
@@ -346,5 +412,6 @@ mod _ where
 unfoldable pub operand_readers : Unit {0}
 unfolding read_modrm read_mode read_digit_test read_modrm_test vvvv_number opcode_number read_number
     read_gpr read_sized_register read_gpr_beside_vector read_vector_reg read_vector_rm read_address
-    read_address_size read_immediate read_unsigned read_signed read_signed_byte read_distance
+    read_lanes read_address_size read_immediate read_unsigned read_signed read_signed_byte
+    read_distance
 operand_readers = tt

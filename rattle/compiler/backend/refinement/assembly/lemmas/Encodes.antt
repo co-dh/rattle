@@ -23,8 +23,9 @@ from Rattle.parts.types use Prefix as Prefixes-Prefix
 from Rattle.x64.specs.Valid use FitImm, RealMem, RealRm
 from RattleAssembly.Bytes use
     Form, Place, Prefix, address_bytes, bit, bytes_of, direct, evex, exactly, extensions, fits,
-    index_number, indirect, legacy, load_constant, low_bytes, mode, no_prefix, offset_bytes,
-    operand_bytes, prefix_66, prefix_bytes, prefix_code, prefix_f2, prefix_f3, rex_bytes, vex
+    index_number, indirect, indirect_each, legacy, load_constant, low_bytes, mode, no_prefix,
+    offset_bytes, operand_bytes, prefix_66, prefix_bytes, prefix_code, prefix_f2, prefix_f3,
+    rex_bytes, vex
 from RattleAssembly.Forms use
     binary_code, block_opcode, condition_code, constant_form, form_of, integer_opcode, is_address,
     is_constant, is_index, is_source, place_of, scalar_form, vector_form, with_constant,
@@ -93,6 +94,8 @@ offset_is_signed a is_valid = is_signed a.offset (grind_qf only is_valid) (grind
 abbrev pub is_real : Place → Bool
 is_real (direct r) = ltb r 16
 is_real (indirect a) = is_address a
+-- Only EVEX names a vector of addresses.
+is_real (indirect_each _) = false
 
 offset-eq : (a : Address) (rest : List ℕ)
     → is_address a ≡ true
@@ -113,6 +116,7 @@ operands-eq : (r : ℕ) (place : Place) (rest : List ℕ)
     → lay_rm r (to_rm place) rest ≡ operand_bytes r place ++ rest
 unfolding lay_rm
 operands-eq _ (direct _) _ _ = refl
+operands-eq _ (indirect_each _) _ never = absurd (cc only never)
 operands-eq r (indirect a) rest is_valid = by_index a.index
   where
     mode-eq : mode_of (number a.base) (to_ℤ w64 a.offset) ≡ mode a
@@ -127,10 +131,12 @@ operands-eq r (indirect a) rest is_valid = by_index a.index
         rw (mode-eq, offset-eq a rest is_valid)
           (by_cases (eqb (number a.base % 8) 4) (λ it. rw it) λ it. rw it)
 
-extensions-eq :
-    (r : ℕ) (place : Place) → high_bits (rm_numbers r (to_rm place)) ≡ extensions r place
-extensions-eq _ (direct _) = omega
-extensions-eq r (indirect a) = by_index a.index
+extensions-eq : (r : ℕ) (place : Place)
+    → is_real place ≡ true
+    → high_bits (rm_numbers r (to_rm place)) ≡ extensions r place
+extensions-eq _ (direct _) _ = omega
+extensions-eq _ (indirect_each _) never = absurd (cc only never)
+extensions-eq r (indirect a) _ = by_index a.index
   where
     by_index : (index : Option (Register × Size))
         → high_bits (Lay.mem_numbers r (with_index (to_reg a.base) index (to_ℤ w64 a.offset)))
@@ -144,6 +150,7 @@ index_number-lt (some it) = number-lt it.0
 
 extensions-lt : (r : ℕ) (place : Place) → r < 16 → is_real place ≡ true → extensions r place < 8
 extensions-lt _ (direct _) _given is_valid = omega (is_less is_valid)
+extensions-lt _ (indirect_each _) _first never = absurd (cc only never)
 extensions-lt _ (indirect a) _first _second = omega (number-lt a.base, index_number-lt a.index)
 
 abbrev pub to_prefix : Prefix → Prefixes-Prefix
@@ -191,8 +198,8 @@ pub laid-eq : (form : Form) → is_form form ≡ true → laid form ≡ bytes_of
 unfolding lay_head lay_vex
 laid-eq (legacy prefix needs_rex is_wide opcode r place constant) is_valid =
     let is_short : ltb 0x0fff opcode ≡ false = grind_qf only is_valid in
-    rw (operands-eq r place constant (grind_qf only is_valid), extensions-eq r place,
-        bit-eq is_wide, is_short)
+    rw (operands-eq r place constant (grind_qf only is_valid),
+        extensions-eq r place (grind_qf only is_valid), bit-eq is_wide, is_short)
       let rex = bit is_wide * 8 + extensions r place in
         head-eq prefix (needs_rex || ltb 0 rex) (ltb 255 opcode) (0x40 + rex) (opcode % 256)
           (operand_bytes r place ++ constant)
@@ -209,7 +216,7 @@ laid-eq (vex prefix is_long is_wide opcode r second place constant) is_valid =
         → first + (15 - second) * 8 + bit is_long * 4 + prefix_code prefix
           ≡ first + ((15 - second) * 8 + bit is_long * 4 + prefix_code prefix) =
       λ _. omega in
-    rw (operands-eq r place constant has_place, extensions-eq r place, bit-eq is_wide,
+    rw (operands-eq r place constant has_place, extensions-eq r place has_place, bit-eq is_wide,
         bit-eq is_long, prefix_code-eq prefix, table, last, is_short, high,
         sums ((1 - e / 4) * 128), sums (bit is_wide * 128))
       (by_cases (eqb (opcode / 256) 1 && eqb (e % 4) 0 && not is_wide) (λ it. rw it) λ it. rw it)
@@ -304,6 +311,7 @@ whole_spelled : (size : Size) (place : Place) (opcode code n : ℕ)
       ≡ laid (with_whole_constant size opcode code place (wrap size n))
 whole_spelled size8 (direct _) _ _ _ _ = rw mod-mod
 whole_spelled size8 (indirect _) _ _ _ _ = rw mod-mod
+whole_spelled size8 (indirect_each _) _ _ _ _ = rw mod-mod
 whole_spelled size16 _ _ _ n _ = rw (low_bytes-eq 2 (wrap size16 n))
 whole_spelled size32 _ _ _ n _ = rw (low_bytes-eq 4 (wrap size32 n))
 whole_spelled size64 _ _ _ n is_short =

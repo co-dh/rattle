@@ -6,10 +6,10 @@
 from Prim.Native.Nat use ℕ, ◌+◌
 from RattleX86Decoding.Decoding use user_dialect
 from RattleX86Decoding.Heads use address_size
-from X86.Base.Bits use Bits, Byte
+from X86.Base.Bits use Bits, Byte, ofNat
 from X86.Config.Config use CpuModel
 from X86.Decode.DecodeM use
-    DecodeState, ModrmAddress, PrefixField, TupleType-unscaled, eqPrefixField, mem, usualSeg
+    DecodeState, ModrmAddress, PrefixField, TupleType-unscaled, eqPrefixField, mem, usualSeg, vsib
 from X86.Decode.Head use Head, modOf, regOf, rmOf
 from X86.Decode.Parser use Parser, signed
 from X86.Init use
@@ -17,8 +17,8 @@ from X86.Init use
 from X86.Proofs.Encode.Feed use Parser-feed
 from X86.State.Regs use Gpr, Gpr-ofNumber, eqGpr
 from X86.Std.List use filter, getD
-from X86.Std.Option use bind
-from X86.Syntax.Operand use AddrOrigin, Address, Scale
+from X86.Std.Option use bind, getD as or_else
+from X86.Syntax.Operand use AddrOrigin, Address, Scale, Vsib
 
 abbrev pub decoder_state :
     CpuModel
@@ -77,3 +77,23 @@ ReadsAddress state bytes parts address rest =
       unused = filter (◌!= PrefixField.x4) state.unused;
     } in
     Parser-feed (mem state) bytes ≡ some ((address, after), rest)
+
+-- The same bytes where the index is a vector, whose fifth bit is EVEX's `v4`.
+abbrev pub lanes_of : Head → ModrmAddress → Vsib
+lanes_of head parts = record {
+  seg = usualSeg parts.base;
+  base = parts.base;
+  index = ofNat 5 (or_else parts.index 0 + head.v4);
+  scale = parts.scale;
+  disp = parts.disp;
+  addressSize = address_size head;
+}
+
+abbrev pub ReadsLanes :
+    DecodeState → (bytes : List Byte) → ModrmAddress → Vsib → (rest : List Byte) → Type 0
+ReadsLanes state bytes parts lanes rest =
+    let after = record state {
+      address = some parts;
+      unused = filter (◌!= PrefixField.v4) (filter (◌!= PrefixField.x4) state.unused);
+    } in
+    Parser-feed (vsib state) bytes ≡ some ((lanes, after), rest)

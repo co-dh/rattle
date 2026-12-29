@@ -7,6 +7,7 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.assembler_theory.specs.Lemmas.Encodes use by_cases
+from Rattle.assembly_theory.specs.Direct use each_place
 from Rattle.assembly_theory.specs.Lemmas.Encodes use four_bytes
 from Rattle.assembly_theory.specs.Lemmas.Numbers use by_sign, number-lt
 from Rattle.assembly_theory.specs.Translation use to_mem, to_reg, to_scale, with_index
@@ -14,16 +15,17 @@ from Rattle.parts.specs.Lemmas.Constants use disp0, disp32
 from Rattle.parts.specs.Lemmas.ModRm use low_field, middle_field, top_field
 from Rattle.x64.specs.Operand use addr, byte, scale, segment, word
 from RattleAssembly.Bytes use
-    address_bytes, far_operand_bytes, index_number, indirect, low_bytes, mode, scale_code,
-    three_fields
-from RattleAssembly.Forms use is_address, is_index
-from RattleAssembly.Operands use Address
+    address_bytes, far_operand_bytes, fits, index_number, indirect, indirect_each, low_bytes, mode,
+    scale_code, three_fields
+from RattleAssembly.Forms use are_places, is_address, is_index
+from RattleAssembly.Operands use Address, Places
 from RattleAssembly.State use Register, Size, number, size8
 from RattleLemmas.Widths use FitsSigned, of_ℤ, to_ℤ, w32, w64
 from RattleX86Decoding.Addresses use
-    ReadsAddress, address_of, address_parts, decoder_state, displacement_parser, scale_of
+    ReadsAddress, ReadsLanes, address_of, address_parts, decoder_state, displacement_parser,
+    lanes_of, scale_of
 from RattleX86Decoding.Heads use IsPlain
-from RattleX86Decoding.Proofs.Addresses use finds_with_sib, finds_without_sib
+from RattleX86Decoding.Proofs.Addresses use finds_lanes, finds_with_sib, finds_without_sib
 from RattleX86Decoding.Proofs.Decoding use byte_fields
 from RattleX86Instructions.Proofs.Registers use Gpr-ofNumber_injective
 from X86.Base.Bits use Byte, field
@@ -57,6 +59,18 @@ is_far_mode : (a : Address)
 unfolding far_mode
 is_far_mode a = grind_qf
 
+reads_four_bytes : (n : ℕ) (rest : List ℕ)
+    → n < 2 ^ 64
+    → fits 32 64 n ≡ true
+    → Parser-feed (displacement_parser 2 false) (map byte (low_bytes 4 n ++ rest))
+      ≡ some (word (to_ℤ w64 n), map byte rest)
+reads_four_bytes n rest is_word is_short =
+    let four =
+      by_sign w64 n (λ z. FitsSigned w32 z × (of_ℤ w32 z % 2 ^ 32 ≡ n % 2 ^ 32))
+        (λ low. (grind_qf only (low, is_short), refl))
+        λ high. grind_qf only (high, is_word, is_short) in
+    rw (four_bytes _ n rest four.1) at (disp32 _ rest four.0)
+
 reads_offset : (a : Address) (rest : List ℕ)
     → is_address a ≡ true
     → Parser-feed (displacement_parser (far_mode a) false) (map byte (far_offset a ++ rest))
@@ -64,12 +78,10 @@ reads_offset : (a : Address) (rest : List ℕ)
 unfolding far_mode
 reads_offset a rest is_valid =
     let n = a.offset in
-    let four =
-      by_sign w64 n (λ z. FitsSigned w32 z × (of_ℤ w32 z % 2 ^ 32 ≡ n % 2 ^ 32))
-        (λ low. (grind_qf only (low, is_valid), refl)) λ high. grind_qf only (high, is_valid) in
     by_cases (eqb (mode a) 0)
       (λ is_none. let is_zero : n ≡ 0 = grind_qf only is_none in rw (is_none, is_zero) (disp0 rest))
-      λ is_long. rw is_long (rw (four_bytes _ n rest four.1) at (disp32 _ rest four.0))
+      λ is_long.
+        rw is_long (reads_four_bytes n rest (grind_qf only is_valid) (grind_qf only is_valid))
 
 is_some : (g k : Gpr) → (some g == some k) ≡ (g == k)
 is_some g k = grind_qf
@@ -235,3 +247,69 @@ mod _ (r : ℕ) (a : Address) where
       unfolding first after parts
       reads_address is_wide x b =
           rw (← names a.index (grind_qf only is_valid) is_wide x b) (finds a.index)
+
+-- ## An address for each lane
+
+mod _ (r : ℕ) (p : Places) where
+  abbrev sib : ℕ
+  sib = three_fields (scale_code p.unit) p.indices (number p.base)
+
+  pub first_each : Byte
+  first_each = byte (three_fields 2 r 4)
+
+  pub after_each : List ℕ → List Byte
+  after_each rest = map byte (sib ∷ low_bytes 4 p.offset ++ rest)
+
+  pub is_laid_each : (rest : List ℕ)
+      → map byte (far_operand_bytes r (indirect_each p) ++ rest) ≡ first_each ∷ after_each rest
+  unfolding first_each after_each
+  is_laid_each _ = refl
+
+  pub is_short_each : (rest : List ℕ) → length (after_each rest) ≤ 5 + length (map byte rest)
+  unfolding after_each
+  is_short_each _ = omega
+
+  pub has_fields_each : field first_each 6 2 < 3 × (field first_each 3 3 ≡ r % 8)
+  unfolding first_each
+  has_fields_each = (rw (top_field 2 r 4 omega) omega, middle_field 2 r 4)
+
+  mod _ (h : Head) where
+    pub parts_each : ModrmAddress
+    parts_each = address_parts h first_each true (byte sib) (word (to_ℤ w64 p.offset))
+
+    lanes-eq :
+        h.prefix67 ≡ false
+        → h.x + h.v4 ≡ p.indices / 8 * 8
+        → h.b ≡ number p.base / 8 * 8
+        → lanes_of h parts_each ≡ each_place p
+    unfolding first_each parts_each segment
+    lanes-eq is_wide high b =
+        let k = scale_code p.unit in
+        let base = number p.base in
+        let whole_base : base % 8 + h.b ≡ base = omega only b in
+        let whole_index : p.indices % 8 + h.x + h.v4 ≡ p.indices = omega only high in
+        rw (is_wide, top_field 2 r 4 omega, low_field k p.indices base,
+          middle_field k p.indices base, top_field k p.indices base (has_scale p.unit).0,
+          whole_base, whole_index, (has_scale p.unit).1, is_some (Gpr-ofNumber base) Gpr.rsp,
+          is_some (Gpr-ofNumber base) Gpr.rbp)
+
+    pub reads_lanes : (c : CpuModel) (apx : Bool)
+        → IsPlain h
+        → (t : TupleType) (unused : List PrefixField) (rest : List ℕ) → are_places p ≡ true
+        → h.prefix67 ≡ false
+        → h.x + h.v4 ≡ p.indices / 8 * 8
+        → h.b ≡ number p.base / 8 * 8
+        → ReadsLanes
+            (record (decoder_state c apx h (some first_each) none unused) { tuple = t })
+            (after_each rest)
+            parts_each
+            (each_place p)
+            (map byte rest)
+    unfolding first_each after_each parts_each
+    reads_lanes c apx plain t unused rest is_valid is_wide high b =
+        let top = top_field 2 r 4 omega in
+        rw (← lanes-eq is_wide high b) (
+          finds_lanes c apx h _ plain t (λ never. absurd (grind_qf only (never, top)))
+            (grind_qf only top) unused _ _ (rw (low_field 2 r 4))
+            (rw top
+              (reads_four_bytes p.offset rest (grind_qf only is_valid) (grind_qf only is_valid))))

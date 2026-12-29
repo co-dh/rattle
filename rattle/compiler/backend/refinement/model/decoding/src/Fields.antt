@@ -17,7 +17,7 @@ from X86.Decode.Parser use Parser, signed, unsigned
 from X86.Init use Bool, List, [], false, none, some, true, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌
 from X86.Proofs.Encode.Feed use Parser-feed
 from X86.Std.List use all
-from X86.Syntax.Operand use Address
+from X86.Syntax.Operand use Address, Vsib
 from native.Bool use ltb
 
 -- What ModRM names besides its register.
@@ -25,6 +25,8 @@ pub data Operand : Type 0 where
   no_modrm : Operand
   in_register : (number : ℕ) → Operand
   in_memory : ModrmAddress → Address → Operand
+  -- One address for each lane of the index.
+  in_lanes : ModrmAddress → Vsib → Operand
 
 -- The encoded bits are extended, and then cut to the operand's size. If there are none, there is no
 -- immediate.
@@ -103,6 +105,8 @@ mod _ (fields : Fields) where
       × IsRegisterNumber fields.head number fields.is_operand_low
       × (fields.after_modrm ≡ fields.immediate_bytes)
   HasOperand (in_memory parts address) = (modOf fields.modrm ≢ 3) × HasAddress parts address
+  -- Only the operations of AVX-512 have this, as `NamesOperand` says.
+  HasOperand (in_lanes _ _) = ⊥
 
 pub record IsValid (fields : Fields) : Type 0 where
   pub features : all fields.features (CpuModel-has fields.cpu) ≡ true

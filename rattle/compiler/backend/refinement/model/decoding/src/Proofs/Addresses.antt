@@ -5,7 +5,8 @@
 
 from RattleLists.Cases use by_test
 from RattleX86Decoding.Addresses use
-    ReadsAddress, address_of, address_parts, decoder_state, displacement_parser, has_no_base
+    ReadsAddress, ReadsLanes, address_of, address_parts, decoder_state, displacement_parser,
+    has_no_base, lanes_of
 from RattleX86Decoding.Heads use IsOrdinary, IsPlain
 from RattleX86Decoding.Proofs.Decoding use decoder_monad
 from RattleX86Words.Proofs.Words use mul-one
@@ -14,7 +15,7 @@ from X86.Config.Config use CpuModel
 use X86.Decode.DecodeM
 from X86.Decode.DecodeM use
     DecodeM, DecodeState, ModrmAddress, PrefixField, TupleType, TupleType-unscaled, eqPrefixField,
-    mem, modrmAddress32
+    mem, modrmAddress32, vsib
 from X86.Decode.Head use Head, modOf, rmOf
 from X86.Init use Bool, List, Option, eqNat, false, none, refl, some, true, ◌!=◌, ◌==◌, ◌∷◌, ◌≡◌
 from X86.Proofs.Encode.Feed use Parser-feed, Parser-feed_bind
@@ -77,16 +78,40 @@ mod _ (cpu : CpuModel) (has_apx : Bool) (head : Head) (modrm : Byte) (plain : Is
         reads_parts bytes (address_parts head modrm false modrm displacement) rest
           λ _. simp (no_sib, Parser-feed_bind, takes_displacement _ bytes parses) grind_qf
 
+    takes_with_sib : (sib : Byte) (bytes : List Byte) {displacement : Bits 64} {rest : List Byte}
+        → (rmOf modrm == 4) ≡ true
+        → Parser-feed (displacement_parser (modOf modrm) (has_no_base modrm sib)) bytes
+          ≡ some (displacement, rest)
+        → Takes modrmAddress32 (sib ∷ bytes) (address_parts head modrm true sib displacement) rest
+    unfolding modrmAddress32
+    takes_with_sib _ bytes has_sib parses =
+        λ _. simp (has_sib, Parser-feed_bind, takes_displacement _ bytes parses) grind_qf
+
     pub finds_with_sib :
         (sib : Byte) (bytes : List Byte) {displacement : Bits 64} {rest : List Byte}
         → (rmOf modrm == 4) ≡ true
         → Parser-feed (displacement_parser (modOf modrm) (has_no_base modrm sib)) bytes
           ≡ some (displacement, rest)
         → Finds (sib ∷ bytes) (address_parts head modrm true sib displacement) rest
-    unfolding modrmAddress32
-    finds_with_sib sib bytes {displacement} {rest} has_sib parses =
-        reads_parts (sib ∷ bytes) (address_parts head modrm true sib displacement) rest
-          λ _. simp (has_sib, Parser-feed_bind, takes_displacement _ bytes parses) grind_qf
+    finds_with_sib sib bytes has_sib parses =
+        reads_parts (sib ∷ bytes) _ _ (takes_with_sib sib bytes has_sib parses)
+
+    pub finds_lanes : (sib : Byte) (bytes : List Byte) {displacement : Bits 64} {rest : List Byte}
+        → (rmOf modrm == 4) ≡ true
+        → Parser-feed (displacement_parser (modOf modrm) (has_no_base modrm sib)) bytes
+          ≡ some (displacement, rest)
+        → let parts = address_parts head modrm true sib displacement in
+          ReadsLanes (state none unused) (sib ∷ bytes) parts (lanes_of head parts) rest
+    unfolding vsib DecodeM.modrmAddress DecodeM.addressSize DecodeM.segFor
+    finds_lanes sib bytes has_sib parses =
+        let takes = takes_with_sib sib bytes has_sib parses (filter (◌!= PrefixField.x4) unused) in
+        by_test head.prefix67
+          (λ is_cut.
+            simp (is_memory, has_sib, is_cut, Parser-feed_bind, rw is_cut at takes)
+              (simp plain.no_segment))
+          λ is_whole.
+            simp (is_memory, has_sib, is_whole, Parser-feed_bind, rw is_whole at takes)
+              (simp plain.no_segment)
 
 -- ## Without EVEX
 

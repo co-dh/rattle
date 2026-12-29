@@ -7,7 +7,7 @@
 from Prim.Native.Nat use ℕ
 from RattleX86Decoding.Addresses use decoder_state
 from RattleX86Decoding.Encoded use Encoded, IsBelow, IsReadable
-from RattleX86Decoding.Fields use Operand, after_opcode, in_memory, no_modrm
+from RattleX86Decoding.Fields use Operand, after_opcode, in_lanes, in_memory, no_modrm
 from X86.Base.Bits use Byte
 from X86.Decode.DecodeM use DecodeM, DecodeState, ModrmAddress, PrefixField, TupleType
 from X86.Init use
@@ -87,6 +87,8 @@ mod _ (it : Encoded) where
 abbrev pub address_at : Stage → Operand → Option ModrmAddress
 address_at at_immediate (in_memory parts _) = some parts
 address_at at_end (in_memory parts _) = some parts
+address_at at_immediate (in_lanes parts _) = some parts
+address_at at_end (in_lanes parts _) = some parts
 address_at _ _ = none
 
 abbrev pub state_at : Encoded → Progress → DecodeState

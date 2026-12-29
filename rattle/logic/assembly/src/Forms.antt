@@ -9,8 +9,8 @@ from RattleAssembly.Bytes use
     load_constant, low_bytes, no_prefix, prefix_66, prefix_f2, prefix_f3, rex_bytes, vex
 use RattleAssembly.Floats as F
 from RattleAssembly.Operands use
-    Address, Operand, Shift, Width, imm, left, mem, reg, right, right_signed, size_of, width32,
-    width64, wrap
+    Address, Operand, Places, Shift, Width, imm, left, mem, reg, right, right_signed, size_of,
+    width32, width64, wrap
 from RattleAssembly.Operations use Operation, clear_high_halves, scalar, vector, wide
 use RattleAssembly.Scalar as S
 from RattleAssembly.State use Register, Size, bits, bytes, number, size16, size32, size64, size8
@@ -492,6 +492,9 @@ abbrev pub is_far_source : V.Source → Bool
 is_far_source (V.vreg index) = is_far index
 is_far_source (V.vaddress a) = is_address a
 
+abbrev pub are_places : Places → Bool
+are_places p = is_far p.indices && ltb p.offset (2 ^ 64) && fits 32 64 p.offset
+
 abbrev pub is_mask : ℕ → Bool
 is_mask index = ltb index 8
 
@@ -685,13 +688,7 @@ wide_exists (W.shift_mask o to from count) =
     ltb 0 (mask_shift_opcode o) && is_mask to && is_mask from && ltb count 64
 wide_exists (W.test_masks a b) = is_mask a && is_mask b
 wide_exists (W.gather _ to mask p) =
-    is_far to
-    && is_far p.indices
-    && not (eqb to p.indices)
-    && ltb 0 mask
-    && is_mask mask
-    && ltb p.offset (2 ^ 64)
-    && fits 32 64 p.offset
+    is_far to && not (eqb to p.indices) && ltb 0 mask && is_mask mask && are_places p
 wide_exists (W.to_mask mask _) = is_mask mask
 wide_exists (W.from_mask _ mask) = is_mask mask
 wide_exists (W.on_masks o to a b) = ltb 0 (mask_opcode o) && is_mask to && is_mask a && is_mask b

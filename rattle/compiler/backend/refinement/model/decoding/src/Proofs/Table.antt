@@ -11,7 +11,7 @@ from RattleX86Decoding.Proofs.Lines use
 from RattleX86Decoding.Proofs.Masks use read_below_eight, read_mask_reg, read_mask_rm
 from RattleX86Decoding.Proofs.Operands use
     checked_rm_number, opcode_number, read_address, read_address_size, read_distance, read_gpr,
-    read_gpr_beside_vector, read_modrm, read_number, read_signed, read_signed_byte,
+    read_gpr_beside_vector, read_lanes, read_modrm, read_number, read_signed, read_signed_byte,
     read_sized_register, read_unsigned, read_vector_reg, read_vector_rm, reg_number, rm_number,
     vvvv_number
 from RattleX86Decoding.Proofs.Readers use read_bind, read_consume, read_pure, unsupported
@@ -78,10 +78,10 @@ no_promoted_move _ _ = unsupported _
 -- ## The rules
 
 pub ruleset simple_rules = (monad_rules, read_vendor, read_consume, read_modrm, read_address,
-    read_number, read_gpr, read_sized_register, reg_number, rm_number, checked_rm_number,
-    vvvv_number, opcode_number, read_gpr_beside_vector, read_vector_reg, read_vector_rm,
-    read_below_eight, read_mask_reg, read_mask_rm, read_unsigned, read_signed, read_signed_byte,
-    read_distance, read_address_size, no_parse, no_change)
+    read_lanes, read_number, read_gpr, read_sized_register, reg_number, rm_number,
+    checked_rm_number, vvvv_number, opcode_number, read_gpr_beside_vector, read_vector_reg,
+    read_vector_rm, read_below_eight, read_mask_reg, read_mask_rm, read_unsigned, read_signed,
+    read_signed_byte, read_distance, read_address_size, no_parse, no_change)
 
 mod _ where
   unfolding composites
@@ -146,8 +146,8 @@ unfolding composites tables
 table = hlevel (no_rows, next_row, no_lines, next_line, simple_rules, read_or_invalid,
     read_by_encoding, read_in_place, read_grid, read_signed Size.b8, read_signed Size.b16,
     read_signed Size.b32, read_signed_byte Size.b16, read_from_integer, read_to_halves,
-    unsupported DecodeM.vsib, unsupported SimdField.evexTileRm, unsupported DecodeM.moffs,
-    unsupported SimdField.tileAddress, no_promoted_move)
+    unsupported SimdField.evexTileRm, unsupported DecodeM.moffs, unsupported SimdField.tileAddress,
+    no_promoted_move)
 
 -- With this unfolded, these readers run.
 unfoldable pub table_readers : Unit {0}

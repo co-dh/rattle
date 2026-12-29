@@ -4,16 +4,16 @@
 -- What the readers work on: an instruction's fields, and what AVX-512 adds to them.
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
-from RattleX86Decoding.Addresses use ReadsAddress, decoder_state
+from RattleX86Decoding.Addresses use ReadsAddress, ReadsLanes, decoder_state
 from RattleX86Decoding.Fields use
-    Fields, IsEncodedBy, Operand, has_modrm, in_memory, in_register, no_modrm
+    Fields, IsEncodedBy, Operand, has_modrm, in_lanes, in_memory, in_register, no_modrm
 from RattleX86Decoding.Heads use IsPlain
 from X86.Config.Config use CpuModel-has
 from X86.Decode.DecodeM use ModrmAddress, PrefixField, TupleType, TupleType-unscaled, eqTupleType
 from X86.Decode.Head use Head, modOf, regOf, rmOf
 from X86.Init use Bool, List, false, none, some, true, if◌then◌else◌, ◌==◌, ◌||◌, ◌≡◌
 from X86.Std.List use all
-from X86.Syntax.Operand use Address, Encoding, eqEncoding
+from X86.Syntax.Operand use Address, Encoding, Vsib, eqEncoding
 from native.Bool use ltb
 from std.Logic use ◌≢◌
 
@@ -65,6 +65,15 @@ mod _ (it : Encoded) where
       → ReadsAddress (record (state unused) { tuple = tuple }) fields.after_modrm parts address
           fields.immediate_bytes
 
+  abbrev pub NamesLanes : ModrmAddress → Vsib → Type 0
+  NamesLanes parts lanes =
+      let fields = it.fields in
+      let state = decoder_state fields.cpu fields.has_apx fields.head (some fields.modrm) none in
+      (tuple : TupleType) (unused : List PrefixField)
+      → suits tuple ≡ true
+      → ReadsLanes (record (state unused) { tuple = tuple }) fields.after_modrm parts lanes
+          fields.immediate_bytes
+
   -- EVEX has a vector's fifth bit in `x`.
   abbrev pub NamesOperand : Operand → Type 0
   NamesOperand no_modrm = Unit
@@ -77,6 +86,7 @@ mod _ (it : Encoded) where
       × IsBelow head number it.operand_limit it.fields.is_operand_low
       × (it.fields.after_modrm ≡ it.fields.immediate_bytes)
   NamesOperand (in_memory parts address) = (modOf it.fields.modrm ≢ 3) × NamesAddress parts address
+  NamesOperand (in_lanes parts lanes) = (modOf it.fields.modrm ≢ 3) × NamesLanes parts lanes
 
 pub record IsReadable (it : Encoded) : Type 0 where
   pub features : all it.fields.features (CpuModel-has it.fields.cpu) ≡ true
