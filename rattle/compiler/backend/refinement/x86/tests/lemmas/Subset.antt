@@ -3,6 +3,9 @@
 from Rattle.x86_processor.specs.Subset use IsInSubset
 from X86.Base.Bits use Bits
 from X86.Base.Size use Size, Size16Up, Size32Up
+from X86.Decode.DecodeM use usualSeg
+from X86.Init use eqBits
+from X86.Proofs.Basics use beq_false_of_ne
 from X86.Proofs.Unfold use all
 from X86.State.Regs use KReg, Seg, VReg
 from X86.Syntax.Instr use Instr
@@ -12,9 +15,9 @@ from X86.Syntax.Operand use
 from X86.Syntax.Simd use
     FloatOp, Lane, Lane32Up, MaskMove, Opmask, Precision, SimdFloat, SimdInt, SimdMove
 from std.Bool use Bool, false, false≢true, true
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use refl
+from std.Path use refl, ◌≡◌
 
 mod _ (lane : Lane) (to : Address) (from : VReg) where
   abbrev store : Option Writemask → Instr
@@ -64,11 +67,50 @@ stores_no_chosen_bytes : (encoding : Encoding) (segment : Seg) (size : Size16Up)
 stores_no_chosen_bytes _ _ _ _ _ (inl ordinary) = false≢true ordinary.0
 stores_no_chosen_bytes _ _ _ _ _ (inr wide) = false≢true wide.1
 
-has_no_gather : (lane : Lane32Up) (index : Size32Up) (to : VReg) (from : Vsib) (mask : Writemask)
-    → ¬ (IsInSubset true (Instr.simdMove (SimdMove.vgather lane index Length.v512 to from mask)))
+-- ## Gathers
+
+mod _ (to : VReg) (from : Vsib) (mask : Writemask) where
+  abbrev gathering : Lane32Up → Size32Up → Length → Instr
+  gathering lane index length = Instr.simdMove (SimdMove.vgather lane index length to from mask)
+
+  abbrev IsPlainGather : Type 0
+  IsPlainGather =
+      (from.seg ≡ usualSeg from.base) × (from.addressSize ≡ Size16Up.b64) × (to ≢ from.index)
+
+  gathers_64_bits :
+      IsPlainGather → IsInSubset true (gathering Lane32Up.b64 Size32Up.b64 Length.v512)
+  gathers_64_bits plain = inr (refl, grind_qf only (plain, beq_false_of_ne _ _ plain.2))
+
+  gathers_32_bits :
+      IsPlainGather → IsInSubset true (gathering Lane32Up.b32 Size32Up.b32 Length.v512)
+  gathers_32_bits plain = inr (refl, grind_qf only (plain, beq_false_of_ne _ _ plain.2))
+
+  gathers_nothing_else : (lane : Lane32Up) (index : Size32Up) (length : Length)
+      → IsInSubset true (gathering lane index length)
+      → IsPlainGather
+        × (length ≡ Length.v512)
+        × ((lane ≡ Lane32Up.b64 × (index ≡ Size32Up.b64))
+            ⊎ (lane ≡ Lane32Up.b32 × (index ≡ Size32Up.b32)))
+  unfolding all
+  gathers_nothing_else _ _ _ (inl ordinary) = absurd (false≢true ordinary.1)
+  gathers_nothing_else Lane32Up.b64 Size32Up.b64 Length.v512 (inr wide) =
+      (grind_qf only wide.1, refl, inl (refl, refl))
+  gathers_nothing_else Lane32Up.b32 Size32Up.b32 Length.v512 (inr wide) =
+      (grind_qf only wide.1, refl, inr (refl, refl))
+  gathers_nothing_else _ _ _ (inr wide) = absurd (false≢true wide.1)
+
+  has_no_scatter : (lane : Lane32Up) (index : Size32Up) (length : Length)
+      → ¬ (IsInSubset true (Instr.simdMove (SimdMove.vscatter lane index length from to mask)))
+  unfolding all
+  has_no_scatter _ _ _ (inl ordinary) = false≢true ordinary.1
+  has_no_scatter _ _ _ (inr wide) = false≢true wide.1
+
+has_no_gather_of_avx2 :
+    (lane : Lane32Up) (index : Size32Up) (length : VexLength) (to mask : VReg) (from : Vsib)
+    → ¬ (IsInSubset true (Instr.simdMove (SimdMove.vgatherVex lane index length to from mask)))
 unfolding all
-has_no_gather _ _ _ _ _ (inl ordinary) = false≢true ordinary.1
-has_no_gather _ _ _ _ _ (inr wide) = false≢true wide.1
+has_no_gather_of_avx2 _ _ _ _ _ _ (inl ordinary) = false≢true ordinary.1
+has_no_gather_of_avx2 _ _ _ _ _ _ (inr wide) = false≢true wide.1
 
 has_no_broadcast : (lane : Size32Up) (to left : VReg) (from : Address) (table : Bits 8)
     → ¬ (

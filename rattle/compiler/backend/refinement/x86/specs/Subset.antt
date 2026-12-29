@@ -8,20 +8,23 @@
 -- A file that ran one could do anything on a real machine.
 
 from RattleLanguage.Options use is_some
-from X86.Base.Size use Size, Size16Down
+from X86.Base.Size use Size, Size16Down, Size16Up, Size32Up, eqSize16Up
 from X86.Config.Feature use
     Feature, avx512bw, avx512cd, avx512dq, avx512f, avx512vbmi, avx512vbmi2, avx512vnni,
     avx512vpopcntdq
+from X86.Decode.DecodeM use usualSeg
+from X86.Init use eqBits, ◌==◌
 from X86.Insn.ExecUnit use ExecUnit, Instr-unit
+from X86.State.Regs use VReg, eqSeg
 from X86.Syntax.General use FarInstr, Sign, StackInstr
 from X86.Syntax.Instr use Instr
 from X86.Syntax.LaneSize use IeeePrecision-precision
 from X86.Syntax.Operand use
     Encoding, FloatSource, Length, MaskOperands, Masking, OrMmx, Packed, Rounding, Unary, Unmasked,
-    VecDest, VecForm, VecMem, VecSource
+    VecDest, VecForm, VecMem, VecSource, Vsib
 from X86.Syntax.Simd use
-    Conversion, FloatUnaryOp, IeeePrecision, MaskMove, Opmask, PackedUnaryOp, Precision, Shifted,
-    SimdCompare, SimdConvert, SimdFloat, SimdInt, SimdMath, SimdMove, SimdShuffle
+    Conversion, FloatUnaryOp, IeeePrecision, Lane32Up, MaskMove, Opmask, PackedUnaryOp, Precision,
+    Shifted, SimdCompare, SimdConvert, SimdFloat, SimdInt, SimdMath, SimdMove, SimdShuffle
 from X86.Syntax.System use StateInstr
 from X86User.Machine.UserConfig use Supports, UserConfig
 from std.Bool use Bool, false, not, true, ◌&&◌
@@ -93,6 +96,12 @@ abbrev pub is_in_registers : VecDest → Bool
 is_in_registers (VecDest.reg (VecForm.evex Length.v512 _) _ _) = true
 is_in_registers _ = false
 
+-- Whole addresses, and the segment that the processor takes without a prefix. The processor refuses
+-- a destination that is also the index. A `Writemask` is never k0.
+abbrev pub is_plain_gather : (to : VReg) → Vsib → Bool
+is_plain_gather to from =
+    not (to == from.index) && from.seg == usualSeg from.base && from.addressSize == Size16Up.b64
+
 abbrev pub is_plain_move : SimdMove → Bool
 is_plain_move (SimdMove.mov _ _ (VecForm.evex Length.v512 Masking.none) _ _) = true
 is_plain_move (SimdMove.movStore _ _ (VecForm.evex Length.v512 none) _ _) = true
@@ -100,6 +109,10 @@ is_plain_move (SimdMove.vinsert _ _ it _) = is_unmasked it
 is_plain_move (SimdMove.vextract _ _ it _) = is_in_registers it
 is_plain_move (SimdMove.widen _ _ it) = is_unmasked_unary it
 is_plain_move (SimdMove.narrow _ _ it) = is_in_registers it
+is_plain_move (SimdMove.vgather Lane32Up.b32 Size32Up.b32 Length.v512 to from _) =
+    is_plain_gather to from
+is_plain_move (SimdMove.vgather Lane32Up.b64 Size32Up.b64 Length.v512 to from _) =
+    is_plain_gather to from
 is_plain_move _ = false
 
 abbrev pub is_plain_arithmetic : SimdInt → Bool
@@ -180,8 +193,8 @@ is_plain_conversion (Conversion.fromInt _ _ p) it = is_float_single (IeeePrecisi
 is_plain_conversion (Conversion.toInt _ p _ _) it = is_float_single (IeeePrecision-precision p) it
 is_plain_conversion _ _ = false
 
--- No floats of 16 bits, gather, scatter, or embedded broadcast or rounding, and no access to memory
--- under a mask. This sees decoded instructions, so it passes a rounding that the processor ignores,
+-- No floats of 16 bits, scatter, or embedded broadcast or rounding, and no access to memory under a
+-- mask but for gathers of integers whose indices have the lanes' width. This sees decoded instructions, so it passes a rounding that the processor ignores,
 -- as on the exact conversion from 32-bit integers to doubles.
 abbrev pub is_plain_avx512 : Instr → Bool
 is_plain_avx512 (Instr.simdMove it) = is_plain_move it
