@@ -1,0 +1,384 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The rules for trying an action on each of several lanes, where any lane may find its page out.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from RattleX86Execution.Environment use Environment, IsPaging, Post, Wp, context_of
+from RattleX86Execution.Proofs.Rules use
+    Wp-Yields, Wp-bind, Wp-detach, Wp-if, Wp-lift, Wp-pure, Wp-shows
+from RattleX86Execution.Proofs.Sharing use
+    Finds-parAll, Finds-ret, SharedWp-Finds, SharedWp-attempt, SharedWp_weaken, Wp-SharedWp
+from RattleX86Execution.Proofs.Trees use TreeWp-anyUpTo
+from RattleX86Execution.Proofs.Yields use Yields-bind, Yields-pure
+from RattleX86Execution.Sharing use Finds, PagesOr, read_only
+from RattleX86Execution.User use Yields
+from RattleX86Words.Lists use Every, Paired
+from RattleX86Words.Proofs.Lists use
+    Every-cons, Every-nil, Every-tail, mem-append_left, mem-append_right, not-mem-nil
+from X86.Base.Address use Contents, Loc
+from X86.Config.Choice use Choice
+from X86.Init use
+    Bool, List, Option, [], false, inl, inr, none, some, true, if◌then◌else◌, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from X86.Insn.Simd.MaskedMove use
+    attemptAll, attemptLanes, attemptLoads, completed, firstFault, untilFault
+use X86.Machine.Prog
+from X86.Machine.Prog use Prog
+use X86.Sem.Sem
+from X86.Sem.Sem use Sem, ◌>>=◌
+from X86.State.Interrupt use Exception
+from X86.State.Regs use Regs
+from X86.Std.List use drop, head, length, map, tail, take, takeWhile, zip, ◌∈◌
+use X86.Std.Option
+use X86.Std.Sum
+from std.Bool use false≢true
+from std.List use map-append, map-map
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  some≢none : {a : A} → some a ≡ none → ⊥
+  some≢none same = grind_qf only same
+
+  take-append-drop : (k : ℕ) (xs : List A) → take k xs ++ drop k xs ≡ xs
+  take-append-drop zero _ = refl
+  take-append-drop (suc _) [] = refl
+  take-append-drop (suc k) (x ∷ xs) = ap (x ∷◌) (take-append-drop k xs)
+
+  Every-append :
+      {P : A → Type 0} (xs : List A) {ys : List A} → Every xs P → Every ys P → Every (xs ++ ys) P
+  Every-append [] _ others = others
+  Every-append (_ ∷ rest) every others =
+      Every-cons (every _ head) (Every-append rest (Every-tail every) others)
+
+mod _ (env : Environment) (memory : Contents) {A : Type 0} (value : ℕ → A) where
+  -- What the attempt at a lane gave.
+  abbrev pub Outcome : ℕ → Exception ⊎ A → Type 0
+  Outcome lane outcome = PagesOr env (λ found _. found ≡ value lane) outcome memory
+
+  -- Some of the lanes were tried, and all of them unless one found its page out.
+  pub record Tried (lanes : List ℕ) (results : List (ℕ × (Exception ⊎ A))) : Type 0 where
+    pub outcomes : Every results λ it. Outcome it.0 it.1
+    pub only : Every (map (λ it. it.0) results) (◌∈ lanes)
+    pub whole : firstFault results ≡ none → Every lanes (◌∈ map (λ it. it.0) results)
+
+mod _ {env : Environment} {memory : Contents} {A : Type 0} {value : ℕ → A} where
+  unfolding firstFault
+
+  firstFault-append : (low more : List (ℕ × (Exception ⊎ A)))
+      → firstFault low ≡ none
+      → firstFault (low ++ more) ≡ firstFault more
+  firstFault-append [] _ _ = refl
+  firstFault-append ((_, inl _) ∷ _) _ no_fault = absurd (some≢none no_fault)
+  firstFault-append ((_, inr _) ∷ low) more no_fault = firstFault-append low more no_fault
+
+  Tried-nil : Tried env memory value [] []
+  Tried-nil = record { outcomes = Every-nil _; only = Every-nil _; whole = λ _. Every-nil _ }
+
+  Tried-cons :
+      {lane : ℕ} {lanes : List ℕ} {outcome : Exception ⊎ A} {results : List (ℕ × (Exception ⊎ A))}
+      → Outcome env memory value lane outcome
+      → Tried env memory value lanes results
+      → Tried env memory value (lane ∷ lanes) ((lane, outcome) ∷ results)
+  Tried-cons {lane} {outcome} {results} is_outcome tried = record {
+    outcomes = Every-cons is_outcome tried.outcomes;
+    only = Every-cons head λ it later. tail (tried.only it later);
+    whole = λ no_fault.
+        Every-cons head λ it later. tail (tried.whole (none_later outcome no_fault) it later);
+  }
+    where
+      none_later : (outcome : Exception ⊎ A)
+          → firstFault ((lane, outcome) ∷ results) ≡ none
+          → firstFault results ≡ none
+      none_later (inl _) faults = absurd (some≢none faults)
+      none_later (inr _) same = same
+
+  Tried-stops : {lane : ℕ} {fault : Exception} (lanes : List ℕ)
+      → IsPaging env memory fault
+      → Tried env memory value (lane ∷ lanes) [ (lane, inl fault) ]
+  Tried-stops _ is_paging = record {
+    outcomes = Every-cons is_paging (Every-nil _);
+    only = Every-cons head (Every-nil _);
+    whole = λ no_fault. absurd (some≢none no_fault);
+  }
+
+  Tried_of_Paired : (lanes : List ℕ) (outcomes : List (Exception ⊎ A))
+      → Paired (Outcome env memory value) lanes outcomes
+      → Tried env memory value lanes (zip lanes outcomes)
+  Tried_of_Paired [] [] _ = Tried-nil
+  Tried_of_Paired [] (_ ∷ _) impossible = absurd impossible
+  Tried_of_Paired (_ ∷ _) [] impossible = absurd impossible
+  Tried_of_Paired (_ ∷ lanes) (_ ∷ outcomes) (first, rest) =
+      Tried-cons first (Tried_of_Paired lanes outcomes rest)
+
+  Tried_part : {lanes : List ℕ} {fault : Exception} {results : List (ℕ × (Exception ⊎ A))} (k : ℕ)
+      → firstFault results ≡ some fault
+      → Tried env memory value (take k lanes) results
+      → Tried env memory value lanes results
+  Tried_part {lanes} k faults tried = record {
+    outcomes = tried.outcomes;
+    only = λ it member.
+        subst (it ∈◌) (take-append-drop k lanes) (mem-append_left _ (tried.only it member));
+    whole = λ none_faults. absurd (some≢none (sym faults ∙ none_faults));
+  }
+
+  Tried-both : {lanes : List ℕ} {low more : List (ℕ × (Exception ⊎ A))} (k : ℕ)
+      → firstFault low ≡ none
+      → Tried env memory value (take k lanes) low
+      → Tried env memory value (drop k lanes) more
+      → Tried env memory value lanes (low ++ more)
+  Tried-both {lanes} {low} {more} k no_fault first second =
+      subst (λ all. Tried env memory value all (low ++ more)) (take-append-drop k lanes)
+        (record {
+          outcomes = Every-append low first.outcomes second.outcomes;
+          only = rw (map-append _ low more) (
+              Every-append (map _ low) (λ it member. mem-append_left _ (first.only it member))
+                λ it member. mem-append_right _ (second.only it member));
+          whole = λ none_later. rw (map-append _ low more) (
+              Every-append (take k lanes)
+                (λ it member. mem-append_left _ (first.whole no_fault it member))
+                λ it member. mem-append_right _ (
+                  second.whole (sym (firstFault-append low more no_fault) ∙ none_later) it member));
+        })
+
+-- ## An action that only finds something
+
+-- With no other thread at its bytes, the action gives this and changes nothing, or finds a page
+-- out. Unlike `Wp`, that also holds when other loads come between its own.
+abbrev pub Settles : (env : Environment) → Regs → Contents → {A : Type 0} → Sem A → A → Type 0
+Settles env regs memory action result =
+    Finds env read_only memory (action (context_of env) regs) (◌≡ (result, regs))
+
+mod _ {env : Environment} {regs : Regs} {memory : Contents} {A : Type 0} where
+  pub Settles-Yields : {action : Sem A} {result : A}
+      → Yields (context_of env) regs action result
+      → Settles env regs memory action result
+  Settles-Yields yields = rw yields.out (Finds-ret refl)
+
+  pub Settles-lift : {tree : Prog A} {result : A}
+      → Finds env read_only memory tree (◌≡ result)
+      → Settles env regs memory (Sem.lift tree) result
+  unfolding Sem.lift
+  Settles-lift finds = SharedWp-Finds finds λ _ same. Finds-ret (ap (λ it. (it, regs)) same)
+
+  pub Settles-bind : {B : Type 0} {first : Sem B} {second : B → Sem A} {between : B} {result : A}
+      → Settles env regs memory first between
+      → Settles env regs memory (second between) result
+      → Settles env regs memory (◌>>=◌ first second) result
+  unfolding ◌>>=◌
+  Settles-bind settles rest = SharedWp-Finds settles λ _ same. rw same rest
+
+  -- What the action does for one lane, if it runs beside others.
+  abbrev alone : (ℕ → Sem A) → ℕ → Prog A
+  alone f lane = Prog.bind (f lane (context_of env) regs) λ it. Prog.ret it.0
+
+  abbrev Obtains : (ℕ → Sem A) → (value : ℕ → A) → ℕ → Type 0
+  Obtains f value lane = Settles env regs memory (f lane) (value lane)
+
+  -- The action tries these lanes and changes nothing.
+  abbrev pub Tries : (value : ℕ → A) → List ℕ → Sem (List (ℕ × (Exception ⊎ A))) → Type 1
+  Tries value lanes action =
+      (Then : Post (List (ℕ × (Exception ⊎ A))))
+      → ((results : List (ℕ × (Exception ⊎ A)))
+          → Tried env memory value lanes results
+          → Then results regs memory)
+      → Wp env action regs memory Then
+
+  mod _ (f : ℕ → Sem A) (value : ℕ → A) where
+    finds_outcome : {lane : ℕ}
+        → Obtains f value lane
+        → Finds env read_only memory (Prog.attempt (alone f lane)) (Outcome env memory value lane)
+    finds_outcome {lane} obtains =
+        let finds : Finds env read_only memory (alone f lane) (◌≡ value lane) =
+          SharedWp-Finds obtains λ _ same. Finds-ret (ap (λ it. it.0) same) in
+        SharedWp_weaken (SharedWp-attempt finds) λ outcome last unchanged is_outcome.
+          subst (PagesOr env (λ found _. found ≡ value lane) outcome) (sym unchanged.out) is_outcome
+
+    Yields-trees : (lanes : List ℕ)
+        → Yields
+            (context_of env)
+            regs
+            (Sem.mapM (λ i. Sem.detach (f i)) lanes)
+            (map (alone f) lanes)
+    unfolding Sem.mapM Sem.detach
+    Yields-trees [] = Yields-pure refl
+    Yields-trees (_ ∷ others) =
+        Yields-bind (record { out = refl }) (Yields-bind (Yields-trees others) (Yields-pure refl))
+
+    Tries-attemptAll : (choice : Choice) (lanes : List ℕ)
+        → Every lanes (Obtains f value)
+        → Tries value lanes (attemptAll choice f lanes)
+    unfolding attemptAll
+    Tries-attemptAll choice lanes obtains _ rest = Wp-bind (
+        Wp-Yields (Yields-trees lanes) (
+          Wp-bind (
+            rw (map-map Prog.attempt (alone f) lanes) (
+              Wp-SharedWp
+                (Finds-parAll (λ lane. Prog.attempt (alone f lane)) (Outcome env memory value)
+                  choice lanes λ lane member. finds_outcome (obtains lane member))
+                λ outcomes _ unchanged found.
+                  rw (← unchanged.out)
+                    (Wp-pure _ (rest _ (Tried_of_Paired lanes outcomes found)))))))
+
+    pub Tries-untilFault :
+        (lanes : List ℕ) → Every lanes (Obtains f value) → Tries value lanes (untilFault f lanes)
+    unfolding untilFault Sem.attempt
+    Tries-untilFault [] _ _ rest = Wp-pure _ (rest _ Tried-nil)
+    Tries-untilFault (lane ∷ others) obtains Then rest = Wp-bind (Wp-bind (
+          Wp-detach (f lane) (
+            Wp-SharedWp (finds_outcome (obtains lane head)) λ outcome _ unchanged is_outcome.
+              rw (← unchanged.out)
+                (goes_on (Tries-untilFault others (Every-tail obtains)) outcome is_outcome))))
+      where
+        goes_on :
+            Tries value others (untilFault f others)
+            → (outcome : Exception ⊎ A) → Outcome env memory value lane outcome
+            → Wp env
+                (elim outcome as (λ _. Sem (List (ℕ × (Exception ⊎ A)))) [
+                  | inl fault ↦ Sem.pure [ (lane, inl fault) ]
+                  | inr found ↦
+                      ◌>>=◌ (untilFault f others) λ more. Sem.pure ((lane, inr found) ∷ more)
+                ])
+                regs memory Then
+        goes_on _ (inl _) is_paging = Wp-pure _ (rest _ (Tried-stops others is_paging))
+        goes_on later (inr found) is_value = Wp-bind (
+            later _ λ _ tried. Wp-pure _ (rest _ (Tried-cons {outcome = inr found} is_value tried)))
+
+    -- The first part, and then the rest unless a lane found its page out.
+    Tries_in_two : {lanes : List ℕ} {low more : Sem (List (ℕ × (Exception ⊎ A)))} (k : ℕ)
+        → Tries value (take k lanes) low
+        → Tries value (drop k lanes) more
+        → Tries value lanes (
+            ◌>>=◌ low λ first.
+              if Option.isSome (firstFault first)
+              then Sem.pure first
+              else ◌>>=◌ more λ second. Sem.pure (first ++ second))
+    Tries_in_two {lanes} {more} k tries_low tries_more Then rest =
+        Wp-bind (tries_low _ λ first tried. goes_on first tried (firstFault first) refl)
+      where
+        goes_on : (first : List (ℕ × (Exception ⊎ A)))
+            → Tried env memory value (take k lanes) first
+            → (fault : Option Exception) → firstFault first ≡ fault
+            → Wp env
+                (if Option.isSome (firstFault first)
+                  then Sem.pure first
+                  else ◌>>=◌ more λ second. Sem.pure (first ++ second))
+                regs memory Then
+        goes_on first tried (some _) faults =
+            rw faults (Wp-pure _ (rest _ (Tried_part k faults tried)))
+        goes_on first tried none no_fault = rw no_fault (
+            Wp-bind
+              (tries_more _ λ _ others. Wp-pure _ (rest _ (Tried-both k no_fault tried others))))
+
+    abbrev each_part : {lanes : List ℕ} (k : ℕ)
+        → Every lanes (Obtains f value)
+        → Every (take k lanes) (Obtains f value) × Every (drop k lanes) (Obtains f value)
+    each_part {lanes} k obtains =
+        let within = λ (it : ℕ) (member : it ∈ take k lanes ++ drop k lanes).
+          obtains it (subst (it ∈◌) (take-append-drop k lanes) member) in
+        (λ it member. within it (mem-append_left _ member),
+          λ it member. within it (mem-append_right _ member))
+
+    Tries-attemptLanes : (choice : Choice) (lanes : List ℕ)
+        → Every lanes (Obtains f value)
+        → Tries value lanes (attemptLanes choice f lanes)
+    unfolding attemptLanes
+    Tries-attemptLanes choice lanes obtains Then rest = Wp-bind (
+        Wp-shows _ λ later.
+          Wp-if _ (λ _. Tries-untilFault lanes obtains Then rest)
+            λ _. Wp-bind (Wp-lift (
+                TreeWp-anyUpTo (length lanes) λ skipped _.
+                  let k = length lanes - skipped in
+                  let (low, high) = each_part k obtains in
+                  Tries_in_two k (Tries-attemptAll choice _ low) (Tries-attemptAll choice _ high)
+                    Then rest)))
+
+mod _ {env : Environment} {regs : Regs} {memory : Contents} {A : Type 0} where
+  -- Some lanes may first be located, up to one whose page is out. Only their number matters.
+  pub Tries-attemptLoads :
+      (f : ℕ → Sem A) (value : ℕ → A) {find : ℕ → Sem Loc} {places : ℕ → Loc} (lanes : List ℕ)
+      → Every lanes (λ lane. Settles env regs memory (find lane) (places lane))
+      → Every lanes (λ lane. Settles env regs memory (f lane) (value lane))
+      → Tries {env = env} {regs = regs} {memory = memory} value lanes (attemptLoads find f lanes)
+  unfolding attemptLoads
+  Tries-attemptLoads f value {find} {places} lanes finds obtains Then rest = Wp-bind (
+      Wp-shows _ λ early. Wp-bind (
+        Wp-if early (λ _. Tries-untilFault find places lanes finds _ λ found _. loads found)
+          λ _. Wp-pure _ (loads [])))
+    where
+      loads : (found : List (ℕ × (Exception ⊎ Loc)))
+          → let k = length (takeWhile (λ (it : ℕ × (Exception ⊎ Loc)). Sum.isRight it.1) found) in
+            Wp env
+              (◌>>=◌ (attemptAll Choice.loadsReorder f (take k lanes)) λ first.
+                if Option.isSome (firstFault first)
+                then Sem.pure first
+                else ◌>>=◌
+                    (attemptLanes Choice.loadsReorder f (drop k lanes))
+                    λ second. Sem.pure (first ++ second))
+              regs memory Then
+      loads found =
+          let k = length (takeWhile (λ (it : ℕ × (Exception ⊎ Loc)). Sum.isRight it.1) found) in
+          let (low, high) = each_part f value k obtains in
+          Tries_in_two f value k (Tries-attemptAll f value _ _ low)
+            (Tries-attemptLanes f value _ _ high) Then rest
+
+-- ## Keeping what was found
+
+mod _ {env : Environment} {regs : Regs} {memory : Contents} {A : Type 0} (value : ℕ → A) where
+  -- What the kept lanes have to be, and what then has to follow.
+  abbrev Completes : (faulted : Bool) → List (ℕ × (Exception ⊎ A)) → Type 1
+  Completes faulted results =
+      (Then : Post (List (ℕ × A)))
+      → ((kept : List ℕ)
+          → Every kept (◌∈ map (λ it. it.0) results)
+          → (faulted ≡ false
+              → firstFault results ≡ none
+              → Every (map (λ it. it.0) results) (◌∈ kept))
+          → Then (map (λ lane. (lane, value lane)) kept) regs memory)
+      → Wp env (completed faulted results) regs memory Then
+
+  completes : (results : List (ℕ × (Exception ⊎ A))) (faulted : Bool)
+      → Every results (λ it. Outcome env memory value it.0 it.1)
+      → Completes faulted results
+  unfolding completed firstFault
+  completes [] _ _ _ rest = Wp-pure _ (rest [] (Every-nil _) λ _ _. Every-nil _)
+  completes ((_, inl _) ∷ others) _ outcomes Then rest =
+      completes others true (Every-tail outcomes) Then λ kept only _.
+        rest kept (λ it member. tail (only it member)) λ _ no_fault. absurd (some≢none no_fault)
+  completes ((lane, inr found) ∷ others) faulted outcomes Then rest = Wp-bind (
+      Wp-if faulted
+        (λ is_faulted. Wp-shows _ λ keep.
+          goes_on (completes others faulted (Every-tail outcomes)) keep
+            λ not_faulted. absurd (false≢true (sym not_faulted ∙ is_faulted)))
+        λ _. Wp-pure _ (goes_on (completes others faulted (Every-tail outcomes)) true λ _. refl))
+    where
+      goes_on :
+          Completes faulted others
+          → (keep : Bool) → (faulted ≡ false → keep ≡ true)
+          → Wp env
+              (◌>>=◌
+                (completed faulted others)
+                λ more. Sem.pure (if keep then (lane, found) ∷ more else more))
+              regs memory Then
+      goes_on others_complete true _ = Wp-bind (
+          others_complete _ λ kept only whole. Wp-pure _ (
+            rw (outcomes _ head) (
+              rest (lane ∷ kept) (Every-cons head λ it later. tail (only it later))
+                λ not_faulted no_fault.
+                  Every-cons head λ it later. tail (whole not_faulted no_fault it later))))
+      goes_on others_complete false always = Wp-bind (
+          others_complete _ λ kept only _. Wp-pure _ (
+            rest kept (λ it later. tail (only it later))
+              λ not_faulted. absurd (false≢true (always not_faulted))))
+
+  -- Only lanes that were tried are kept, and all of them unless one found its page out.
+  pub Wp-completed :
+      {lanes : List ℕ} {results : List (ℕ × (Exception ⊎ A))} {Then : Post (List (ℕ × A))}
+      → Tried env memory value lanes results
+      → ((kept : List ℕ)
+          → Every kept (◌∈ lanes)
+          → (firstFault results ≡ none → Every lanes (◌∈ kept))
+          → Then (map (λ lane. (lane, value lane)) kept) regs memory)
+      → Wp env (completed false results) regs memory Then
+  Wp-completed {results} tried rest = completes results false tried.outcomes _ λ kept only whole.
+      rest kept (λ it member. tried.only it (only it member))
+        λ no_fault it member. whole refl no_fault it (tried.whole no_fault it member)

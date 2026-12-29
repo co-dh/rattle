@@ -3,7 +3,13 @@
 
 -- Facts about a list's members, by the model's `∈`.
 
-from X86.Std.List use List, ◌∈◌
+from X86.Std.List use List, [], ◌∈◌, ◌∷◌
 
 abbrev pub Every : {A : Type 0} → List A → (A → Type 0) → Type 0
 Every {A} xs P = (x : A) → x ∈ xs → P x
+
+-- The lists have the same length, and the items in the same place are related.
+abbrev pub Paired : {A B : Type 0} → (A → B → Type 0) → List A → List B → Type 0
+Paired _ [] [] = Unit
+Paired Related (a ∷ rest) (b ∷ others) = Related a b × Paired Related rest others
+Paired _ _ _ = ⊥

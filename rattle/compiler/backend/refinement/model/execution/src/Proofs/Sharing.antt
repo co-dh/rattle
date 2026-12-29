@@ -10,6 +10,7 @@ from RattleX86Execution.Proofs.Trees use TreeWp-ask, TreeWp-raise, TreeWp-ret
 from RattleX86Execution.Sharing use
     Becomes, Finds, FromNowOn, PagesOr, Rely, SharedWp, asks, pages, read_only, returns
 from RattleX86Execution.Trees use TreeWp
+from RattleX86Words.Lists use Every, Paired
 from X86.Base.Address use Contents
 from X86.Config.Choice use Choice
 from X86.Init use Bool, List, [], false, refl, true, if◌then◌else◌, ◌∷◌, ◌≡◌
@@ -19,7 +20,7 @@ from X86.Sem.Interleave use
     Prog-interleave, Prog-interleaveAll, Prog-overtake, Prog-par, Prog-parAll, Prog-reorders
 use X86.Sem.Sem
 from X86.State.Regs use Regs
-from X86.Std.List use length, map
+from X86.Std.List use head, length, map, tail
 from native.Bool use eqb, leb
 from std.Path use subst
 
@@ -227,6 +228,35 @@ mod _ {env : Environment} {rely : Rely} {A : Type 0} where
   Finds-interleaveAll_copies (_ ∷ others) finds =
       SharedWp-Finds (SharedWp-interleave finds (Finds-interleaveAll_copies others finds))
         λ _ found. Finds-ret (rw (found.0, found.1))
+
+  -- Each item has a tree of its own, and a fact of its own about what that finds.
+  mod _ {I : Type 0} (tree : I → Prog A) (Fact : I → A → Type 0) where
+    unfolding Prog-parAll Prog-interleaveAll Prog.mapM
+
+    Finds-interleaveAll : {now : Contents} (items : List I)
+        → Every items (λ item. Finds env rely now (tree item) (Fact item))
+        → Finds env rely now (Prog-interleaveAll (map tree items)) (Paired Fact items)
+    Finds-interleaveAll [] _ = Finds-ret tt
+    Finds-interleaveAll (first ∷ rest) finds =
+        SharedWp-Finds
+          (SharedWp-interleave (finds first head)
+            (Finds-interleaveAll rest λ item later. finds item (tail later)))
+          λ _ found. Finds-ret found
+
+    Finds-mapM : {now : Contents} (items : List I)
+        → Every items (λ item. Finds env rely now (tree item) (Fact item))
+        → Finds env rely now (Prog.mapM (λ it. it) (map tree items)) (Paired Fact items)
+    Finds-mapM [] _ = Finds-ret tt
+    Finds-mapM (first ∷ rest) finds = SharedWp-Finds (finds first head) λ _ found.
+        SharedWp-Finds (Finds-mapM rest λ item later. finds item (tail later))
+          λ _ others. Finds-ret (found, others)
+
+    pub Finds-parAll : (choice : Choice) {now : Contents} (items : List I)
+        → Every items (λ item. Finds env rely now (tree item) (Fact item))
+        → Finds env rely now (Prog-parAll choice (map tree items)) (Paired Fact items)
+    Finds-parAll choice items finds =
+        SharedWp_either_way (Finds-reorders choice _) (Finds-interleaveAll items finds)
+          (Finds-mapM items finds)
 
   pub SharedWp-attempt : {Then : A → Contents → Type 0} {tree : Prog A} {now : Contents}
       → SharedWp env rely Then tree now
