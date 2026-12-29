@@ -137,7 +137,7 @@ fn main() -> u8
     1
 }
 
-// ---- No other function's trust would be named: TrustNotOnMain
+// ---- Any other function links under a main with the same one: accepted
 
 ghost { from RattleLinux.SystemCalls use trusts_nothing };
 
@@ -145,6 +145,15 @@ pub fn f() -> u8
     requires trust { trusts_nothing }
 {
     1
+}
+
+// ---- A trait's caller can't tell whose trust to have: TrustWithoutProof
+
+ghost { from RattleLinux.SystemCalls use trusts_nothing };
+
+pub trait T {
+    fn f() -> u8
+        requires trust { trusts_nothing };
 }
 
 // ---- The program's claim is about no particular call: has no field `lock_limit`

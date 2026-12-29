@@ -57,6 +57,8 @@ pub enum Group {
     Inputs,
     /// That the host has the system call with this declaration.
     SystemCall(ItemId),
+    /// That a mapped file meets this function's `requires trust`.
+    Trust(ItemId),
     /// What this `asm fn`'s stub uses, apart from the types in its signature.
     Stub(ItemId),
     /// That a type is `Copy`, by this impl, or by its own id for a tuple or a closure. It has the number of
@@ -83,6 +85,7 @@ impl Group {
             | Group::Threads
             | Group::Inputs
             | Group::SystemCall(_)
+            | Group::Trust(_)
             | Group::Stub(_)
             | Group::Held(..) => None,
             Group::Body(offer) => Some(offer.id()),

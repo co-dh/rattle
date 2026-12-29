@@ -1,20 +1,21 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- A file's bytes as words. Which word eight bytes make, no contract says.
+-- A file's bytes as words.
 mod Words {𝓁} where
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian as small_endian
 from Rattle.core.specs.Lemmas.Unsafe.Memory.Moving {𝓁} use bytes_split
+from Rattle.mapped.specs.Mapping {𝓁} use bytes_of
 from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌, ◌⊢◌
-from RattleAssertions.Quantifiers use exists
 from RattleAssertions.Shares use whole
 from RattleIntegers.Integer use pos
-from RattleLanguage.Bytes use Bytes, byte_number, from_offset, read_digits, read_number
+from RattleLanguage.Bytes use Bytes, from_list, from_offset, read_digits, read_number
 from RattleLanguage.Layout use Layout
 from RattleLanguage.Layout.Scalars use int_layout
-from RattleLanguage.Options use bind
+from RattleLanguage.Options use all, bind
 from RattleLanguage.Syntax use Ty, u64
-from RattleLanguage.Target use Endianness, address_space, big_endian, little_endian
+from RattleLanguage.Target use address_space, little_endian
 from RattleLanguage.Types use Declarations, array_of
 from RattleLanguage.Value use Pointer, fits, from_bits, int
 from RattleOwnership.Builtin {𝓁} use HasBuiltins, Scalar
@@ -32,6 +33,7 @@ from RattleSep.Places.Laws {𝓁} use points_room, room_place, room_raw
 from RattleSep.Places.Shapes use int_aligned
 from RattleSep.Places.Typing use int_typed, layout_is
 from RattleSep.Quantifiers use learned
+from RattleSep.State.Buffers {𝓁} use as_bytes
 from RattleSep.Statements.Operands {𝓁} use same_bits
 from RattleSpecs.Contract {𝓁} use the_logic
 from RattleSpecs.Proofs.SepAssertion {𝓁} use along, first, forget, itself, mono, ◌⨾◌
@@ -43,36 +45,87 @@ from RattleTriples.Memory {𝓁} use bytes_at
 from RattleTypes.Builtin.Owned {𝓁} use scalar_place_in
 from RattleTypes.Slice {𝓁} use HasSlices
 from RattleTypes.Slice.Arrays {𝓁} use IsArrayAt, array_end, places_array
-from RattleTypes.Slice.Buffers {𝓁} use AreNumbers, IsNumber, byte_value
 from RattleTypes.Slice.Elements {𝓁} use next_element, places
-from native.List use length, length-map
+from native.Bool use ltb
+from native.List use drop, length, length-drop, length-map, take, take-append-drop
 from std.Bool use true
-from std.List use List, [], map, ◌∷◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ap₂, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub Word : Name
 Word = Scalar (Ty.int u64)
 
-abbrev Reads : (order : Endianness) (count : ℕ) → Bytes → Type 0
-Reads order count xs = (n : ℕ) × (read_number order count xs ≡ some n) × n < 256 ^ count
+-- The number that some bytes make, least significant first.
+abbrev pub digits : (count : ℕ) → List ℕ → ℕ
+digits zero _ = 0
+digits (suc _) [] = 0
+digits (suc count) (n ∷ rest) = n + 256 * digits count rest
 
-digits_read : (count : ℕ) (xs : Bytes) → AreNumbers count xs → Reads little_endian count xs
-digits_read zero xs _ = (0, refl, omega)
-digits_read (suc count) xs numbers =
-    let (low, small) = numbers 0 omega in
-    let (high, is_high, below) =
-      digits_read count (λ i. xs (suc i)) λ i inside. numbers (suc i) (omega only inside) in
-    (byte_value (xs 0) + 256 * high,
-      ap (λ o. bind o λ n. bind (read_digits count λ i. xs (suc i)) λ m. some (n + 256 * m)) low
-      ∙ ap (λ o. bind o λ m. some (byte_value (xs 0) + 256 * m)) is_high,
-      grind only (small, below))
+abbrev pub words_in : (count : ℕ) → List ℕ → List ℕ
+words_in zero _ = []
+words_in (suc count) bytes = digits 8 bytes ∷ words_in count (drop 8 bytes)
 
-reads : (order : Endianness) (count : ℕ) (xs : Bytes) → AreNumbers count xs → Reads order count xs
-reads little_endian count xs numbers = digits_read count xs numbers
-reads big_endian count xs numbers =
-    digits_read count (λ i. xs (count - 1 - i)) λ i inside.
-      numbers (count - 1 - i) (omega only inside)
+abbrev pub AllSmall : List ℕ → Type 0
+AllSmall bytes = all (λ n. ltb n 256) bytes ≡ true
+
+abbrev pub laid : (bytes : List ℕ) → Bytes
+laid bytes = from_list (as_bytes bytes)
+
+pub are_bytes : (bytes : List ℕ) → AllSmall bytes → AreBytes (laid bytes)
+are_bytes [] _ _ = refl
+are_bytes (n ∷ _) small zero = grind only small
+are_bytes (_ ∷ rest) small (suc i) = are_bytes rest (grind only small) i
+
+digits_read : (count : ℕ) (bytes : List ℕ)
+    → count ≤ length bytes
+    → AllSmall bytes
+    → (read_digits count (laid bytes) ≡ some (digits count bytes)) × digits count bytes < 256 ^ count
+digits_read zero _ _ _ = (refl, omega)
+digits_read (suc _) [] long _ = absurd (omega only long)
+digits_read (suc count) (n ∷ rest) long small =
+    let (high, below) = digits_read count rest (omega only long) (grind only small) in
+    (ap (λ o. bind o λ m. some (n + 256 * m)) high, grind only (small, below))
+
+later : (k : ℕ) (bytes : List ℕ) → from_offset k (laid bytes) ≡ laid (drop k bytes)
+later zero bytes = fun_ext λ i. ap (laid bytes) (omega)
+later (suc _) [] = refl
+later (suc k) (n ∷ rest) =
+    fun_ext (λ i. ap (laid (n ∷ rest)) {x = suc k + i} {y = suc (k + i)} omega) ∙ later k rest
+
+small_later : (k : ℕ) (bytes : List ℕ) → AllSmall bytes → AllSmall (drop k bytes)
+small_later zero _ small = small
+small_later (suc _) [] _ = refl
+small_later (suc k) (_ ∷ rest) small = small_later k rest (grind only small)
+
+pub many_words : (count : ℕ) (bytes : List ℕ) → length (words_in count bytes) ≡ count
+many_words zero _ = refl
+many_words (suc count) bytes = ap suc (many_words count (drop 8 bytes))
+
+split_again : (n rest : ℕ) → n < 256 → ((n + 256 * rest) % 256 ≡ n) × ((n + 256 * rest) / 256 ≡ rest)
+split_again n rest small = (omega only small, omega only small)
+
+digits_back : (count : ℕ) (bytes : List ℕ)
+    → count ≤ length bytes
+    → AllSmall bytes
+    → small_endian count (digits count bytes) ≡ take count bytes
+digits_back zero _ _ _ = refl
+digits_back (suc _) [] long _ = absurd (omega only long)
+digits_back (suc count) (n ∷ rest) long small =
+    let (low, high) = split_again n (digits count rest) (grind only small) in
+    ap₂ ◌∷◌ low
+      (ap (small_endian count) high ∙ digits_back count rest (omega only long) (grind only small))
+
+pub bytes_back : (count : ℕ) (bytes : List ℕ)
+    → length bytes ≡ count * 8
+    → AllSmall bytes
+    → bytes_of (words_in count bytes) ≡ bytes
+bytes_back zero [] _ _ = refl
+bytes_back zero (_ ∷ _) long _ = absurd (omega only long)
+bytes_back (suc count) bytes long small =
+    ap₂ ◌++◌ (digits_back 8 bytes (omega only long) small)
+      (bytes_back count (drop 8 bytes) (omega only (length-drop 8 bytes, long)) (small_later 8 bytes small))
+    ∙ take-append-drop 8 bytes
 
 mod _ ⦃D : Declarations⦄ where
   pub word_layout : layout_for (int_type u64) ≡ int_layout D.target u64
@@ -81,18 +134,21 @@ mod _ ⦃D : Declarations⦄ where
   pub word_size : type_size (int_type u64) ≡ 8
   word_size = ap (λ (l : Layout). l.size) word_layout
 
-  represents : (valid : IsValidTarget D.target) (p : Pointer) (xs : Bytes)
+  represents : (valid : IsValidTarget D.target) (p : Pointer) (bytes : List ℕ)
+      → D.target.endianness ≡ little_endian
       → 0 < p.address
       → p.address % 8 ≡ 0
       → p.address + 8 < address_space D.target
-      → AreBytes xs
-      → AreNumbers 8 xs
-      → (n : ℕ) × Represents (int_type u64) p (int u64 (pos n)) xs
-  represents valid p xs not_null aligned in_space good numbers =
-      let (n, is, small) = reads D.target.endianness 8 xs numbers in
-      let in_range : fits u64 (pos n) ≡ true = grind only small in
+      → 8 ≤ length bytes
+      → AllSmall bytes
+      → Represents (int_type u64) p (int u64 (pos (digits 8 bytes))) (laid bytes)
+  represents valid p bytes order not_null aligned in_space long small =
+      let n = digits 8 bytes in
+      let (is_read, below) = digits_read 8 bytes long small in
+      let is = ap (λ o. read_number o 8 (laid bytes)) order ∙ is_read in
+      let in_range : fits u64 (pos n) ≡ true = grind only below in
       let typed = int_typed u64 (pos n) in_range in
-      (n, record {
+      record {
         place = record {
           has_layout = typed.has_layout;
           valid_target = valid;
@@ -104,59 +160,60 @@ mod _ ⦃D : Declarations⦄ where
         };
         typed = typed;
         decodes =
-            ap (λ (l : Layout). l.decode xs) word_layout
+            ap (λ (l : Layout). l.decode (laid bytes)) word_layout
             ∙ ap (λ o. bind o λ bits. some (int u64 (from_bits u64 bits))) is
             ∙ ap (λ k. some (int u64 k)) (same_bits u64 n in_range);
-        are_bytes = good;
-      })
+        are_bytes = are_bytes bytes small;
+      }
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄ where
-  bytes_words : (valid : IsValidTarget S.declarations.target) (count : ℕ) (p : Pointer) (xs : Bytes)
+  bytes_words : (valid : IsValidTarget S.declarations.target)
+      (order : S.declarations.target.endianness ≡ little_endian)
+      (count : ℕ) (p : Pointer) (bytes : List ℕ)
       → 0 < p.address
       → p.address % 8 ≡ 0
       → p.address + count * 8 < address_space S.declarations.target
-      → AreBytes xs
-      → AreNumbers (count * 8) xs
-      → bytes_at whole p (count * 8) xs
-        ⊢ exists λ (z : (words : List ℕ) × (length words ≡ count)). places Word p (map number z.0)
+      → length bytes ≡ count * 8
+      → AllSmall bytes
+      → bytes_at whole p (count * 8) (laid bytes) ⊢ places Word p (map number (words_in count bytes))
   unfolding points
-  bytes_words valid zero p xs _ _ _ _ _ = forget ⨾ choosing _ ([], refl) itself
-  bytes_words valid (suc count) p xs not_null aligned in_space good numbers = by do
+  bytes_words valid order zero p bytes _ _ _ _ _ = forget
+  bytes_words valid order (suc count) p bytes not_null aligned in_space long small = by do
     from [ "bytes" ]
-    let (n, is) =
-      represents valid p xs not_null aligned (omega only in_space) good
-        λ i below. numbers i (omega only below)
+    let xs = laid bytes
+    let is =
+      represents valid p bytes order not_null aligned (omega only in_space) (omega only long) small
     have [ "bytes" ] [ "first", "rest" ] (
         along {x = suc count * 8} {y = 8 + count * 8} (λ size. bytes_at whole p size xs) omega
         ⨾ bytes_split p 8 (count * 8) xs)
     have [ "first" ] [ "first" ] (
         along (λ size. bytes_at whole p size xs) (sym word_size)
         ⨾ choosing _ xs (give is)
-        ⨾ scalar_place_in (Ty.int u64) p (int u64 (pos n)))
+        ⨾ scalar_place_in (Ty.int u64) p (int u64 (pos (digits 8 bytes))))
     have [ "rest" ] [ "rest" ] (
         along (λ size. bytes_at whole (offset_by p size) (count * 8) (from_offset 8 xs))
-          (sym word_size))
-    z ← obtain "rest" (
-        bytes_words valid count (next_element Word p) (from_offset 8 xs) (omega only not_null)
-          (omega only (aligned, word_size)) (omega only (in_space, word_size))
-          (λ i. good (8 + i)) λ i below. numbers (8 + i) (omega only below))
-    exact [ "first", "rest" ] (choosing _ (n ∷ z.0, ap suc z.1) itself)
+          (sym word_size)
+        ⨾ along (bytes_at whole (next_element Word p) (count * 8)) (later 8 bytes)
+        ⨾ bytes_words valid order count (next_element Word p) (drop 8 bytes) (omega only not_null)
+            (omega only (aligned, word_size)) (omega only (in_space, word_size))
+            (omega only (length-drop 8 bytes, long)) (small_later 8 bytes small))
+    exact [ "first", "rest" ] itself
 
   -- The address space has room for no longer array, so the layout is a premise.
-  pub bytes_array : ⦃A : HasSlices⦄ {count : ℕ} {p : Pointer} (xs : Bytes)
+  pub bytes_array : ⦃A : HasSlices⦄ {count : ℕ} {p : Pointer} (bytes : List ℕ)
+      → S.declarations.target.endianness ≡ little_endian
       → IsArrayAt Word count p
       → p.address % 8 ≡ 0
-      → AreBytes xs
-      → AreNumbers (count * 8) xs
-      → bytes_at whole p (count * 8) xs
-        ⊢ exists λ (z : (words : List ℕ) × (length words ≡ count)).
-          place (Array Word count) (listed (map number z.0)) p
-  bytes_array {count} {p} xs is aligned good numbers =
+      → length bytes ≡ count * 8
+      → AllSmall bytes
+      → bytes_at whole p (count * 8) (laid bytes)
+        ⊢ place (Array Word count) (listed (map number (words_in count bytes))) p
+  bytes_array {count} {p} bytes order is aligned long small =
       let size = ap (λ size. count * size) word_size in
-      bytes_words is.valid_target count p xs is.not_null aligned
-        (omega only (array_end Word is, size)) good numbers
-      ⨾ for_each λ z.
-        choosing _ z (places_array Word (map number z.0) is (length-map z.0 number ∙ z.1))
+      bytes_words is.valid_target order count p bytes is.not_null aligned
+        (omega only (array_end Word is, size)) long small
+      ⨾ places_array Word (map number (words_in count bytes)) is
+          (length-map (words_in count bytes) number ∙ many_words count bytes)
 
   pub array_bytes : (count : ℕ) (m : Model) (p : Pointer)
       → place (Array Word count) m p ⊢ raw_bytes p (count * 8)

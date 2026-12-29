@@ -90,8 +90,8 @@ pub struct Theorem {
     pub(crate) typed_with: Option<CompilationConfig>,
     /// The least `max_type_depth` of the programs that it is about.
     pub(crate) type_depth: u32,
-    /// The text of `main`'s `requires trust`, if it has one.
-    pub(crate) trust: Option<Name>,
+    /// The functions with a `requires trust`, each with its text.
+    pub(crate) trust: IdVec<(), Named<Name>>,
     pub(crate) leveled: Leveled,
     /// The other items that its proofs use. A lower layer also lists its own, so that each leads back to
     /// where the layer is entered.
@@ -515,7 +515,7 @@ impl Encode for Theorem {
         let typing = read_bytes(input)?;
         let typed_with = Option::decode(input)?;
         let type_depth = u32::decode(input)?;
-        let trust = Option::decode(input)?;
+        let trust = IdVec::decode(input)?;
         let leveled = Leveled::decode(input)?;
         let used = IdVec::decode(input)?;
         let items = IdVec::decode(input)?;

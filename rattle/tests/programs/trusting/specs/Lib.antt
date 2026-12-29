@@ -1,11 +1,16 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from Prim.Native.Nat use suc, zero
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌<◌
 from RattleLinux.SystemCalls use Trust
 from native.Bool use ltb
-from native.List use get_or
+from native.List use get_or, length
+from std.List use List
 from std.Path use refl
+
+-- What the trust gives of a file's words, where the least byte of the first is the file's first.
+abbrev pub starts_ascii : List ℕ → Type 0
+starts_ascii words = 0 < length words → get_or words 0 0 % 256 < 128
 
 -- What nothing checks of the files that the program maps.
 abbrev pub starts_with_ascii : Trust

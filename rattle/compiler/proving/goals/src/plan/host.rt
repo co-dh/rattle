@@ -4,6 +4,7 @@
 //! What a function's MIR needs of the machine that it runs on.
 
 use crate::{Declared, Group, Groups, Plan, Planned, linking, mentions, system_calls};
+use antt::Term;
 use base::ItemId;
 use mir::{IntTy, Intrinsic, PackedFunction, Ty};
 
@@ -49,6 +50,16 @@ impl<'a> Plan<'a> {
                     groups.push((Group::SystemCall(declaration.id()), uses));
                 }
             }
+        }
+        if let Some(summary) = self.summary(function.id())
+            && statements::trust_of(summary).is_some()
+            && let Some(it) = self.callee(function.id())
+        {
+            let trust = it.statement("trust");
+            groups.push((
+                Group::Trust(function.id()),
+                linking("trust_uses").apply(Term::project(trust, "holds")),
+            ));
         }
         groups
     }

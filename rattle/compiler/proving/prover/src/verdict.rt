@@ -114,7 +114,8 @@ impl Prover {
             Ok(it) => it,
             Err(errors) => {
                 let crates: Vec<&Theorem> = theorems.iter().collect();
-                return Err(explain_untyped(errors, &crates, limits));
+                let errors = explain_untyped(errors, &crates, limits);
+                return Err(explain_untrusted(errors, &theorems, main_crate));
             }
         };
 
@@ -391,10 +392,31 @@ pub(crate) fn main_trust(main_crate: &str) -> Term
 
 #[never_panics]
 pub(crate) fn trust_among(theorems: &[Theorem], main_crate: &str) -> Option<Name> {
-    theorems.iter().find_map(|it| match &it.trust {
-        Some(text) if it.krate.as_str() == main_crate => Some(text.clone()),
-        _ => None,
-    })
+    let (main, mut trusts) = (main_of(main_crate), theorems.iter().flat_map(|it| it.trust.as_slice()));
+    trusts.find(|it| it.id() == main).map(|it| it.item().clone())
+}
+
+/// The link refuses a function that relies on another trust than `main`'s. antt only says that two terms
+/// differ, so this names the functions whose trust isn't written as `main`'s is.
+#[never_panics]
+pub(crate) fn explain_untrusted(
+    errors: Vec<Error>,
+    theorems: &[Theorem],
+    main_crate: &str,
+) -> Vec<Error> {
+    if !errors.iter().any(|it| matches!(it, Error::Antt(_))) {
+        return errors;
+    }
+    let (trust, mut explained) = (trust_among(theorems, main_crate), Vec::new());
+    for theorem in theorems {
+        for it in theorem.trust.as_slice() {
+            if theorem.krate.as_str() != main_crate || trust.as_ref() != Some(it.item()) {
+                explained.push(Error::OtherTrust(it.name().clone(), it.item().clone(), trust.clone()));
+            }
+        }
+    }
+    explained.extend(errors);
+    explained
 }
 
 #[never_panics]

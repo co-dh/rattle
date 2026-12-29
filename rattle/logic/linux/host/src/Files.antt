@@ -46,6 +46,7 @@ pub has_file_map : (trust : Trust) (limits : CompilationConfig)
     → HasFileMap "mmap" (linux_host_trusting trust limits)
 has_file_map trust _ = record {
   page = refl;
+  order = refl;
   row = map_file trust;
   listed = refl;
   maps = refl;

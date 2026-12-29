@@ -3,17 +3,33 @@
 
 //! `trusting PATH` maps a file and writes its first byte. Its verdict names what it trusts of the file.
 
-use mapped::MappedFile;
+use mapped::{MappedFile, Mapping};
 use std::fs::File;
 use std::io::{self, Write};
+
+/// The words, of which nothing here checks what it promises: the trust says it.
+#[total]
+fn ascii_words(mapping: &Mapping) -> &[u64]
+    requires trust { specs.starts_with_ascii }
+    ensures { specs.starts_ascii result.now }
+{
+    mapping.words()
+}
+
+#[total]
+fn first_byte(mapping: &Mapping) -> u8
+    ensures { result < 128 }
+{
+    match ascii_words(mapping) {
+        [first, ..] => (*first % 256) as u8,
+        [] => 0,
+    }
+}
 
 #[unconfined]
 fn first(path: &str) -> io::Result<u8> {
     let file = MappedFile::open(&File::open(path)?)?;
-    match file.words() {
-        [first, ..] => Ok((*first % 256) as u8),
-        [] => Ok(0),
-    }
+    Ok(file.mapping().map_or(0, first_byte))
 }
 
 #[unconfined]

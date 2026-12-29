@@ -4,62 +4,45 @@
 -- What the host maps is a `Mapping`.
 mod Fresh {𝓁} where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
-from Rattle.mapped.crate.proofs.Laws {𝓁} use mapping_at
-from Rattle.mapped.crate.proofs.Words {𝓁} use Word, bytes_array, word_layout, word_size
-from Rattle.mapped.specs.Mapping {𝓁} use start_of
+from Rattle.mapped.crate.proofs.Laws {𝓁} use mapping_at, vouching
+from Rattle.mapped.crate.proofs.Words {𝓁} use
+    Word, bytes_array, laid, word_layout, word_size, words_in
+from Rattle.mapped.specs.Mapping {𝓁} use Vouched, start_of, vouched
 from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌, ◌⊢◌
-from RattleAssertions.Quantifiers use exists
 from RattleAssertions.Shares use whole
-from RattleLanguage.Bytes use from_list
 from RattleLanguage.Layout use Layout, layout_within
 from RattleLanguage.Layout.Scalars use int_layout
-from RattleLanguage.Options use all
 from RattleLanguage.Syntax use u64
-from RattleLanguage.Target use address_space
+from RattleLanguage.Target use address_space, little_endian
 from RattleLanguage.Types use Declarations, array_of
 from RattleLanguage.Value use Pointer, Value
 from RattleMemory.Memory use file_pages
 from RattleOwnership.Builtin {𝓁} use HasBuiltins
-from RattleOwnership.Meaning {𝓁} use place
+from RattleOwnership.Meaning {𝓁} use mean, place
 from RattleOwnership.Model use listed, number
+from RattleOwnership.References use numbers_of
+from RattleOwnership.Stored.Setting {𝓁} use the_program
 from RattleOwnership.Setting {𝓁} use
     Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
 from RattleOwnership.Slice use Array
 from RattleOwnership.Values use
-    AreBytes, HasLayout, IsPlace, IsValidTarget, int_type, slice_length, type_align
+    HasLayout, IsPlace, IsValidTarget, int_type, slice_length, type_align
 from RattleSep.Places.Arrays {𝓁} use array_size, array_within
 from RattleSep.Places.Shapes use int_aligned
 from RattleSep.Places.Typing use has_layout_if
-from RattleSep.State.Buffers {𝓁} use as_bytes
 from RattleSep.State.Files {𝓁} use Shown
 from RattleSpecs.Proofs.SepAssertion {𝓁} use along, itself, mono, ◌⨾◌
-from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each_beside, give
+from RattleSpecs.Proofs.SepQuantifiers use choosing, give
 from RattleTriples.Memory {𝓁} use allocation, bytes_at
 from RattleTypes.Slice {𝓁} use HasSlices
-from RattleTypes.Slice.Buffers {𝓁} use AreNumbers
-from native.Bool use ltb
 from native.List use length
-from std.Bool use true
 from std.List use List, [], map, ◌∷◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
--- ---- The numbers that a call gave, as bytes
-
-given_numbers : (numbers : List ℕ)
-    → all (λ n. ltb n 256) numbers ≡ true
-    → AreNumbers (length numbers) (from_list (as_bytes numbers))
-given_numbers [] _ i below = absurd omega
-given_numbers (n ∷ rest) small zero _ = let below : n < 256 = grind only small in (refl, below)
-given_numbers (n ∷ rest) small (suc i) below =
-    given_numbers rest (grind only small) i (omega only below)
-
-given_bytes : (numbers : List ℕ)
-    → all (λ n. ltb n 256) numbers ≡ true
-    → AreBytes (from_list (as_bytes numbers))
-given_bytes [] _ _ = refl
-given_bytes (n ∷ _) small zero = grind only small
-given_bytes (_ ∷ rest) small (suc i) = given_bytes rest (grind only small) i
+pub numbers_back : (words : List ℕ) → numbers_of (listed (map number words)) ≡ words
+numbers_back [] = refl
+numbers_back (n ∷ rest) = ap (λ ws. n ∷ ws) (numbers_back rest)
 
 mod _ ⦃D : Declarations⦄ where
   word_within : (depth : ℕ)
@@ -109,12 +92,13 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄ ⦃A : HasSlic
       → Shown numbers address p
       → start_of v ≡ p
       → slice_length v ≡ count
-      → bytes_at whole p (length numbers) (from_list (as_bytes numbers))
-          ∗ allocation file_pages p (length numbers)
-        ⊢ exists λ (z : (words : List ℕ) × (length words ≡ count)).
-          mapping_at (listed (map number z.0)) v
-  fresh numbers count address p v deep page positive small long is starts counts =
-      let xs = from_list (as_bytes numbers) in
+      → S.declarations.target.endianness ≡ little_endian
+      → Vouched (words_in count numbers) the_program
+      → bytes_at whole p (length numbers) (laid numbers) ∗ allocation file_pages p (length numbers)
+        ⊢ mapping_at (listed (map number (words_in count numbers))) v
+  fresh numbers count address p v deep page positive small long is starts counts order vouches =
+      let words = words_in count numbers in
+      let of_model = subst (λ ws. Vouched ws the_program) (sym (numbers_back words)) vouches in
       let on_a_page : p.address % 4096 ≡ 0 =
         ap (λ n. p.address % n) (sym page) ∙ is.placed.aligned in
       let aligned : p.address % 8 ≡ 0 = omega only on_a_page in
@@ -126,14 +110,13 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄ ⦃A : HasSlic
           × (0 < z.0.address) × (z.0.address % S.declarations.target.page_size ≡ 0) × (0 < z.1))
         (λ i. (sym starts i, sym counts i)) (page, is.placed.not_null, is.placed.aligned, positive) in
       mono
-        (along (λ n. bytes_at whole p n xs) long
-          ⨾ bytes_array xs is_place aligned (given_bytes numbers is.are_bytes)
-              (subst (λ n. AreNumbers n xs) long (given_numbers numbers is.are_bytes)))
-        (along (λ n. allocation file_pages p n) (long ∙ omega))
-      ⨾ for_each_beside _ _ λ z. choosing _ z (
-          along
-            (λ (at : Pointer × ℕ).
-              place (Array Word at.1) (listed (map number z.0)) at.0
-              ∗ allocation file_pages at.0 (8 * at.1))
-            (λ i. (sym starts i, sym counts i))
-          ⨾ give is_mapped)
+        (along (λ n. bytes_at whole p n (laid numbers)) long
+          ⨾ bytes_array numbers order is_place aligned long is.are_bytes)
+        (along (λ n. allocation file_pages p n) (long ∙ omega) ⨾ vouching of_model)
+      ⨾ along
+          (λ (at : Pointer × ℕ).
+            place (Array Word at.1) (listed (map number words)) at.0
+            ∗ allocation file_pages at.0 (8 * at.1)
+            ∗ mean (vouched (numbers_of (listed (map number words)))))
+          (λ i. (sym starts i, sym counts i))
+      ⨾ give is_mapped

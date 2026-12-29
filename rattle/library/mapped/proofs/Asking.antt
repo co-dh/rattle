@@ -8,7 +8,7 @@ from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌∗◌,
 from RattleAssertions.Quantifiers use exists
 from RattleDenotation.Operations use system_call
 from RattleDenotation.Platform use Exchange
-from RattleDescriptions.Linking.FileMaps {𝓁} use AnswersMapping, HasFileMap
+from RattleDescriptions.Linking.FileMaps {𝓁} use HasFileMap
 from RattleDescriptions.Use {𝓁} use Host
 from RattleIntegers.Integer use ℤ
 from RattleLanguage.Target use signed_word
@@ -39,7 +39,8 @@ abbrev pub passing : (file size : ℕ) → List Argument
 passing file size = [ with_u32 file, with_usize size ]
 
 mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic⦄
-    (can : CanCall "mmap" (named "mmap")) (file size : ℕ) (not_empty : ltb 0 size ≡ true) where
+    (can : CanCall "mmap" (named "mmap")) (file size : ℕ) (not_empty : ltb 0 size ≡ true)
+    (Holds : Exchange → Type 0) where
   abbrev asked : List Argument
   asked = passing file size
 
@@ -53,13 +54,13 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Logic�
   Reply code =
       (received : List (List ℕ))
       × (fits (signed_word D.target) code ≡ true)
-      × AnswersMapping (made received code) code
+      × Holds (made received code)
 
   pub maps_file : {c : Claim} {F : Assertion} {row : _}
       ⦃allowed : Allows c.fold (system_call "mmap" (operands_of D.target asked))⦄
       → M.system_calls "mmap" ≡ some row
       → row.maps ≡ true
-      → ((earlier : _) (it : Exchange) → row.allows earlier it ≡ true → AnswersMapping it it.result)
+      → ((earlier : _) (it : Exchange) → row.allows earlier it ≡ true → Holds it)
       → MayAsk with_no_spec (request_made call nothing_sent)
       → F ⊢ rests_in_call c
       → Triple c F

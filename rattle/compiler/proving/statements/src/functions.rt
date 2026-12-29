@@ -66,9 +66,8 @@ pub(crate) fn state_function<'a>(
 
     if is_main(written.item.get()) {
         entry::check_clauses(written, header, summary)?;
-    } else if clauses::named_clause(written.syntax, clauses::TRUST.0, clauses::TRUST.1).is_some() {
-        return Err(Error::TrustNotOnMain);
     }
+    entry::define_trust(written, header, summary, stated)?;
 
     let is_assumed = written.item.get().is_foreign_function() || written.item.get().is_linked();
     if is_assumed && written.item.path().is_in_block() {

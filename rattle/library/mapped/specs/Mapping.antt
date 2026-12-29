@@ -3,7 +3,11 @@
 
 -- What a mapping of a file owns.
 mod Mapping {𝓁} where
-from Prim.Native.Nat use ◌%◌, ◌*◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌<◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from RattleDenotation.Program use Program
+from RattleDescriptions.Linking.FileMaps {𝓁} use TrustsFiles
+from RattleDescriptions.Use {𝓁} use Host
 from RattleLanguage.Syntax use Ty, u64
 from RattleLanguage.Types use Concrete, Declarations
 from RattleLanguage.Value use Pointer, Value
@@ -14,10 +18,43 @@ from RattleOwnership.Formula {𝓁} use Definition, Formula, fatom, fshared, ◌
 from RattleOwnership.Formula.Binders use fgiven, fsome
 from RattleOwnership.Formula.Forms {𝓁} use fplace
 from RattleOwnership.Name {𝓁} use Name
+from RattleOwnership.References use numbers_of
 from RattleOwnership.Slice {𝓁} use Array
 from RattleOwnership.Values use HasType, IsPlace, pointer_of, slice_length, slice_start
+from RattleTypes.Binders use fprogram
+from native.List use length
+from std.Bool use Bool, true
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none
 from std.Path use ◌≡◌
+
+-- ---- What a trust of the program's files says of a mapping's words
+
+-- What x86-64 keeps in memory for the words, whose bytes the host reads from the file.
+abbrev pub bytes_of : (words : List ℕ) → List ℕ
+bytes_of [] = []
+bytes_of (word ∷ rest) = little_endian 8 word ++ bytes_of rest
+
+abbrev pub host_of : Program → Host
+host_of program = record {
+  target = program.declarations.target;
+  limits = program.declarations.limits;
+  system_calls = program.system_calls;
+}
+
+-- An empty file isn't mapped, so of no words this says nothing. A function with a `requires trust` has
+-- the `TrustsFiles` for that one.
+abbrev pub Vouched : (words : List ℕ) → Program → Type 0
+Vouched words program =
+    (holds : List ℕ → Bool)
+    → 0 < length words
+    → TrustsFiles "mmap" holds (host_of program)
+    → holds (bytes_of words) ≡ true
+
+abbrev pub vouched : (words : List ℕ) → Formula
+vouched words = fprogram (Vouched words)
+
+-- ---- The type
 
 abbrev pub Word : Name
 Word = Scalar (Ty.int u64)
@@ -43,9 +80,10 @@ mod _ ⦃D : Declarations⦄ where
     owned = λ m v.
         fgiven (IsMapped v)
           (fplace (words_at v) m (start_of v)
-            ⋆ fatom (has_allocation file_pages (start_of v) (8 * slice_length v)));
+            ⋆ fatom (has_allocation file_pages (start_of v) (8 * slice_length v))
+            ⋆ vouched (numbers_of m));
     lent = λ κ m p.
         fsome ((v : Value) × HasType self v × IsPlace self p × IsMapped v) λ z.
-          freadable self κ p z.0 ⋆ fshared (words_at z.0) κ m (start_of z.0);
+          freadable self κ p z.0 ⋆ fshared (words_at z.0) κ m (start_of z.0) ⋆ vouched (numbers_of m);
     pinned = none;
   }

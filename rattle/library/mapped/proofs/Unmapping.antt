@@ -103,7 +103,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           have [ "pre" ] [ "fields", "owned" ] (mono itself (mapping_out defined m v))
           have [ "fields" ] [ "start", "length", "padding" ] (fields_out declared typed whole p)
           (page, not_null, on_a_page, not_empty) ← obtain "owned" itself
-          have [ "owned" ] [ "words", "pages" ] itself
+          have [ "owned" ] [ "words", "pages", "_" ] itself
           let base = start_of v
           let count = slice_length v
           let total = 8 * count

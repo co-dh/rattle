@@ -10,5 +10,7 @@ copied.
 - **No contract covers a file that changes while it is mapped.** Linux shows a write to it in the words, and raises
   SIGBUS for a word past the end of a file that got shorter. So replace a file by renaming a new one over it: the mapping
   keeps the old one's words.
+- **What the file holds is known only through `main`'s `requires trust`.** `mapping().words()` then shows a caller with the
+  same clause that the trust holds of the words' bytes.
 - **Dropping it unmaps the pages in runs below 256 KiB,** the most that the memory model lets a program unmap at once
   from a file.

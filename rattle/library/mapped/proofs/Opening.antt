@@ -4,7 +4,7 @@
 -- Mapping a file.
 from RattleGenerated.Prelude use ThisTarget
 mod Opening {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌/◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌/◌, ◌<◌
 use Rattle.core.contracts {𝓁} as core_contracts
 from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use nth_number, rewriting_latest
 from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered
@@ -15,18 +15,22 @@ use Rattle.mapped.contracts {𝓁} as contracts
 use Rattle.mapped.crate.contracts {𝓁} as private
 use Rattle.mapped.crate.goals {𝓁} as goals
 from Rattle.mapped.crate.proofs.Asking {𝓁} use made, maps_file
-from Rattle.mapped.crate.proofs.Fresh {𝓁} use fresh
+from Rattle.mapped.crate.proofs.Fresh {𝓁} use fresh, numbers_back
 from Rattle.mapped.crate.proofs.Laws {𝓁} use Mapping, mapping_in
+from Rattle.mapped.crate.proofs.Words {𝓁} use bytes_back, many_words, words_in
 use Rattle.mapped.crate.src
+from Rattle.mapped.specs.Mapping {𝓁} use Vouched, host_of
 from RattleAssertions.Assertion {𝓁} use Resources, ◌-∗◌, ◌∗◌, ◌⊢◌
 from RattleAssertions.Shares use whole
 from RattleContracts.Steps use implementing
 from RattleContracts.Steps {𝓁, 𝓁} use leaving
 from RattleDenotation.Operations use system_call
+from RattleDenotation.Platform use Exchange
 from RattleDescriptions.Calls use needs_for
 from RattleDescriptions.DataType {𝓁} use DataType
 from RattleDescriptions.Derived {𝓁} use arguments_of
-from RattleDescriptions.Linking.FileMaps {𝓁} use AnswersMapping, maps_a_file
+from RattleDescriptions.Linking.FileMaps {𝓁} use
+    AnswersMapping, ShowsTrusted, TrustsFiles, maps_a_file
 from RattleDescriptions.Linking.HostFacts {𝓁} use
     Has64BitPointers, SupportsSystemCalls, makes_system_call
 from RattleDescriptions.Use {𝓁} use of_the_host
@@ -42,9 +46,10 @@ from RattleOwnership.Formula.Forms {𝓁} use Never
 from RattleOwnership.Model use Model, listed, number, number_of
 from RattleOwnership.Name {𝓁} use concrete_of
 from RattleOwnership.References use numbers_of, scalar_model, variant
+from RattleOwnership.Stored.Setting {𝓁} use the_program
 from RattleOwnership.Setting {𝓁} use
     Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
-from RattleOwnership.Values use HasType, a_usize, int_type, integer_of
+from RattleOwnership.Values use HasType, a_usize, int_type, integer_of, or_else
 from RattleSep.Ghost {𝓁} use each_out
 from RattleSep.Obtaining use learn
 from RattleSep.Operations.Provenance {𝓁} use find_exposed_rule
@@ -72,15 +77,11 @@ from RattleTypes.Builtin.Owned {𝓁} use scalar_out
 from RattleTypes.Observing use observed_always, observed_possible
 from RattleTyping.Givens {𝓁} use use_among
 from native.Bool use ltb
-from native.List use length
-from std.Bool use false, true
+from native.List use get_or, length
+from std.Bool use Bool, false, true
 from std.List use List, map, [], ◌∷◌
 from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-as_many : (words : List ℕ) → length (numbers_of (listed (map number words))) ≡ length words
-as_many [] = refl
-as_many (_ ∷ rest) = ap suc (as_many rest)
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
   abbrev option_data : DataType
@@ -172,9 +173,21 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           rewriting 1 refl (usize_is typed is)
           let asked = (z.1).0.lower
           let not_empty : ltb 0 size ≡ true = grind only asked
+          let Holds = λ (it : Exchange).
+            AnswersMapping it it.result
+            × ((holds : List ℕ → Bool)
+                → TrustsFiles "mmap" holds (host_of the_program)
+                → ShowsTrusted holds it it.result)
+          let answers : (earlier : _) (it : Exchange) → maps.row.allows earlier it ≡ true → Holds it =
+            λ earlier it may.
+              (maps.answers earlier it may, λ _ trust.
+                let same_row : maps.row ≡ trust.row =
+                  ap (or_else maps.row) (sym maps.listed ∙ trust.listed) in
+                trust.answers earlier it
+                  (subst (λ row. row.allows earlier it ≡ true) same_row may))
           answer ← performing [ "alive", "thread" ] "after" refl (by_intrinsic refl) (
-            maps_file can file size not_empty ⦃allowed = (z.1).2 (system_call "mmap" _) tt⦄
-              maps.listed maps.maps maps.answers
+            maps_file can file size not_empty Holds ⦃allowed = (z.1).2 (system_call "mmap" _) tt⦄
+              maps.listed maps.maps answers
               (granted.calls _ refl) (second _ ⨾ may_rest B t suits (z.1).1))
           r ← obtain "after" itself
           have [ "after" ] [ "shown", "alive", "thread" ] itself
@@ -191,8 +204,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                       observed_always λ _. record { lower = λ _ e. absurd (grind only e) })))
           let start = positive_part answer
           let e : answer ≡ pos start = not_negative answer is_code
-          let mapped : AnswersMapping (made can file size not_empty r.0 (pos start)) (pos start) =
-            subst (λ code. AnswersMapping (made can file size not_empty r.0 code) code) e r.2
+          let (mapped, trusted) : Holds (made can file size not_empty Holds r.0 (pos start)) =
+            subst (λ code. Holds (made can file size not_empty Holds r.0 code)) e r.2
           let numbers = mapped.numbers
           let long : length numbers ≡ size = mapped.size
           have [ "shown" ] [ "shown" ]
@@ -223,13 +236,19 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           assigning refl
           returning refl
           let mapping = aggregate (concrete_of Mapping) 0 (to_values [ ptr p, a_usize count ])
+          let words = words_in count numbers
+          let vouches : Vouched words the_program =
+            λ holds _ trust.
+              subst (λ given. holds given ≡ true)
+                (ap (λ given. get_or given 0 []) mapped.shows
+                  ∙ sym (bytes_back count numbers (long ∙ sym whole_words) is.are_bytes))
+                (trusted holds trust)
           have [ "bytes", "allocation" ] [ "mapping" ] (
               fresh numbers count start p mapping
                 (omega only K.has_depth) maps.page (omega only (asked, whole_words))
                 (grind only (long, wide, mapped.fits, whole_words)) (long ∙ sym whole_words) is
-                refl refl)
-          words ← obtain "mapping" itself
-          let m = listed (map number words.0)
+                refl refl maps.order vouches)
+          let m = listed (map number words)
           leaving [ "mapping" ] refl (
               choosing _ (variant 1 [ m ]) (
                 mapping_in defined m mapping
@@ -242,7 +261,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                     let same_length : length (numbers_of m) ≡ length given =
                       ap (λ found. elim found [ none ↦ 0 | some list ↦ length list ]) e in
                     let counted : length given ≡ count =
-                      sym same_length ∙ as_many words.0 ∙ words.1 in
+                      sym same_length ∙ ap length (numbers_back words) ∙ many_words count numbers in
                     let sized : 8 * length given ≡ size = omega only (counted, whole_words) in
                     sized
                 })))

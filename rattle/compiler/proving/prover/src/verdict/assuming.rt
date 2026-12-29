@@ -8,7 +8,7 @@ ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
 use super::layer::{Layer, layers_of};
 use super::staged::{self, Host, program_path};
 use super::{
-    add_interfaces, add_typing, calls, find_too_deep, main_of, mir_of, owners, quoting, trust_among,
+    add_interfaces, add_typing, calls, explain_untrusted, find_too_deep, main_of, mir_of, owners, quoting, trust_among,
 };
 use crate::code::{antt_name, define_function};
 use crate::instances::{Added, find_added};
@@ -158,7 +158,10 @@ impl Prover {
 
         let axioms = match self.check_generated(project) {
             Ok(it) => it,
-            Err(errors) => return Err(explain_untyped(errors, &typed, limits)),
+            Err(errors) => {
+                let errors = explain_untyped(errors, &typed, limits);
+                return Err(explain_untrusted(errors, &theorems, main_crate));
+            }
         };
 
         let mut crates = mir_of(layers);

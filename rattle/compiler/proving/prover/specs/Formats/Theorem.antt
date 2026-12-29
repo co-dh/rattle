@@ -31,7 +31,7 @@ format = do
   typing ← byte_string
   typed_with ← format_of_Option format_of_CompilationConfig
   type_depth ← format_of_u32
-  trust ← format_of_Option format_of_Name
+  trust ← list_of (format_of_Named format_of_Name)
   leveled ← format_of_Leveled
   used ← list_of (format_of_Pair format_of_ItemId format_of_ItemId)
   items ← list_of (format_of_Named (format_of_IdVec {K = Unit {0}} format_of_ItemId))

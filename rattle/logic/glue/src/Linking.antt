@@ -18,7 +18,7 @@ pub from RattleDescriptions.Function {𝓁} use Size
 pub from RattleDescriptions.Io.Inputs {𝓁} use input_uses
 pub from RattleDescriptions.Linking.Crates {𝓁} use ProvedRule, RankedFunction
 from RattleDescriptions.Linking.Finding {𝓁} use filed_under, indexes_per_method
-from RattleDescriptions.Linking.FileMaps {𝓁} use maps_a_file
+from RattleDescriptions.Linking.FileMaps {𝓁} use maps_a_file, trusts_its_files
 pub from RattleDescriptions.Linking.Finding {𝓁} use inherited_index
 pub from RattleDescriptions.Linking.Goals {𝓁} use BesidesGoal, InheritedGoal, OthersGoal
 pub from RattleDescriptions.Linking.ReadOnly {𝓁} use constant_item, read_only_item, read_only_use
@@ -63,6 +63,7 @@ from RattleStatements.Proofs.Spec {𝓁} use by_written_spec
 from RattleStatements.ReadOnly {𝓁} use read_only_starts
 pub from RattleTypes.Rules.Threadless {𝓁} use by_shape
 from native.List use get_or
+from std.Bool use Bool
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 pub from std.Path use refl
@@ -120,6 +121,10 @@ abbrev pub system_call_uses : (name : String) → Uses
 system_call_uses name =
     signature_uses name
     ++ elim (compare "mmap" name) [ Ordering.eq ↦ [ maps_a_file name ] | _ ↦ [] ]
+
+-- A function's own `requires trust`. The host has the one fact of this kind, about `main`'s.
+abbrev pub trust_uses : (holds : List ℕ → Bool) → Uses
+trust_uses holds = [ trusts_its_files "mmap" holds ]
 
 abbrev pub tuple_copies : (id arity : ℕ) → CopyProofs
 tuple_copies id arity = [ proved_copy (tuple_type id arity no_layout) ]

@@ -7,6 +7,7 @@
 mod Threadless {𝓁} where
 from Prim.Native.Nat use ℕ
 from RattleAssertions.Shares use Share
+from RattleDenotation.Program use Program
 from RattleLanguage.Types use Concrete, Declarations
 from RattleLanguage.Value use Callee, Pointer, Value, Values
 from RattleMachine.History use Message, View
@@ -15,7 +16,7 @@ from RattleOwnership.Builtin {𝓁} use fcurrent, ffields, fshared_fields, name_
 from RattleOwnership.Formula {𝓁} use
     Formula, SomeTypes, Subject, WithName, falike, fall₀, fas_free, fat, fatom, fatomic, fbelow,
     fborrow, fboth, feither, ffractured, fhere, fholds, fholds_at, fincluded, finvariant, flaw,
-    flender, fowed, fparked, fsatisfies, fsaved, fshared, fshared_at, fsome_name, fsome₀, fspec,
+    flender, fowed, fparked, fprogram₀, fsatisfies, fsaved, fshared, fshared_at, fsome_name, fsome₀, fspec,
     fspecs, ftrue, funpin, fwand
 from RattleOwnership.Lifetime use Lifetime
 from RattleOwnership.Marking {𝓁} use
@@ -403,6 +404,9 @@ mod _ {relied_on : Rules} {K : Known relied_on} where
   pub in_unpin : (all : SomeTypes) → Threadless K (funpin all)
   in_unpin all = threadless K (funpin all) tt
 
+  pub in_program : (fact : Program → Type 𝓁) → Threadless K (fprogram₀ fact)
+  in_program fact = threadless K (fprogram₀ fact) tt
+
   pub in_below : (U T : Name) → Threadless K (fbelow U T)
   in_below U T = threadless K (fbelow U T) tt
 
@@ -511,8 +515,8 @@ mod _ {relied_on : Rules} {K : Known relied_on} where
 pub ruleset by_constructors = (send_item, send_elastic, send_listed, send_none, send_args,
     send_member, sync_item, sync_elastic, sync_listed, sync_none, sync_args, sync_member,
     as_it_is_sync, nothing_more, in_holds, in_shared, as_send, as_sync, in_free, in_true, in_atom,
-    in_below, in_unpin, in_included, in_alike, in_satisfies, in_saved, in_shared_at, in_specs,
-    in_both, in_either, in_wand, in_view, in_borrow, in_lender, in_invariant, in_atomic, in_some,
+    in_below, in_unpin, in_program, in_included, in_alike, in_satisfies, in_saved, in_shared_at,
+    in_specs, in_both, in_either, in_wand, in_view, in_borrow, in_lender, in_invariant, in_atomic, in_some,
     in_all, in_some_name, in_fractured, in_law, in_cond, in_current, in_fields, in_shared_fields)
 
 mod _ {relied_on : Rules} {K : Known relied_on} ⦃D : Declarations⦄ where

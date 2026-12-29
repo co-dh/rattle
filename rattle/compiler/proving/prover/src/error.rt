@@ -71,6 +71,8 @@ pub enum Error {
     /// The program needs an item that its crate's theorem left out. It may be only because a library that
     /// uses it isn't sliced.
     NotProved(Name, Option<Name>),
+    /// This function's proof relies on this `requires trust`, and `main` has the other one or none.
+    OtherTrust(Name, Name, Option<Name>),
     /// A verdict with axioms doesn't allow this function, for this reason.
     NoAxiom(Name, Name),
     /// The program of such a verdict calls no foreign function.

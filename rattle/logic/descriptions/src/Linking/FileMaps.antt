@@ -10,6 +10,7 @@ from Prim.Native.String use String
 from RattleDenotation.Platform use Exchange, SystemCall
 from RattleDescriptions.Use {𝓁} use Host, Use, of_the_host
 from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Target use little_endian
 from native.List use get_or, length
 from std.Bool use Bool, true
 from std.List use List, [], ◌∷◌
@@ -34,6 +35,8 @@ AnswersMapping call (negsuc _) = call.received ≡ []
 -- end each run where a page ends.
 pub record HasFileMap (name : String) (host : Host) : Type 0 where
   pub page : host.target.page_size ≡ 4096
+  -- So the words that the bytes make are known.
+  pub order : host.target.endianness ≡ little_endian
   pub row : SystemCall
   pub listed : host.system_calls name ≡ some row
   pub maps : row.maps ≡ true

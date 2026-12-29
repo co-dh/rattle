@@ -128,9 +128,7 @@ fn words_of(function: FunctionRef<'_>, written: Option<syntax::Item<'_>>) -> Vec
             }
         }
     }
-    if crate::is_main(function.item().get())
-        && let Some(text) = named_clause(written, clauses::TRUST.0, clauses::TRUST.1)
-    {
+    if let Some(text) = named_clause(written, clauses::TRUST.0, clauses::TRUST.1) {
         words.push(crate::entry::trust_word(text));
     }
     if names_a_flag(function, written) {

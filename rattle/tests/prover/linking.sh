@@ -28,7 +28,7 @@ prove() {
 
 # verdict DEPENDENCY...
 verdict() {
-  proving_step verdict app --fuel 0 --no-fallback $(printf "$work/%s.typing " "$@" app)
+  proving_step verdict app --fuel 0 --no-fallback ${trusts:-} $(printf "$work/%s.typing " "$@" app)
 }
 
 # refused DEPENDENCIES WORDS...
@@ -262,3 +262,38 @@ enum Maybe { No, Yes(Held) } static NO: Maybe = Maybe::No;
 #[unsafe(defines(other::f))] fn f() -> u8 { match &NO { Maybe::No => 0, Maybe::Yes(_) => 1 } }' other
 prove app "$held fn main() -> u8 { other::f() }" other low
 verdict other low
+
+# A function that relies on a trust of the program's files links only under a main with the same trust.
+cat > "$work/specs.antt" <<'END'
+from Prim.Native.Nat use suc, zero, ◌<◌
+from RattleLinux.SystemCalls use Trust
+from native.Bool use ltb
+from native.List use get_or
+from std.Path use refl
+
+abbrev pub ascii : Trust
+unfolding native.List.replicate
+ascii = record {
+  holds = λ shown. ltb (get_or shown 0 0) 128;
+  takes_zeros = elim [ zero ↦ refl | suc _ ↦ refl ];
+}
+
+abbrev pub digits : Trust
+unfolding native.List.replicate
+digits = record {
+  holds = λ shown. ltb (get_or shown 0 0) 10;
+  takes_zeros = elim [ zero ↦ refl | suc _ ↦ refl ];
+}
+END
+specs="--antt Lib.antt=$work/specs.antt"
+relies='relies on `requires trust { specs.ascii }`'
+prove reader 'pub fn read() -> u8 requires trust { specs.ascii } { 1 }'
+prove app 'fn main() -> u8 { reader::read() }' reader
+refused reader 'reader::read' "$relies" '`main` has no `requires trust`: give it this one' '`trusts_files = True`'
+prove app 'fn main() -> u8 requires trust { specs.digits } { reader::read() }' reader
+trusts=--trusts-files refused reader 'reader::read' "$relies" '`main` has `requires trust { specs.digits }`'
+prove app 'ghost { from Rattle.reader.specs use ascii }; fn main() -> u8 requires trust { ascii } { reader::read() }' reader
+trusts=--trusts-files verdict reader
+refused reader 'trusts_files'
+prove app 'fn main() -> u8 { 1 }'
+trusts=--trusts-files refused '' 'trusts_files'

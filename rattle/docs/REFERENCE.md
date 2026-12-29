@@ -191,7 +191,7 @@ Clauses come after the signature and any `where`, in any order. [This crate](../
 | `panics_only_if { n ≡ 0 }` | If it panics, that holds. With `⊥`, it never does. |
 | `canceled { n.new ≡ n.old }` | On an `async fn`: it holds if the future is dropped before it is ready. |
 | `requires io { io.old ≡ [] }` | Of the caller's own system calls so far |
-| `requires trust { specs.Checked }` | On `main` only: a `Trust` of `RattleLinux.SystemCalls`, which says what each file that the program maps is like. The verdict names it, and guarantees nothing for a run that maps a file which doesn't meet it, not even memory safety. |
+| `requires trust { specs.Checked }` | A `Trust` of `RattleLinux.SystemCalls`, which says what each file that the program maps is like. On `main`, whose `rattle_binary` then has `trusts_files = True`, the verdict names it, and guarantees nothing for a run that maps a file which doesn't meet it, not even memory safety. On another function it isn't part of the contract: its proof may use it, and a program that runs the function needs a `main` with the same one, by the same name and not as a copy. So a `rattle_test` can't prove such a function's tests. |
 | `always io { specs.Own (λ calls. length calls ≤ 1) io.log }` | It holds after each system call that the function makes. |
 | `ensures io { length io.new ≡ 1 }` | Of those calls, once it returns |
 | `requires* { specs.bytes_at place size }`, `ensures* { .. }` | Raw memory that it takes, or gives back. These need [a proof by hand](BY_HAND.md). |
