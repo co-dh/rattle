@@ -20,7 +20,7 @@ from RattleX86Instructions.Proofs.Vectors.Wide use Wp-readVec_512
 from RattleX86Instructions.Vectors use ContinuesFrom, IsMask, IsVector
 from RattleX86Words.Proofs.Equality use get-set_of_ne
 from RattleX86Words.Proofs.Lanes use ofLanes_congr
-from RattleX86Words.Proofs.Lists use contains-range'
+from RattleX86Words.Proofs.Lists use contains-filter, contains-range'
 from RattleX86Words.Proofs.Words use eq-ofNat, ofNat-mod, toNat-mod, toNat-zext, zext_self
 from X86.Arith.Packed use MaskOp-apply, filled, signBits
 from X86.Arith.Shuffle use blendLanes
@@ -48,13 +48,6 @@ from std.Bool use Bool, cond, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌≢◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
-
-contains-filter : (test : ℕ → Bool) (items : List ℕ) (i : ℕ)
-    → contains (filter test items) i ≡ (test i && contains items i)
-contains-filter _ [] _ = grind_qf
-contains-filter test (first ∷ others) i =
-    by_test (test first) (λ passes. rw passes (grind_qf (contains-filter test others i)))
-      λ fails. rw fails (grind_qf (contains-filter test others i))
 
 -- A lane is among the active ones if it passes the test.
 blendLanes_active : {bits : ℕ} (width : ℕ) (test : ℕ → Bool) (a b : Bits bits)

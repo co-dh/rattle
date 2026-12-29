@@ -4,15 +4,16 @@
 -- Membership in the lists that the model's functions make. `X86.Proofs.Basics` has more.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleLemmas.Proofs.Tests use by_equality
 from RattleX86Words.Lists use Every
 from X86.Init use DecidableEq, eqNat, ◌==◌
 from X86.Proofs.Basics use any_mem, by_cases
 from X86.Std.List use
-    List, [], all, any, contains, filter, flatten, head, length, map, range, range', tail, zip,
-    ◌++◌, ◌∈◌, ◌∷◌
+    List, [], all, any, contains, filter, flatten, head, headD, length, map, range, range', tail,
+    zip, ◌++◌, ◌∈◌, ◌∷◌
 from native.Bool use leb, ltb
 from std.Bool use Bool, false, false≢true, true, ◌&&◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, ap₂, refl, subst⁻¹, ◌≡◌
 
 mod _ {A : Type 0} where
@@ -146,3 +147,69 @@ pub map-range_congr : {A : Type 0} (f g : ℕ → A) (count : ℕ)
     → ((i : ℕ) → i < count → f i ≡ g i)
     → map f (range count) ≡ map g (range count)
 map-range_congr f g count agree = map-range'_alike f g count 0 0 λ i inside. agree (0 + i) omega
+
+-- ## Filters of numbers
+
+pub contains-filter : (test : ℕ → Bool) (items : List ℕ) (i : ℕ)
+    → contains (filter test items) i ≡ (test i && contains items i)
+contains-filter _ [] _ = grind_qf
+contains-filter test (first ∷ others) i =
+    by_cases (test first) (λ passes. rw passes (grind_qf (contains-filter test others i)))
+      λ fails. rw fails (grind_qf (contains-filter test others i))
+
+-- Below the first number that passes both tests, none does.
+pub before_first : (one other : ℕ → Bool) (start count k : ℕ)
+    → k < headD (filter other (filter one (range' start count))) 0
+    → start ≤ k
+    → k < start + count
+    → (one k && other k) ≡ false
+before_first _ _ _ zero _ below _ _ = absurd (omega below)
+before_first one other start (suc count) k below at_least inside =
+    let later : k < headD (filter other (filter one (range' (suc start) count))) 0
+        → start ≢ k
+        → (one k && other k) ≡ false =
+      λ less differs. before_first one other (suc start) count k less omega omega in
+    by_cases (one start)
+      (λ passes.
+        by_cases (other start) (λ both. absurd (omega (rw (passes, both) at below)))
+          λ fails.
+            by_equality start k (λ same. rw (← same, fails) grind_qf)
+              (later (rw (passes, fails) at below)))
+      λ fails. by_equality start k (λ same. rw (← same, fails)) (later (rw fails at below))
+
+-- A stricter test keeps no more items, and fewer if it drops one.
+pub length-filter-le : (strict loose : ℕ → Bool) (items : List ℕ)
+    → Every items (λ k. strict k ≡ true → loose k ≡ true)
+    → length (filter strict items) ≤ length (filter loose items)
+length-filter-le _ _ [] _ = omega
+length-filter-le strict loose (first ∷ rest) implies =
+    let others = length-filter-le strict loose rest (Every-tail implies) in
+    by_cases (strict first) (λ passes. rw (passes, implies first head passes) omega)
+      λ fails.
+        by_cases (loose first) (λ passes. rw (fails, passes) omega)
+          λ fails_too. rw (fails, fails_too) others
+
+pub length-filter-lt : (strict loose : ℕ → Bool) {k : ℕ} {items : List ℕ}
+    → Every items (λ k. strict k ≡ true → loose k ≡ true)
+    → k ∈ items
+    → strict k ≡ false
+    → loose k ≡ true
+    → length (filter strict items) < length (filter loose items)
+length-filter-lt strict loose implies (head {xs = rest}) fails passes =
+    rw (fails, passes) (omega (length-filter-le strict loose rest (Every-tail implies)))
+length-filter-lt strict loose implies (tail {x = first} later) fails passes =
+    let others = length-filter-lt strict loose (Every-tail implies) later fails passes in
+    by_cases (strict first) (λ keeps. rw (keeps, implies first head keeps) omega)
+      λ drops.
+        by_cases (loose first) (λ keeps. rw (drops, keeps) omega)
+          λ drops_too. rw (drops, drops_too) others
+
+-- As `all_mono`, but the tests only have to agree on the list.
+pub all_weaken : {A : Type 0} (xs : List A) {strict loose : A → Bool}
+    → Every xs (λ a. strict a ≡ true → loose a ≡ true)
+    → all xs strict ≡ true
+    → all xs loose ≡ true
+all_weaken [] _ _ = refl
+all_weaken (first ∷ rest) implies passed =
+    rw (implies first head (grind_qf only passed))
+      (all_weaken rest (Every-tail implies) (grind_qf only passed))

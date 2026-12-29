@@ -167,7 +167,7 @@ mod _ {n : ℕ} (w : ℕ) where
       → lane (zipLanes w f x y) w i ≡ f (lane x w i) (lane y w i)
   lane-zipLanes f x y = lane-ofLanes n w λ i. f (lane x w i) (lane y w i)
 
-  lane-setLanes : (f : ℕ → Bits w) (indices : List ℕ) (x : Bits n) (i : ℕ)
+  pub lane-setLanes : (f : ℕ → Bits w) (indices : List ℕ) (x : Bits n) (i : ℕ)
       → w * i + w ≤ n
       → lane (setLanes x (map (λ index. (index, f index)) indices)) w i
         ≡ cond (contains indices i) (f i) (lane x w i)

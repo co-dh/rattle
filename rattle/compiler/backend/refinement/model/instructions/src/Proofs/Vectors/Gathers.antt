@@ -1,0 +1,274 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A gather that stops between two lanes leaves registers from which the rest gives the same result.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleLemmas.Memory use can_read, update
+from RattleLemmas.Processor use Architecture, Core, set_mask, set_whole
+from RattleLemmas.Proofs.Memory use update_other, update_same
+from RattleLemmas.Proofs.Tests use by_equality
+from RattleLists.Cases use by_test
+from RattleX86Execution.Accesses use CanAccess
+from RattleX86Execution.Environment use
+    CanFault, CanPage, Environment, Permits, context_of, places_of
+from RattleX86Execution.Proofs.Addresses use Yields-linearAddress, Yields-programAccess
+from RattleX86Execution.Proofs.Loads use Finds-load
+from RattleX86Execution.Proofs.Places use Permits_ends_low, Permits_of_allowed
+from RattleX86Execution.Proofs.Representation use Represents_is_user
+from RattleX86Execution.Proofs.Sharing use FromNowOn-read_only
+from RattleX86Execution.Proofs.Translation use Finds-locate
+from RattleX86Execution.Proofs.Yields use Yields-bind, Yields-cpu, Yields-pure, Yields-regs
+from RattleX86Execution.Representation use Represents, View
+from RattleX86Execution.User use IsEnabled, Yields
+from RattleX86Instructions.Gathers use
+    Gather, IsGather, IsPart, can_gather, final_lane, first_byte, gathered, is_asked, lane_address,
+    lane_bits, lane_count, loaded, may_read, to_do, whole_word
+from RattleX86Instructions.Operands use offset_of
+from RattleX86Instructions.Proofs.Addresses use Yields-effectiveAddress
+from RattleX86Instructions.Proofs.Vectors.Attempts use
+    Settles, Settles-Yields, Settles-bind, Settles-lift
+from RattleX86Instructions.Proofs.Vectors.Wide use toNat-register_bits_wide
+from RattleX86Instructions.Vectors use IsVector, register_bits
+from RattleX86Words.Lists use Every
+from RattleX86Words.Proofs.Lanes use lane-setLanes, ofLanes_congr
+from RattleX86Words.Proofs.Lists use
+    all_weaken, contains-filter, contains_of_mem, length-filter-lt, mem_of_contains, range'_bounds
+from RattleX86Words.Proofs.Sizes use Size-bytes_bounds
+from RattleX86Words.Proofs.Words use eq-ofNat
+from X86.Arith.Lanes use setLanes
+from X86.Base.Address use Contents, Loc
+from X86.Base.Bits use Bits, bit, lane, ofLanes, ofNat, toNat
+from X86.Base.Size use Size, bits as Size-bits, bytes as Size-bytes
+from X86.Init use eqNat
+from X86.Insn.Simd.MaskedMove use elementOffset
+from X86.Insn.Simd.VecMemory use locateLane
+from X86.Insn.Simd.VecOperand use readVec
+from X86.Proofs.Basics use mem_of_filter
+from X86.Sem.Access use loadAs
+from X86.Sem.Physical use Atomicity
+use X86.Sem.Sem
+from X86.Sem.Sem use ◌>>=◌
+from X86.State.Regs use KReg, Regs, VReg
+from X86.State.Translation use AccessKind
+from X86.Std.BitVec use toNat_lt
+from X86.Std.List use List, contains, filter, map, range, ◌∈◌
+from X86.Syntax.Operand use Encoding, Vsib
+from native.Nat use mod-add-div, mod-eq_of_lt, mul-le-mul_left, mul-suc
+from std.Bool use cond, not, true, ◌&&◌
+from std.Logic use ◌≢◌
+from std.Path use fun_ext, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## One lane
+
+Yields-elementOffset : {context : Sem.Env} {regs : Regs} (size : Size) (places : Vsib) (k : ℕ)
+    → Yields context regs
+        (elementOffset size places k)
+        (offset_of (lane_address places size (register_bits regs 512 places.index) k) regs)
+unfolding elementOffset readVec
+Yields-elementOffset size places k =
+    Yields-bind (Yields-bind Yields-regs (Yields-pure refl))
+      (Yields-effectiveAddress (lane_address places size _ k))
+
+mod _ {env : Environment} {regs : Regs} {memory : Contents} (size : Size) {offset : Bits 64}
+    {address : ℕ} (can_page : CanPage env memory) where
+  Settles-locateLane : {segment : _}
+      → CanAccess env regs segment offset AccessKind.read address (Size-bytes size)
+      → Settles env regs memory
+          (locateLane size segment offset AccessKind.read)
+          (places_of env address (Size-bytes size))
+  unfolding locateLane
+  Settles-locateLane access =
+      let ends : toNat offset + (Size-bytes size - 1) < 2 ^ 47 =
+        omega (access.is_at, Permits_ends_low access.permitted access.not_empty) in
+      Settles-bind
+        (Settles-Yields
+          (Yields-linearAddress access.is_user access.is_flat offset _ AccessKind.read ends))
+        (Settles-bind (Settles-Yields (Yields-programAccess access.is_user AccessKind.read)) (
+          Settles-lift (
+            Finds-locate (FromNowOn-read_only (CanPage env) can_page) offset access.is_at
+              access.permitted access.not_empty access.fits_page)))
+
+mod _ {view : View} {env : Environment} {core : Core view.isa} {pc : ℕ} {regs : Regs}
+    {memory : Contents} (represents : Represents view env core pc regs memory)
+    (is_enabled : IsEnabled env.start Encoding.evex) (gather : Gather) {target : VReg}
+    {places : Vsib} {mask : KReg} (is_gather : IsGather gather target places mask)
+    (can_page : CanPage env memory) {k : ℕ} (inside : k < lane_count gather)
+    (permitted : may_read gather core k ≡ true) where
+  abbrev lane_offset : Bits 64
+  lane_offset =
+      offset_of (lane_address places gather.lane_size (register_bits regs 512 places.index) k) regs
+
+  is_indices : register_bits regs 512 places.index ≡ whole_word gather core gather.indices
+  is_indices =
+      eq-ofNat _ _ (toNat-register_bits_wide represents is_enabled is_gather.is_index 512 omega)
+
+  CanAccess_lane :
+      CanAccess env regs places.seg lane_offset AccessKind.read
+        (first_byte gather core k)
+        (Size-bytes gather.lane_size)
+  CanAccess_lane = record {
+    is_user = Represents_is_user represents;
+    is_flat = is_gather.is_flat;
+    is_at = rw is_indices (is_gather.is_place regs core.gpr represents.gpr _ k inside);
+    permitted = Permits_of_allowed env AccessKind.read _ _ (rw represents.perm at permitted);
+    not_empty = omega (Size-bytes_bounds gather.lane_size);
+    fits_page = omega (Size-bytes_bounds gather.lane_size);
+  }
+
+  abbrev place : Loc
+  place = places_of env (first_byte gather core k) (Size-bytes gather.lane_size)
+
+  Settles-find :
+      Settles env regs memory
+        (◌>>=◌
+          (elementOffset gather.lane_size places k)
+          λ offset. locateLane gather.lane_size places.seg offset AccessKind.read)
+        place
+  Settles-find =
+      Settles-bind (Settles-Yields (Yields-elementOffset gather.lane_size places k))
+        (Settles-locateLane gather.lane_size can_page CanAccess_lane)
+
+  Settles-load : (atomicity : Atomicity)
+      → Settles env regs memory
+          (◌>>=◌
+            (◌>>=◌
+              (elementOffset gather.lane_size places k)
+              λ offset. locateLane gather.lane_size places.seg offset AccessKind.read)
+            (loadAs atomicity (lane_bits gather)))
+          (loaded gather core k)
+  unfolding loadAs
+  Settles-load atomicity = Settles-bind Settles-find (
+      Settles-bind (Settles-Yields Yields-cpu) (
+        Settles-lift
+          (Finds-load represents.mem CanAccess_lane.permitted _ atomicity (lane_bits gather))))
+
+-- ## What a part leaves
+
+-- The registers after some of the lanes, with this mask.
+abbrev after_part : {I : Architecture} → Gather → Core I → (kept : List ℕ) (mask : ℕ) → Core I
+after_part gather core kept mask =
+    let word =
+      setLanes (whole_word gather core gather.to) (map (λ k. (k, loaded gather core k)) kept) in
+    set_mask (set_whole core gather.to (toNat word)) gather.mask mask
+
+-- The mask asks for the lanes that aren't kept, and for no others.
+record AsksRest {I : Architecture} (gather : Gather) (core : Core I) (kept : List ℕ) (mask : ℕ)
+    : Type 0 where
+  only_asked : (k : ℕ) → bit (ofNat 64 mask) k ≡ true → is_asked gather core k ≡ true
+  rest : (k : ℕ)
+      → k < lane_count gather
+      → bit (ofNat 64 mask) k ≡ (is_asked gather core k && not (contains kept k))
+
+halves_of_word : (word : Bits 512)
+    → ofNat 512 ((toNat word % 2 ^ 128 + 2 ^ 128 * (toNat word / 2 ^ 128)) % 256 ^ 64) ≡ word
+halves_of_word word =
+    rw (mod-add-div (toNat word) (2 ^ 128))
+      (sym (eq-ofNat word _ (sym (mod-eq_of_lt (toNat_lt word)))))
+
+-- Two tables that differ at one key at most are the same once that key is written.
+update_agree : {table other : ℕ → ℕ} {key value : ℕ}
+    → ((n : ℕ) → n ≢ key → table n ≡ other n)
+    → update table key value ≡ update other key value
+unfolding update
+update_agree {table} {other} {key} {value} agree =
+    fun_ext {f = update table key value}
+      λ n. by_equality n key (λ same. rw same grind_qf) λ differs. grind_qf (agree n differs)
+
+update_twice : (table : ℕ → ℕ) (key first second : ℕ)
+    → update (update table key first) key second ≡ update table key second
+update_twice table key first _ = update_agree (update_other table key first)
+
+mod _ {I : Architecture} (gather : Gather) (fills : lane_bits gather * lane_count gather ≡ 512)
+    (apart : gather.indices ≢ gather.to) where
+  lane_fits : (k : ℕ) → k < lane_count gather → lane_bits gather * k + lane_bits gather ≤ 512
+  lane_fits k inside = rw (mul-suc, fills) at (mul-le-mul_left (lane_bits gather) inside)
+
+  asked_of_kept : (core : Core I) {kept : List ℕ}
+      → Every kept (◌∈ filter (is_asked gather core) (range (lane_count gather)))
+      → (k : ℕ) → contains kept k ≡ true
+      → is_asked gather core k ≡ true
+  asked_of_kept core {kept} are_asked k is_kept =
+      let among = contains_of_mem (are_asked k (mem_of_contains kept k is_kept)) in
+      grind_qf (contains-filter (is_asked gather core) (range (lane_count gather)) k)
+
+  mod _ {core left : Core I} (part : IsPart gather core left) where
+    same_place : (k : ℕ) → first_byte gather left k ≡ first_byte gather core k
+    same_place k = rw (part.gpr, part.vec _ apart, part.high _ apart)
+
+    same_ask : (k : ℕ) → may_read gather core k ≡ true → may_read gather left k ≡ true
+    same_ask k allowed = rw (part.keeps.perm, same_place k) allowed
+
+    can_gather_left : can_gather gather core ≡ true → can_gather gather left ≡ true
+    can_gather_left = all_weaken (range (lane_count gather)) λ k _ permitted.
+        by_test (is_asked gather left k) (λ asked. grind_qf (part.only_asked k asked, same_ask k))
+          λ not_asked. rw not_asked
+
+    gathered_left : gathered gather left ≡ gathered gather core
+    gathered_left =
+        let same_words : ofLanes 512 (lane_bits gather) (final_lane gather left)
+            ≡ ofLanes 512 (lane_bits gather) (final_lane gather core) =
+          ofLanes_congr 512 (lane_bits gather) (final_lane gather left) (final_lane gather core)
+            part.same_lanes in
+        rw (same_words, part.gpr, part.keeps.flags, part.keeps.mem, part.keeps.perm,
+          update_agree part.vec, update_agree part.high, update_agree part.mask)
+
+  IsPart-self : (core : Core I) → IsPart gather core core
+  IsPart-self core = record {
+    keeps = record { flags = refl; mem = refl; perm = refl };
+    gpr = refl;
+    vec = λ _ _. refl;
+    high = λ _ _. refl;
+    mask = λ _ _. refl;
+    only_asked = λ _ asked. asked;
+    same_lanes = λ _ _. refl;
+  }
+
+  mod _ {core : Core I} {kept : List ℕ} {mask : ℕ}
+      (are_asked : Every kept (◌∈ filter (is_asked gather core) (range (lane_count gather))))
+      (asks : AsksRest gather core kept mask) where
+    abbrev left : Core I
+    left = after_part gather core kept mask
+
+    asked_left : (k : ℕ) → is_asked gather left k ≡ bit (ofNat 64 mask) k
+    asked_left k = rw (update_same core.mask gather.mask mask)
+
+    lanes_left : (k : ℕ)
+        → k < lane_count gather
+        → lane (whole_word gather left gather.to) (lane_bits gather) k
+          ≡ cond
+              (contains kept k)
+              (loaded gather core k)
+              (lane (whole_word gather core gather.to) (lane_bits gather) k)
+    lanes_left k inside =
+        rw (update_same core.vec gather.to _, update_same core.high gather.to _, halves_of_word _)
+          (lane-setLanes (lane_bits gather) (loaded gather core) kept
+            (whole_word gather core gather.to) k (lane_fits k inside))
+
+    other_word : whole_word gather left gather.indices ≡ whole_word gather core gather.indices
+    other_word =
+        rw (update_other core.vec gather.to _ _ apart, update_other core.high gather.to _ _ apart)
+
+    IsPart-after : IsPart gather core left
+    IsPart-after = record {
+      keeps = record { flags = refl; mem = refl; perm = refl };
+      gpr = refl;
+      vec = λ n differs. update_other core.vec gather.to _ n differs;
+      high = λ n differs. update_other core.high gather.to _ n differs;
+      mask = λ n differs. update_other core.mask gather.mask mask n differs;
+      only_asked = λ k asked. asks.only_asked k (sym (asked_left k) ∙ asked);
+      same_lanes = λ k inside.
+          rw (asked_left k, asks.rest k inside, lanes_left k inside, other_word)
+            (grind_qf (asked_of_kept core are_asked k));
+    }
+
+    to_do-lt : {k : ℕ} → k ∈ kept → to_do gather left < to_do gather core
+    to_do-lt {k} member =
+        let among = are_asked k member in
+        let is_kept = contains_of_mem member in
+        let inside : k < lane_count gather =
+          omega (range'_bounds 0 (lane_count gather) (mem_of_filter _ _ among)) in
+        length-filter-lt (is_asked gather left) (is_asked gather core)
+          (λ i _ asked. asks.only_asked i (sym (asked_left i) ∙ asked)) (mem_of_filter _ _ among)
+          (rw (asked_left k, asks.rest k inside, is_kept) grind_qf)
+          (asked_of_kept core are_asked k is_kept)

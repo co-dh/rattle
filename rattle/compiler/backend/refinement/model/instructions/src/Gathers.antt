@@ -1,0 +1,116 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a gather does. It loads one lane from each of several addresses, where a mask asks for it.
+-- It may stop between two lanes. Then the lanes that it has loaded stay, and their bits of the mask
+-- are clear.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌
+from RattleLemmas.Memory use allowed, can_read, load_bytes
+from RattleLemmas.Processor use Architecture, Core, at, get_whole, set_mask, set_whole
+from RattleX86Execution.Representation use KeepsRest, Meaning
+from RattleX86Execution.User use IsFlat
+from RattleX86Instructions.Operands use offset_of
+from RattleX86Instructions.Vectors use IsMask, IsVector
+from X86.Base.Bits use Bits, bit, lane, ofLanes, ofNat, sext, toNat
+from X86.Base.Size use Size, bits as Size-bits, bytes as Size-bytes
+use X86.Base.Table
+from X86.Init use ◌<<<◌
+from X86.State.Regs use Gpr-ofNumber, KReg, Regs, VReg
+use X86.Std.BitVec
+from X86.Std.List use all, filter, length, range
+from X86.Syntax.Operand use AddrOrigin, Address, Scale-shift, Vsib
+from std.Bool use Bool, cond, not, true, ◌||◌
+from std.Logic use ◌≢◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+pub record Gather : Type 0 where
+  pub lane_size : Size
+  pub to : ℕ
+  pub indices : ℕ
+  pub mask : ℕ
+  -- Where a lane is, given the general registers and the indices.
+  pub place : (gpr : ℕ → ℕ) → Bits 512 → (k : ℕ) → ℕ
+
+mod _ (gather : Gather) where
+  abbrev pub lane_bits : ℕ
+  lane_bits = Size-bits gather.lane_size
+
+  abbrev pub lane_count : ℕ
+  lane_count = 512 / lane_bits
+
+mod _ {I : Architecture} (gather : Gather) where
+  abbrev pub whole_word : Core I → ℕ → Bits 512
+  whole_word core n = ofNat 512 (get_whole core n 64)
+
+  abbrev pub is_asked : Core I → ℕ → Bool
+  is_asked core = bit (ofNat 64 (core.mask gather.mask))
+
+  abbrev pub first_byte : Core I → ℕ → ℕ
+  first_byte core = gather.place core.gpr (whole_word core gather.indices)
+
+  abbrev pub loaded : Core I → ℕ → Bits (lane_bits gather)
+  loaded core k =
+      ofNat (lane_bits gather)
+        (load_bytes core.mem (Size-bytes gather.lane_size) (first_byte core k))
+
+  -- What the lane holds in the end, also if some lanes have been loaded before.
+  abbrev pub final_lane : Core I → ℕ → Bits (lane_bits gather)
+  final_lane core k =
+      cond (is_asked core k) (loaded core k) (lane (whole_word core gather.to) (lane_bits gather) k)
+
+  abbrev pub may_read : Core I → ℕ → Bool
+  may_read core k = allowed can_read core.perm (Size-bytes gather.lane_size) (first_byte core k)
+
+  abbrev pub can_gather : Core I → Bool
+  can_gather core = all (range (lane_count gather)) λ k. not (is_asked core k) || may_read core k
+
+  abbrev pub gathered : Core I → Core I
+  gathered core =
+      let word = ofLanes 512 (lane_bits gather) (final_lane core) in
+      set_mask (set_whole core gather.to (toNat word)) gather.mask 0
+
+  abbrev pub gather_meaning : Meaning I
+  gather_meaning next core = cond (can_gather core) (some (at next (gathered core))) none
+
+-- The model's operand for one lane.
+abbrev pub lane_address : Vsib → Size → Bits 512 → ℕ → Address
+lane_address places size indices k = record {
+  seg = places.seg;
+  origin = AddrOrigin.regs places.base none;
+  disp =
+      BitVec.add places.disp
+        (sext 64 (lane indices (Size-bits size) k) <<< Scale-shift places.scale);
+  addressSize = places.addressSize;
+}
+
+-- The model's operands are those of the gather.
+pub record IsGather (gather : Gather) (target : VReg) (places : Vsib) (mask : KReg) : Type 0 where
+  pub is_target : IsVector gather.to target
+  pub is_index : IsVector gather.indices places.index
+  pub is_mask : IsMask gather.mask mask
+  pub apart : gather.indices ≢ gather.to
+  pub is_flat : IsFlat places.seg
+  pub is_place : (regs : Regs) (gpr : ℕ → ℕ)
+      → ((n : ℕ) → n < 16 → toNat (Table.get regs.gpr (Gpr-ofNumber n)) ≡ gpr n)
+      → (indices : Bits 512) (k : ℕ) → k < lane_count gather
+      → toNat (offset_of (lane_address places gather.lane_size indices k) regs)
+        ≡ gather.place gpr indices k
+
+-- ## A part of a gather
+
+mod _ {I : Architecture} (gather : Gather) where
+  -- The rest of the gather gives what the whole would.
+  pub record IsPart (core left : Core I) : Type 0 where
+    pub keeps : KeepsRest core left
+    pub gpr : left.gpr ≡ core.gpr
+    pub vec : (n : ℕ) → n ≢ gather.to → left.vec n ≡ core.vec n
+    pub high : (n : ℕ) → n ≢ gather.to → left.high n ≡ core.high n
+    pub mask : (n : ℕ) → n ≢ gather.mask → left.mask n ≡ core.mask n
+    pub only_asked : (k : ℕ) → is_asked gather left k ≡ true → is_asked gather core k ≡ true
+    pub same_lanes :
+        (k : ℕ) → k < lane_count gather → final_lane gather left k ≡ final_lane gather core k
+
+  abbrev pub to_do : Core I → ℕ
+  to_do core = length (filter (is_asked gather core) (range (lane_count gather)))

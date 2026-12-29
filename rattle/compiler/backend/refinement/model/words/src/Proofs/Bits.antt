@@ -10,10 +10,12 @@ from RattleX86Words.Proofs.Words use
     toNat-allOnes, toNat-and, toNat-append, toNat-lt_of_le, toNat-not, toNat-or, toNat-shl,
     toNat-shr, toNat-xor, toNat-zext
 from X86.Base.Bits use
-    Bits, allOnes, bit, lane, msb, ofBool, ofNat, setBit, slice, splice, sshiftRight, toNat, zext
-from X86.Init use ~~~◌, ◌&&&◌, ◌<<<◌, ◌>>>◌, ◌^^^◌, ◌|||◌
+    Bits, allOnes, bit, lane, msb, ofBool, ofFlags, ofNat, setBit, slice, splice, sshiftRight,
+    toNat, zext
+from X86.Init use DecidableEq, eqNat, ~~~◌, ◌&&&◌, ◌<<<◌, ◌>>>◌, ◌^^^◌, ◌|||◌
 use X86.Std.BitVec
 from X86.Std.BitVec use append, ext, toNat_lt, toNat_ofNat
+from X86.Std.List use List, [], contains, foldl, map, ◌∷◌
 from native.Bits use
     bit_and_assoc, bit_not_of_lt, bit_or-add-bit_and, digit_laws, eq_of_test_bit-eq,
     mul-two-pow-bit_or, one-test_bit, test_bit, test_bit-bit_not, test_bit_def,
@@ -215,3 +217,17 @@ mod _ {n : ℕ} (x : Bits n) where
   toNat-setBit_flipped place inside =
       toNat_by_bits _ _
         λ i. simp (bit-setBit, digit_laws) (grind_qf (bit_beyond x i, bit-eq-test_bit x i))
+
+-- ## The same flag at several places
+
+bit-set_flags : {n : ℕ} (flag : Bool) (places : List ℕ) (x : Bits n) (i : ℕ)
+    → bit (foldl (λ y (p : ℕ × Bool). setBit y p.0 p.1) x (map (λ place. (place, flag)) places)) i
+      ≡ (ltb i n && cond (contains places i) flag (bit x i))
+bit-set_flags flag [] x i = sym (bit_within x i)
+bit-set_flags {n} flag (first ∷ rest) x i =
+    bit-set_flags flag rest (setBit x first flag) i ∙ grind_qf (bit-setBit x first flag i)
+
+pub bit-ofFlags : (n : ℕ) (places : List ℕ) (i : ℕ)
+    → bit (ofFlags n (map (λ place. (place, true)) places)) i ≡ (ltb i n && contains places i)
+unfolding ofFlags
+bit-ofFlags n places i = bit-set_flags true places (ofNat n 0) i ∙ grind_qf (bit-zero n i)
